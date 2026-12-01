@@ -3,6 +3,34 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { FramedSocket, applyPatches, supportsDesktopStreamVersion } from './desktop-adapter.mjs';
+import { RolloutRuntime } from './rollout-runtime.mjs';
+
+// Keep the live stream for desktop versions which expose it. Current builds
+// without that endpoint use explicit lifecycle records plus a live writer.
+export class CompatibleDesktopRuntime extends EventEmitter {
+  constructor(options = {}) {
+    super(); this.legacy = options.legacyRuntime ?? new DesktopRuntime(options);
+    this.rollout = options.rolloutRuntime ?? new RolloutRuntime(options);
+    this.availability = 'pending'; this.retryAt = 0; this.live = false;
+    this.legacy.on('changed', value => { if (this.live) { this.availability = 'available'; this.emit('changed', value); } });
+    this.legacy.on('unavailable', () => { this.live = false; });
+  }
+  async connect() {
+    if (this.live || Date.now() < this.retryAt) return;
+    try { await this.legacy.connect(); this.live = true; }
+    catch { this.legacy.close(); this.live = false; this.retryAt = Date.now() + 30000; }
+  }
+  async read(catalog) {
+    await this.connect();
+    if (this.live) {
+      try { const statuses = await this.legacy.read(catalog); this.availability = 'available'; return statuses; }
+      catch { this.legacy.close(); this.live = false; this.retryAt = Date.now() + 30000; }
+    }
+    const statuses = await this.rollout.read(catalog); this.availability = this.rollout.availability;
+    return statuses;
+  }
+  close() { this.live = false; this.legacy.close(); this.rollout.close(); this.availability = 'pending'; }
+}
 
 // A native launcher is not an App Tools caller. Observe the existing desktop
 // owner/follower channel instead. Retain only runtime metadata, never histories.

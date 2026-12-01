@@ -46,14 +46,13 @@
 
 ## 下载安装
 
-
-**Android、Windows、macOS 统一为 0.9.17.3（构建号 53）。** 修复 Windows 从共享目录启动时连接器静默退出，以及手机发起对话后电脑无法接续或归档、手机无法删除的问题。Android 新增「待我处理」，可定位等待审批或回答的对话。覆盖更新保留账号和配对信息；中继 0.9.12.1 继续兼容。从 [GitHub Releases](https://github.com/a110q/Codex-Pocket-Connector/releases/latest) 下载，校验值见同版 `SHA256SUMS.txt`。
+**Android、Windows、macOS 统一为 0.9.21.1（构建号 68）。** 修复新版 Codex 桌面有任务执行、手机却显示“运行中 0”的问题。请同时更新电脑连接器和手机 APK。原配对信息保留；不确定的状态显示“—”。[修复与验证说明](docs/patch-0.9.21.1.md)包含新版状态来源的等待审批细分限制。校验值见同版 `SHA256SUMS.txt`。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.17.3/Codex-Pocket-0.9.17.3.apk) | 安装或覆盖更新；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.17.3/Codex-Pocket-Connector-0.9.17.3-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.17.3/Codex-Pocket-Connector-0.9.17.3-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.17.3/Codex-Pocket-Connector-0.9.17.3-macOS.zip) | 解压得到 `.app`，移入「应用程序」后打开；支持 Apple Silicon / Intel |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-0.9.21.1.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-Connector-0.9.21.1-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-Connector-0.9.21.1-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-Connector-0.9.21.1-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 

@@ -124,14 +124,14 @@ private enum class WorkspaceFilter(val label:String){
                     Column(horizontalAlignment=Alignment.CenterHorizontally){
                         Row(Modifier.padding(horizontal=8.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                             Text(option.label,style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
-                            Text("$count",style=MaterialTheme.typography.bodySmall)
+                            Text(if(option!=WorkspaceFilter.ALL&&count==0&&!model.runtimeStatusAvailable)"—"else"$count",style=MaterialTheme.typography.bodySmall)
                         }
                         Box(Modifier.width(24.dp).height(2.dp).background(if(filter==option)MaterialTheme.colorScheme.primary else Color.Transparent,RoundedCornerShape(1.dp)))
                     }
                 }
             }
         }
-        if(!model.connected&&allThreads.any{threadActivity(it).actionable})Text("当前显示上次状态，连接后自动更新",Modifier.padding(horizontal=20.dp,vertical=4.dp),fontSize=11.sp,color=PocketPalette.muted)
+        model.runtimeStatusNotice?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp).testTag("runtime-status-notice"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         if(searching)TextField(search,::updateSearch,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=8.dp).heightIn(min=52.dp).semantics{contentDescription="搜索项目或对话"},placeholder={Text("搜索项目或对话",fontSize=14.sp)},leadingIcon={PocketIcon("搜索",Modifier.size(20.dp))},trailingIcon={if(search.isNotBlank())PocketAction("关闭","清空搜索"){updateSearch("")}},singleLine=true,shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surfaceVariant,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceVariant,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
         HorizontalPager(pager,modifier=Modifier.weight(1f).fillMaxWidth().testTag("workspace-pages"),verticalAlignment=Alignment.Top,key={WorkspaceFilter.entries[it].name}){page->
             val pageFilter=WorkspaceFilter.entries[page]
@@ -145,7 +145,7 @@ private enum class WorkspaceFilter(val label:String){
             LazyColumn(Modifier.fillMaxSize().then(if(page==pager.currentPage)Modifier else Modifier.clearAndSetSemantics{}).testTag("workspace-list-${pageFilter.name}").navigationBarsPadding(),contentPadding=PaddingValues(start=12.dp,end=12.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 if(activeOnly){
                     val shown=threads.filter(::matches)
-                    if(shown.isEmpty())item{WorkspaceEmpty(pageFilter,search,true)}
+                    if(shown.isEmpty())item{WorkspaceEmpty(pageFilter,search,true,model.runtimeStatusAvailable)}
                     items(shown,key={it.optString("hostId")+it.optString("id")}){WorkspaceThread(it,model,false){openThread(it)}}
                 }else{
                     visible.forEach{project->
@@ -165,14 +165,18 @@ private enum class WorkspaceFilter(val label:String){
                         item{Text("独立对话",Modifier.padding(horizontal=8.dp,vertical=8.dp),fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                         items(standalone,key={"independent:"+it.optString("hostId")+it.optString("id")}){WorkspaceThread(it,model,false){openThread(it)}}
                     }
-                    if(visible.isEmpty()&&standalone.isEmpty())item{WorkspaceEmpty(pageFilter,search,false)}
+                    if(visible.isEmpty()&&standalone.isEmpty())item{WorkspaceEmpty(pageFilter,search,false,model.runtimeStatusAvailable)}
                 }
             }
         }
     }
 }
 
-@Composable private fun WorkspaceEmpty(filter:WorkspaceFilter,search:String,activeOnly:Boolean){
+@Composable private fun WorkspaceEmpty(filter:WorkspaceFilter,search:String,activeOnly:Boolean,runtimeAvailable:Boolean){
+    if(search.isBlank()&&!runtimeAvailable&&(activeOnly||filter!=WorkspaceFilter.ALL)){
+        EmptyState("正在确认对话状态","状态同步后，运行中和等待处理的对话会显示在这里。")
+        return
+    }
     val title=when{search.isNotBlank()->"没有找到相关对话";filter==WorkspaceFilter.RUNNING->"暂无运行中的对话";filter==WorkspaceFilter.PENDING->"暂无需要你处理的对话";activeOnly->"暂无待处理任务";else->"你的工作空间"}
     EmptyState(title,if(search.isNotBlank())"试试其他关键词，或切换筛选。"else if(filter==WorkspaceFilter.PENDING)"需要审批或回答的对话会自动显示在这里。"else if(filter!=WorkspaceFilter.ALL)"状态变化后会自动显示在这里。"else"连接电脑后，项目与对话会同步到这里。")
 }

@@ -42,6 +42,15 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var pendingScannedPair=saved.optString("pendingScan").takeIf{it.isNotBlank()&&it!="null"}
     var status by mutableStateOf(if (profile == null) "尚未连接电脑" else "等待连接"); private set
     var connected by mutableStateOf(false); private set
+    var runtimeAvailability by mutableStateOf("pending"); private set
+    val runtimeStatusAvailable get() = connected && runtimeAvailability == "available"
+    val runtimeStatusNotice get() = when {
+        !connected -> "当前显示上次状态，连接后自动更新"
+        runtimeAvailability == "unavailable" -> "运行状态暂未同步，正在自动重试"
+        runtimeAvailability == "partial" -> "部分对话的状态尚未确认，数量可能不完整"
+        runtimeAvailability == "pending" -> "正在同步电脑上的运行状态"
+        else -> null
+    }
     var threads by mutableStateOf(saved.optJSONArray("threads").objects().map(::normalizeLocalThreadHost)); private set
     var projects by mutableStateOf<List<JSONObject>>(localProjects(saved.optJSONArray("projects").objects())); private set
     var models by mutableStateOf<List<JSONObject>>(emptyList()); private set
@@ -257,7 +266,10 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private data class SummaryUpdate(val metadata:JSONObject,val version:Long,val source:String,val stream:String,val revision:Long?)
     private val summaryUpdates=mutableMapOf<String,SummaryUpdate>()
     private val summaryRuntime=mutableMapOf<String,JSONObject>()
-    private val runtimeFields=listOf("status","threadRuntimeStatus","activeFlags","activeTurnId","lastTurnId","lastTurnStatus")
+    private val runtimeFields=listOf("status","threadRuntimeStatus","activeFlags","activeTurnId","lastTurnId","lastTurnStatus","runtimeInvalidated")
+    private var runtimeStream=""
+    private var runtimeRevision=-1L
+    private val retiredRuntimeStreams=mutableSetOf<String>()
     fun start() {
         foreground = true
         if(requireLan&&profile!=null&&!PocketConnection.isLanPairing(profile!!)){error="局域网模式只允许连接私有 IPv4 地址，请重新扫码";return}
@@ -311,6 +323,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 "event" -> {
                     val change = event.optJSONObject("event") ?: return@post
                     if(change.optString("type")=="threads.status")applyRuntimeStatuses(change)
+                    if(change.optString("type")=="runtime.unavailable")applyRuntimeStatuses(JSONObject(change.toString()).put("availability","unavailable"))
                     if(change.optString("type")=="thread.managed"&&change.optBoolean("verified")){
                         applyThreadManagement("local:"+change.getString("threadId"),change.getString("action"));refresh()
                     }
@@ -497,6 +510,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             threadListRequest=null
             if(archived!=showArchived){threadListQueued=false;refreshThreads(reportErrors);return@request}
             if(e!=null){if(reportErrors)error=e}else{
+                r?.optJSONObject("runtimeStatus")?.let(::applyRuntimeStatuses)
+                // Earlier connectors do not advertise source availability.
+                if(r?.has("runtimeStatus")!=true&&runtimeAvailability=="pending"&&r?.optJSONArray("threads").objects().any{threadActivity(it)!=ThreadActivity.UNKNOWN})runtimeAvailability="available"
                 r?.optJSONArray("completedManagement").objects().forEach{completed->
                     val key="local:"+completed.optString("threadId");val action=completed.optString("action")
                     if((threads+listOfNotNull(selected)).any{threadIdentity(it)==key&&it.optString("managementStatus")=="pending"&&it.optString("managementAction")==action})
@@ -524,8 +540,17 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private fun resetSummaryConnection(){
         projectListRequest=null;projectListQueued=false
         threadListRequest=null;threadListQueued=false;summaryUpdates.clear();summaryRuntime.clear()
+        runtimeAvailability="pending";runtimeStream="";runtimeRevision=-1L;retiredRuntimeStreams.clear()
     }
     private fun applyRuntimeStatuses(event:JSONObject){
+        val stream=event.optString("streamId")
+        val revision=event.optLong("revision",-1L)
+        if(stream.isNotBlank()){
+            if(stream in retiredRuntimeStreams || (stream==runtimeStream&&revision>=0&&revision<runtimeRevision))return
+            if(stream!=runtimeStream){if(runtimeStream.isNotBlank())retiredRuntimeStreams.add(runtimeStream);runtimeStream=stream;runtimeRevision=-1L}
+            if(revision>=0)runtimeRevision=revision
+        }
+        runtimeAvailability=event.optString("availability","available").takeIf{it in listOf("available","partial","unavailable","pending")}?:"unavailable"
         var changed=false
         event.optJSONArray("threads").objects().map(::normalizeLocalThreadHost).filter{it.optString("hostId","local")=="local"}.forEach { thread->
             changed=updateThreadSummary(JSONObject().put("thread",thread).put("source",event.optString("source","desktop-runtime"))
@@ -566,7 +591,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }.let{if(it.toString()==previous.toString())previous else it}
     private fun reconcileSummaryRuntime(thread:JSONObject,requests:JSONArray?=null):JSONObject {
         val key=threadIdentity(thread);val activity=threadActivity(thread,requests)
-        val runtime=if(activity!=ThreadActivity.UNKNOWN){
+        val runtime=if(thread.optBoolean("runtimeInvalidated")){
+            JSONObject().put("status","unknown").put("runtimeInvalidated",true).also{summaryRuntime[key]=it}
+        }else if(activity!=ThreadActivity.UNKNOWN){
             JSONObject().put("status",activity.wireStatus).also{value->
                 listOf("activeTurnId","lastTurnId","lastTurnStatus").forEach{field->if(thread.has(field))value.put(field,thread.opt(field))}
                 if(!activity.inFlight)value.remove("activeTurnId")

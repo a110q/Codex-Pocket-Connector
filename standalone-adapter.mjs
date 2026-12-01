@@ -10,7 +10,7 @@ import { DesktopAdapter, FramedSocket, normalizeSnapshot, orderedTurns, normaliz
 import { AppServerClient } from './app-server-client.mjs';
 import { localCodexHome, localControlSocket } from './desktop-sharing.mjs';
 import { DesktopOwnerBridge } from './desktop-owner-bridge.mjs';
-import { DesktopRuntime } from './desktop-runtime.mjs';
+import { CompatibleDesktopRuntime } from './desktop-runtime.mjs';
 
 const modes = { 'read-only': { permissions: ':read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' }, auto: { permissions: ':workspace', approvalPolicy: 'on-request', approvalsReviewer: 'user' }, 'full-access': { permissions: ':danger-full-access', approvalPolicy: 'never', approvalsReviewer: 'user' } };
 const string = (value, label, length = 100000) => { if (typeof value !== 'string' || !value.trim() || value.length > length) throw new Error(`${label}无效`); return value; };
@@ -36,6 +36,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.runtimeReader = options.runtimeReader ?? null; this.runtimeRetryAt = 0;
     this.runtimeCache = new Map(); this.runtimeRefresh = null; this.runtimeTimer = null; this.runtimeMonitoring = false;
     this.runtimeStream = randomUUID(); this.runtimeSequence = 0; this.runtimeGeneration = 0;
+    this.runtimeAvailability = 'pending';
     this.projectReader = options.projectReader ?? null;
     this.threadManagementPath = options.threadManagementPath;
     this.threadManagement = new Map(); this.managementGeneration = 0;
@@ -174,13 +175,14 @@ export class StandaloneAdapter extends DesktopAdapter {
       return operation && operation.phase !== 'done' ? { ...thread, managementAction: operation.action, managementStatus: operation.phase === 'failed' ? 'failed' : 'pending', ...(isPendingManagement(operation) ? { managementReason: managementReason(operation) } : {}) } : thread;
     });
     result.sort((a,b) => Number(!!b.isPinned) - Number(!!a.isPinned) || (Date.parse(b.recencyAt ?? b.updatedAt) || 0) - (Date.parse(a.recencyAt ?? a.updatedAt) || 0));
-    return { threads: result, completedManagement, pinnedThreads: result.filter(t => t.isPinned), catalog: { localComplete: catalog.localComplete, remoteComplete: false, chatgptComplete: false, source: 'codex-app-server+desktop-membership' } };
+    return { threads: result, completedManagement, pinnedThreads: result.filter(t => t.isPinned), runtimeStatus: this.runtimeSnapshot(), catalog: { localComplete: catalog.localComplete, remoteComplete: false, chatgptComplete: false, source: 'codex-app-server+desktop-membership' } };
   }
   async desktopRuntime(catalog, { fresh = false } = {}) {
     if (!fresh && this.runtimeMonitoring && this.runtimeSequence) return new Map(this.runtimeCache);
     if (this.runtimeRefresh) return this.runtimeRefresh;
     const generation = this.runtimeGeneration;
     const previous = new Map(this.runtimeCache);
+    const previousAvailability = this.runtimeAvailability;
     const operation = this.readDesktopRuntime(catalog).then(runtime => {
       if (generation !== this.runtimeGeneration) return new Map();
       // A status pushed while this sample was in flight is newer than the
@@ -188,7 +190,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       for (const [id, status] of this.runtimeCache) {
         if (previous.get(id) !== status) runtime.set(id, status);
       }
-      const changed = JSON.stringify([...runtime]) !== JSON.stringify([...this.runtimeCache]);
+      const changed = previousAvailability !== this.runtimeAvailability || JSON.stringify([...runtime]) !== JSON.stringify([...this.runtimeCache]);
       for (const [id, status] of runtime) this.wakeOnRuntimeChange(id, this.runtimeCache.get(id), status);
       this.runtimeCache = runtime;
       if (changed || !this.runtimeSequence) {
@@ -202,8 +204,14 @@ export class StandaloneAdapter extends DesktopAdapter {
   }
   runtimeSnapshot() {
     if (!this.runtimeSequence) return null;
-    return { type: 'threads.status', source: 'desktop-runtime', streamId: this.runtimeStream, revision: this.runtimeSequence,
+    return { type: 'threads.status', source: 'desktop-runtime', streamId: this.runtimeStream, revision: this.runtimeSequence, availability: this.runtimeAvailability,
       threads: [...this.runtimeCache].map(([id, status]) => ({ id, hostId: 'local', ...status })) };
+  }
+  runtimeUnavailable() {
+    this.runtimeAvailability = 'unavailable';
+    this.runtimeSequence++;
+    this.emit('event', this.runtimeSnapshot());
+    this.emit('event', { type: 'runtime.unavailable', streamId: this.runtimeStream, revision: this.runtimeSequence, error: '桌面运行状态暂不可用，正在自动重试' });
   }
   startRuntimeMonitor() {
     if (this.runtimeMonitoring) return;
@@ -216,7 +224,7 @@ export class StandaloneAdapter extends DesktopAdapter {
         // queries join the same request instead of starting another scan.
         if (generation !== this.runtimeGeneration) return;
         await this.desktopRuntime(catalog, { fresh: true });
-      } catch (error) { if (generation === this.runtimeGeneration) this.emit('event', { type: 'runtime.unavailable', error: '运行状态暂未同步，正在自动重试' }); }
+      } catch (error) { if (generation === this.runtimeGeneration) this.runtimeUnavailable(); }
       finally {
         if (generation === this.runtimeGeneration && this.runtimeMonitoring) {
           this.runtimeTimer = setTimeout(poll, this.options.runtimePollMs ?? 1000); this.runtimeTimer.unref?.();
@@ -228,9 +236,10 @@ export class StandaloneAdapter extends DesktopAdapter {
   stopRuntimeMonitor() {
     this.runtimeGeneration++; this.runtimeMonitoring = false; clearTimeout(this.runtimeTimer); this.runtimeTimer = null;
     if (this.runtimeReader?.read) this.runtimeReader.close();
-    this.runtimeRefresh = null; this.runtimeCache.clear(); this.runtimeSequence = 0; this.runtimeStream = randomUUID();
+    this.runtimeRefresh = null; this.runtimeCache.clear(); this.runtimeSequence = 0; this.runtimeStream = randomUUID(); this.runtimeAvailability = 'pending';
   }
   async readDesktopRuntime(catalog) {
+    const generation = this.runtimeGeneration;
     let runtime = new Map(this.runtimeCache);
     // A separate App Server reports desktop-owned chats as notLoaded. Keep
     // runtime projections from the desktop follower stream warm independently
@@ -238,18 +247,20 @@ export class StandaloneAdapter extends DesktopAdapter {
     if ((this.runtimeReader || (this.options.runtimeCatalog !== false && this.options.catalog !== false)) && Date.now() >= this.runtimeRetryAt) {
       try {
         if (!this.runtimeReader) {
-          this.runtimeReader = new DesktopRuntime(this.options);
+          this.runtimeReader = new CompatibleDesktopRuntime(this.options);
           this.runtimeReader.on('changed', statuses => {
             if (!this.runtimeMonitoring) return;
             for (const [id, status] of statuses) if (!this.ownedThreads.has(id)) {
               this.wakeOnRuntimeChange(id, this.runtimeCache.get(id), status);
               this.runtimeCache.set(id, status);
             }
+            this.runtimeAvailability = this.runtimeReader.availability ?? 'available';
             this.runtimeSequence++; this.emit('event', this.runtimeSnapshot());
           });
-          this.runtimeReader.on('unavailable', () => this.emit('event', { type: 'runtime.unavailable', error: '桌面运行状态暂不可用，正在自动重试' }));
+          this.runtimeReader.on('unavailable', () => this.runtimeUnavailable());
         }
         await this.runtimeReader.connect();
+        if (generation !== this.runtimeGeneration) return new Map();
         if (this.runtimeReader.read) {
           runtime = await this.runtimeReader.read({ ...catalog, threads: catalog.threads.filter(({ id }) => !this.ownedThreads.has(id)) });
         } else {
@@ -268,12 +279,15 @@ export class StandaloneAdapter extends DesktopAdapter {
         if (cursor) seen.add(cursor);
         } while (cursor);
         }
+        if (generation !== this.runtimeGeneration) return new Map();
+        this.runtimeAvailability = this.runtimeReader.availability ?? 'available';
       } catch (error) {
+        if (generation !== this.runtimeGeneration) return new Map();
         this.runtimeReader?.close(); this.runtimeRetryAt = Date.now() + 5000;
         // Retain evidence on a transient failure, and make the missing source
         // observable instead of silently presenting an incomplete status list.
         for (const [id, status] of this.runtimeCache) if (!runtime.has(id)) runtime.set(id, status);
-        this.emit('event', { type: 'runtime.unavailable', error: '桌面运行状态暂不可用，正在自动重试' });
+        this.runtimeUnavailable();
       }
     }
     // Pocket-owned chats run in independent processes as well. Ask only for

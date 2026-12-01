@@ -109,6 +109,40 @@ class ThreadStatusTest {
         Assert.assertFalse(peer.actions.contains("thread.read"))
     }
     private fun show() { compose.setContent { PocketTheme(appearance.value) { PocketApp(model, {}, null, {}) } } }
+
+    @Test fun missingRuntimeNeverClaimsZeroRunningAndRecoveryCannotBeUndoneByAnOlderFailure(){
+        catalog=catalog.map{JSONObject(it.toString()).put("status","notLoaded")}
+        peer.threadStatuses=runtimeEvent(1,"notLoaded","notLoaded").put("availability","unavailable")
+        start();show()
+        compose.onNodeWithContentDescription("筛选运行中对话").performClick()
+        compose.onNodeWithText("正在确认对话状态").assertIsDisplayed()
+        compose.onNodeWithText("暂无运行中的对话").assertDoesNotExist()
+        Assert.assertFalse(model.runtimeStatusAvailable)
+        peer.event(runtimeEvent(3).put("availability","available"))
+        until{model.runtimeStatusAvailable&&activity("run")==ThreadActivity.RUNNING}
+        peer.event(runtimeEvent(2,"notLoaded","notLoaded").put("availability","unavailable"))
+        Thread.sleep(100);compose.waitForIdle()
+        Assert.assertTrue(model.runtimeStatusAvailable)
+        Assert.assertEquals(ThreadActivity.RUNNING,activity("run"))
+        peer.event(runtimeEvent(4,"idle","idle").put("availability","available"))
+        until{activity("run")==ThreadActivity.IDLE&&activity("web")==ThreadActivity.IDLE}
+        compose.onNodeWithText("暂无运行中的对话").assertIsDisplayed()
+        screenshot("runtime-status-recovered")
+    }
+
+    @Test fun invalidatedRuntimeClearsOldRunningEvidenceAndReconnectResetsAvailability(){
+        catalog=catalog.map{JSONObject(it.toString()).put("status","notLoaded")}
+        peer.threadStatuses=runtimeEvent(1).put("availability","available")
+        start()
+        val invalid=runtimeEvent(2,"unknown","active").put("availability","partial")
+        invalid.getJSONArray("threads").getJSONObject(0).put("runtimeInvalidated",true)
+        peer.event(invalid)
+        until{activity("run")==ThreadActivity.UNKNOWN&&model.runtimeAvailability=="partial"}
+        compose.runOnUiThread{model.stop()}
+        peer.threadStatuses=runtimeEvent(1,"idle","idle").put("availability","available")
+        compose.runOnUiThread{model.start()}
+        until{model.connected&&model.runtimeStatusAvailable&&activity("run")==ThreadActivity.IDLE}
+    }
     private fun screenshot(name: String) {
         compose.waitForIdle(); Thread.sleep(400)
         val values = ContentValues().apply {

@@ -248,6 +248,22 @@ test('missing desktop runtime retains unknown evidence and never imports another
   unavailable=true;assert.equal((await a.listThreads()).threads[0].status,'notLoaded');
 });
 
+test('empty unavailable runtime is advertised in handshake and list; empty successful recovery publishes a new revision', async t => {
+  const server = new Server(); server.pages = async () => [];
+  let failing = true;
+  const reader = { async connect() { if (failing) throw Error('ECONNREFUSED'); }, async read() { return new Map(); }, close() {} };
+  const a = fixtureAdapter({ server, runtimeReader: reader }); t.after(() => a.close());
+  a.localCatalog = async () => ({ threads: [] });
+  const failed = await a.listThreads();
+  assert.equal(failed.runtimeStatus.availability, 'unavailable');
+  assert.deepEqual(failed.runtimeStatus.threads, []);
+  assert.equal(a.runtimeSnapshot().availability, 'unavailable');
+  failing = false; a.runtimeRetryAt = 0;
+  const recovered = await a.listThreads();
+  assert.equal(recovered.runtimeStatus.availability, 'available');
+  assert(recovered.runtimeStatus.revision > failed.runtimeStatus.revision);
+});
+
 function publicCreateFixture(t, options = {}) {
   class PublicServer extends Server {
     async closeAndWait() { if (options.stopError) throw options.stopError; this.close(); }

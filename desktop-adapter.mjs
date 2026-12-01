@@ -68,15 +68,52 @@ export function normalizeProjectMembership(thread, projects = []) {
     ...(project.canonicalProjectId ? { canonicalProjectId: project.canonicalProjectId } : {}) } : thread;
 }
 
+const PROJECT_STATE_KEYS = Object.freeze([
+  'local-projects', 'thread-project-assignments', 'projectless-thread-ids',
+  'thread-project-membership-host-ids', 'sidebar-project-thread-orders', 'project-order',
+  'app-server-projects-migration-by-host', 'app-server-project-id-by-legacy-project-id-by-host',
+]);
+const PROJECT_MIGRATION_PREFIX = 'electron-owner-value:app-server-projects-migration-by-host:';
+
+async function readProjectState(globalStatePath, globalStateDbPath) {
+  let exists = true;
+  try { await lstat(globalStateDbPath); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; exists = false; }
+  if (!exists) {
+    const legacy = record(JSON.parse(await readFile(globalStatePath, 'utf8')));
+    return Object.fromEntries(Object.entries(legacy).filter(([key]) => PROJECT_STATE_KEYS.includes(key) || key.startsWith(PROJECT_MIGRATION_PREFIX)));
+  }
+  // New desktops leave the old JSON behind after moving to SQLite. Read one
+  // consistent, read-only snapshot; missing/deleted keys must not revive JSON.
+  const db = new DatabaseSync(globalStateDbPath, { readOnly: true });
+  try {
+    return Object.fromEntries(db.prepare(`SELECT key, value FROM settings WHERE scope = 'global' AND
+      (key IN (${PROJECT_STATE_KEYS.map(() => '?').join(',')}) OR key LIKE ?)`).all(...PROJECT_STATE_KEYS, `${PROJECT_MIGRATION_PREFIX}%`)
+      .map(({ key, value }) => [key, JSON.parse(value)]));
+  } finally { db.close(); }
+}
+
+function projectMigration(global, identity, limitations) {
+  const scoped = Object.entries(global).filter(([key, value]) => key.startsWith(PROJECT_MIGRATION_PREFIX) && Object.hasOwn(record(value), identity));
+  if (scoped.length === 1) return record(scoped[0][1][identity]);
+  if (scoped.length > 1) {
+    // No account credentials are read to select an owner. Explicit shared
+    // memberships remain usable, but an ambiguous migration cannot erase them.
+    limitations.push('Desktop project migration ownership is not confirmed.');
+    return {};
+  }
+  return record(record(global['app-server-projects-migration-by-host'])[identity]);
+}
+
 // Read only catalog metadata. Conversation bodies, previews and rollout files
 // are deliberately outside this query. Legacy membership remains authoritative
 // until the desktop has completed its thread-assignment migration.
-export async function readDesktopCatalog({ codexHome = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), dbPath = path.join(codexHome, 'state_5.sqlite'), globalStatePath = path.join(codexHome, '.codex-global-state.json') } = {}) {
+export async function readDesktopCatalog({ codexHome = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), dbPath = path.join(codexHome, 'state_5.sqlite'), globalStatePath = path.join(codexHome, '.codex-global-state.json'), globalStateDbPath = path.join(codexHome, '.codex-global-state.sqlite') } = {}) {
   const limitations = []; let global = {}; let stateAvailable = false;
-  try { global = record(JSON.parse(await readFile(globalStatePath, 'utf8'))); stateAvailable = true; }
+  try { global = await readProjectState(globalStatePath, globalStateDbPath); stateAvailable = true; }
   catch { limitations.push('Desktop project membership metadata is unavailable.'); }
   const identity = `local:${codexHome}`;
-  const migration = record(record(global['app-server-projects-migration-by-host'])[identity]);
+  const migration = projectMigration(global, identity, limitations);
   const legacyToCanonical = record(record(global['app-server-project-id-by-legacy-project-id-by-host'])[identity]);
   const canonicalToLegacy = new Map(Object.entries(legacyToCanonical).filter(([, id]) => typeof id === 'string').map(([legacy, canonical]) => [canonical, legacy]));
   const projects = new Map();
@@ -95,7 +132,7 @@ export async function readDesktopCatalog({ codexHome = process.env.CODEX_HOME ??
     db = new DatabaseSync(dbPath, { readOnly: true });
     const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row => row.name));
     if (!columns.has('id')) throw new Error('Unsupported catalog schema');
-    const allowed = ['id', 'created_at', 'created_at_ms', 'updated_at', 'updated_at_ms', 'recency_at', 'recency_at_ms', 'source', 'model_provider', 'cwd', 'title', 'name', 'archived', 'model', 'reasoning_effort', 'originator', 'project_id', 'thread_section_id', 'section_position', 'is_pinned'];
+    const allowed = ['id', 'rollout_path', 'created_at', 'created_at_ms', 'updated_at', 'updated_at_ms', 'recency_at', 'recency_at_ms', 'source', 'model_provider', 'cwd', 'title', 'name', 'archived', 'model', 'reasoning_effort', 'originator', 'project_id', 'thread_section_id', 'section_position', 'is_pinned'];
     rows = db.prepare(`SELECT ${allowed.filter(name => columns.has(name)).join(', ')} FROM threads`).all();
     try { spawned = new Set(db.prepare('SELECT child_thread_id FROM thread_spawn_edges').all().map(row => row.child_thread_id)); } catch {}
     try {
@@ -153,7 +190,9 @@ export async function readDesktopCatalog({ codexHome = process.env.CODEX_HOME ??
     const ai = projectOrder.indexOf(a.projectId); const bi = projectOrder.indexOf(b.projectId);
     return (ai < 0 ? Infinity : ai) - (bi < 0 ? Infinity : bi) || (a.position ?? Infinity) - (b.position ?? Infinity) || a.label.localeCompare(b.label);
   });
-  return { threads, projects: orderedProjects, projectAuthority, source: 'desktop-local-metadata', localComplete: databaseAvailable && stateAvailable, limitations };
+  // Paths stay in the connector's private catalog, never in thread summaries.
+  const runtimePaths = new Map(rows.filter(row => typeof row.rollout_path === 'string').map(row => [row.id, row.rollout_path]));
+  return { threads, runtimePaths, projects: orderedProjects, projectAuthority, source: 'desktop-local-metadata', localComplete: databaseAvailable && stateAvailable, limitations };
 }
 
 export function normalizeThreadSettings(state) {

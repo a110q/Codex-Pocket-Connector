@@ -234,6 +234,76 @@ async function catalogFixture(t, { migrated = false } = {}) {
   return { codexHome: directory, dbPath, globalStatePath, global };
 }
 
+function writeProjectSettings(fixture, values) {
+  const db = new DatabaseSync(path.join(fixture.codexHome, '.codex-global-state.sqlite'));
+  db.exec('CREATE TABLE IF NOT EXISTS settings (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope,key)) WITHOUT ROWID');
+  const put = db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?, ?)');
+  for (const [key, value] of Object.entries(values)) put.run('global', key, JSON.stringify(value));
+  // Unrelated settings must not be loaded or decoded by the project reader.
+  put.run('global', 'private-not-project-metadata', 'not-json');
+  put.run('another-owner', 'local-projects', JSON.stringify({ private: { name: 'DO NOT READ' } }));
+  db.close();
+}
+
+test('current SQLite project settings replace stale JSON and keep a new desktop chat in its project', async t => {
+  const fixture = await catalogFixture(t);
+  const current = structuredClone(fixture.global);
+  current['local-projects']['new-project'] = { name: '电脑新项目', rootPaths: ['/new-project'] };
+  current['thread-project-assignments'].t4 = { projectKind: 'local', projectId: 'new-project' };
+  current['thread-project-membership-host-ids'] = { t4: 'local' };
+  current['electron-owner-value:app-server-projects-migration-by-host:signed-out'] = current['app-server-projects-migration-by-host'];
+  delete current['app-server-projects-migration-by-host'];
+  writeProjectSettings(fixture, current);
+  let catalog = await readDesktopCatalog(fixture);
+  assert.equal(catalog.localComplete, true);
+  assert.equal(catalog.projects.find(p => p.projectId === 'new-project')?.label, '电脑新项目');
+  assert.equal(catalog.threads.find(t => t.id === 't4').projectId, 'new-project');
+  assert.equal(catalog.threads.find(t => t.id === 't4').membershipSource, 'desktop-membership');
+  assert.equal(JSON.stringify(catalog).includes('DO NOT READ'), false);
+  current['local-projects']['new-project'].name = '电脑重命名后的项目';
+  writeProjectSettings(fixture, current);
+  catalog = await readDesktopCatalog(fixture);
+  assert.equal(catalog.projects.find(p => p.projectId === 'new-project').label, '电脑重命名后的项目');
+});
+
+test('SQLite empty project and assignment records do not resurrect stale JSON entries', async t => {
+  const fixture = await catalogFixture(t);
+  writeProjectSettings(fixture, { 'local-projects': {}, 'thread-project-assignments': {}, 'projectless-thread-ids': ['t3'] });
+  const catalog = await readDesktopCatalog(fixture);
+  assert.deepEqual(catalog.projects, []);
+  assert.equal(catalog.threads.find(t => t.id === 't3').projectId, null);
+  assert.equal(catalog.threads.find(t => t.id === 't3').membershipSource, 'desktop-projectless');
+});
+
+test('owner-scoped migration metadata controls canonical memberships without mixing owners', async t => {
+  const fixture = await catalogFixture(t, { migrated: true });
+  const current = structuredClone(fixture.global);
+  current['electron-owner-value:app-server-projects-migration-by-host:signed-out'] = current['app-server-projects-migration-by-host'];
+  delete current['app-server-projects-migration-by-host'];
+  writeProjectSettings(fixture, current);
+  let catalog = await readDesktopCatalog(fixture);
+  assert.equal(catalog.projectAuthority, 'canonical');
+  assert.equal(catalog.threads.find(t => t.id === 't3').projectId, null);
+  current['electron-owner-value:app-server-projects-migration-by-host:another-owner'] = {
+    [`local:${fixture.codexHome}`]: { projectsMigrated: true, threadAssignmentsMigrated: false }
+  };
+  writeProjectSettings(fixture, current);
+  catalog = await readDesktopCatalog(fixture);
+  assert.equal(catalog.projectAuthority, 'desktop-state');
+  assert.equal(catalog.threads.find(t => t.id === 't3').projectId, 'legacy-project');
+  assert(catalog.limitations.some(value => /migration/i.test(value)));
+});
+
+test('an unreadable current settings database does not fall back to outdated JSON assignments', async t => {
+  const fixture = await catalogFixture(t);
+  await writeFile(path.join(fixture.codexHome, '.codex-global-state.sqlite'), 'damaged database');
+  const catalog = await readDesktopCatalog(fixture);
+  assert.equal(catalog.localComplete, false);
+  assert.notEqual(catalog.projectAuthority, 'desktop-state');
+  assert.notEqual(catalog.threads.find(t => t.id === 't0').projectId, 'explicit-project');
+  assert(catalog.limitations.length > 0);
+});
+
 test('migrated project deletion is not resurrected from legacy JSON and an empty canonical list stays empty', async t => {
   const fixture = await catalogFixture(t, { migrated: true });
   let catalog = await readDesktopCatalog(fixture);

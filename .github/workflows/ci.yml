@@ -28,3 +28,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test test/connector-entry.test.mjs
+      - name: Verify Windows runtime file observation
+        shell: powershell
+        run: .\test\windows\runtime-writers.ps1
