@@ -234,7 +234,19 @@ export class Accounts {
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
       return { contacts };
     }
-    if (path === '/api/admin/users') return { users: this.db.prepare('SELECT * FROM accounts ORDER BY created_at DESC LIMIT 500').all().map(row=>{const computers=this.computers(row.id).map(computer=>({...computer,online:this.state(row)==='active'?this.computerOnline(computer.id):false}));return{ ...this.public(row), phone: this.db.prepare('SELECT name FROM account_phones WHERE user_id=?').get(row.id)?.name ?? null, computer: computers[0] ?? null, computers };}) };
+    if (path === '/api/admin/users') {
+      const offset = body.offset ?? 0;
+      const limit = body.limit ?? 500;
+      if (!Number.isSafeInteger(offset) || offset < 0) throw fail(400, '账号列表位置无效');
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw fail(400, '每次读取需要 1–500 个账号');
+      const total = this.db.prepare('SELECT count(*) AS n FROM accounts').get().n;
+      const rows = this.db.prepare('SELECT * FROM accounts ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?').all(limit,offset);
+      const users = rows.map(row => {
+        const computers = this.computers(row.id).map(computer => ({ ...computer, online:this.state(row)==='active'?this.computerOnline(computer.id):false }));
+        return { ...this.public(row), phone:this.db.prepare('SELECT name FROM account_phones WHERE user_id=?').get(row.id)?.name ?? null, computer:computers[0] ?? null, computers };
+      });
+      return { users, total, nextOffset:offset + users.length < total ? offset + users.length : null };
+    }
     if (path === '/api/admin/users/computers') {
       const target=this.row(body.userId),limit=body.limit;
       if(!target)throw fail(404,'账号不存在');

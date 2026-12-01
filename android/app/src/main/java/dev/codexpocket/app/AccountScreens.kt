@@ -2,6 +2,9 @@ package dev.codexpocket.app
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -101,7 +104,9 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
             Text(if(user?.isNull("expiresAt")!=false)"超级管理员"else"有效期至 ${accountDate(user.optLong("expiresAt"))}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    if(account.isAdmin){
+    // Opening the system picker temporarily clears verification in onStop.
+    // Keep the editor registered; AccountModel and the service still authorize every write.
+    if(account.loggedIn&&user?.optString("role")=="admin"&&user.optString("accessState")=="active"){
         UtilityRow("用户中心","${account.users.size} 个账号 · 查看用户列表与设备额度","会话",onUsers)
         UtilityRow("管理中心","${account.pending} 个待审批申请 · ${account.alerts} 条未处理提醒","任务",onAdmin)
         ContactEntry(account,admin=true)
@@ -124,79 +129,104 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
     }},confirmButton={TextButton(onClick={submit(old,next)},enabled=next.length>=10&&next==confirm&&(!oldRequired||old.isNotBlank())){Text("保存")}},dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="all"):List<JSONObject> {
+    val words=query.trim().split(Regex("\\s+")).filter{it.isNotEmpty()}
+    return users.filter{user->
+        (state=="all"||user.optString("accessState")==state)&&words.all{word->
+            val fields=listOf(user.optString("username"),user.optString("displayName"),user.optString("reason"),user.optString("phone"))+
+                user.optJSONArray("computers").objects().ifEmpty{listOfNotNull(user.optJSONObject("computer"))}.map{it.optString("name")}
+            fields.any{it.contains(word,ignoreCase=true)}
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class,ExperimentalMaterial3Api::class)
 @Composable fun AdminScreen(account:AccountModel,initialFilter:String="pending"){
-    if(!account.isAdmin){Text("需要管理员权限",Modifier.padding(24.dp));return}
-    var filter by rememberSaveable(initialFilter){mutableStateOf(initialFilter)};var target by remember{mutableStateOf<JSONObject?>(null)}
+    if(!account.loggedIn||account.user?.optString("role")!="admin"||account.user?.optString("accessState")!="active"){Text("需要管理员权限",Modifier.padding(24.dp));return}
+    var filter by rememberSaveable(initialFilter){mutableStateOf(initialFilter)}
+    var query by rememberSaveable{mutableStateOf("")}
+    var state by rememberSaveable{mutableStateOf("all")}
+    var target by remember{mutableStateOf<JSONObject?>(null)}
     var action by remember{mutableStateOf("")};var create by remember{mutableStateOf(false)}
     var removing by remember{mutableStateOf<Pair<JSONObject,JSONObject>?>(null)}
-    Column(Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("账号与授权",fontSize=22.sp,fontWeight=FontWeight.Bold);TextButton(onClick=account::refresh,enabled=!account.busy){Text("刷新")}}
-        Text("${account.pending} 个待审批 · ${account.alerts} 条安全提醒",color=MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            listOf("pending" to "待审批","all" to "全部账号","security" to "安全提醒","events" to "操作记录").forEach{(id,label)->FilterChip(filter==id,{filter=id},label={Text(label)})}
+    val colors=MaterialTheme.colorScheme
+    val manageable=account.isAdmin&&!account.busy
+    val showingUsers=filter=="pending"||filter=="all"
+    val users=remember(account.users,query,filter,state){filterAdminUsers(account.users,query,if(filter=="pending")"pending" else state)}
+    val events=account.events.filter{event->
+        (filter=="events"||event.optString("severity")=="warning")&&
+            (query.isBlank()||listOf(event.optString("summary"),event.optString("username"),event.optJSONObject("details")?.optString("username").orEmpty()).any{it.contains(query.trim(),ignoreCase=true)})
+    }
+    Column(Modifier.fillMaxSize().navigationBarsPadding()){
+        Column(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Column(Modifier.weight(1f)){
+                    Text("账号与授权",fontSize=22.sp,fontWeight=FontWeight.SemiBold)
+                    Text("${account.pending} 个待审批 · ${account.alerts} 条安全提醒",fontSize=12.sp,color=colors.onSurfaceVariant)
+                }
+                TextButton(onClick=account::refresh,enabled=!account.busy){Text("刷新")}
+            }
+            val sections=listOf("all" to "全部账号","pending" to "待审批","security" to "安全提醒","events" to "操作记录")
+            ScrollableTabRow(sections.indexOfFirst{it.first==filter}.coerceAtLeast(0),containerColor=colors.background,contentColor=colors.primary,edgePadding=0.dp,divider={}){
+                sections.forEach{(id,label)->
+                    Tab(selected=filter==id,onClick={filter=id;query=""},text={Text(label)},modifier=Modifier.heightIn(min=48.dp))
+                }
+            }
+            OutlinedTextField(query,{query=it},singleLine=true,placeholder={Text(if(showingUsers)"搜索账号、称呼或电脑"else"搜索账号或记录")},
+                leadingIcon={PocketIcon("搜索")},trailingIcon={if(query.isNotEmpty())TextButton(onClick={query=""}){Text("清空")}},
+                shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth().testTag("admin-search"))
+            if(filter=="all")Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                listOf("all" to "全部状态","active" to "正常","pending" to "待批准","expired" to "到期","disabled" to "停用","rejected" to "未通过").forEach{(id,label)->
+                    FilterChip(state==id,{state=id},label={Text(label)},modifier=Modifier.heightIn(min=48.dp).testTag("admin-state-$id"))
+                }
+            }
         }
-        account.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-        account.notice?.let{Text(it,color=MaterialTheme.colorScheme.primary)}
-        if(account.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(filter=="pending"||filter=="all"){
-            Button(onClick={create=true},enabled=!account.busy,modifier=Modifier.fillMaxWidth()){Text("创建并分配用户账号")}
-            val list=account.users.filter{filter=="all"||it.optString("accessState")=="pending"}
-            if(list.isEmpty())Text("暂无待处理账号",Modifier.padding(vertical=24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
-            list.forEach{user->
-                Surface(shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-                    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text(user.optString("displayName"),fontWeight=FontWeight.SemiBold);Text("${user.optString("username")} · ${accountStateLabel(user.optString("accessState"))}",fontSize=13.sp)
-                        Text(user.optString("reason"),fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        if(!user.isNull("expiresAt"))Text("有效期至 ${accountDate(user.optLong("expiresAt"))}",fontSize=12.sp)
-                        val computers=user.optJSONArray("computers").objects().ifEmpty{listOfNotNull(user.optJSONObject("computer"))}
-                        Text("手机：${user.optString("phone").takeIf{it!="null"}?:"未绑定"} · 电脑：${computers.size} / ${user.optInt("maxComputers",5)} 台",fontSize=12.sp)
-                        computers.forEach{computer->
-                            Row(Modifier.fillMaxWidth().padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                PocketIcon("电脑",Modifier.size(18.dp))
-                                Text(computer.optString("name").ifBlank{"未命名电脑"},Modifier.weight(1f),fontSize=13.sp,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                ComputerOnlineIndicator(computer,account.usersVerified)
-                                if(user.optString("role")!="admin"||user.optString("id")==account.user?.optString("id"))TextButton(onClick={removing=user to computer},enabled=!account.busy,modifier=Modifier.testTag("remove-computer-${computer.getString("id")}").semantics{contentDescription="移除 ${user.optString("username")} 的电脑：${computer.optString("name")}"}){Text("移除",fontSize=12.sp)}
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("admin-list"),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=12.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            item{
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    account.error?.let{Text(it,color=colors.error,modifier=Modifier.testTag("admin-error"))}
+                    account.notice?.let{Text(it,color=colors.primary)}
+                    if(account.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if(!account.usersVerified&&account.users.isNotEmpty())Text("以下是上次读取的账号，刷新成功后可继续管理。",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    if(showingUsers&&account.usersLimited)Text("当前服务只返回最近 500 个账号，搜索仅在这些账号中进行。升级服务后可查询全部账号。",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text(if(showingUsers)"${users.size} 个账号"else"${events.size} 条记录",Modifier.weight(1f),fontSize=13.sp,color=colors.onSurfaceVariant, maxLines=2)
+                        if(showingUsers)FilledTonalButton(onClick={create=true},enabled=manageable){PocketIcon("新增",Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("新建账号")}
+                    }
+                    if(filter=="security")Text("这里是客户端状态报告，可能被伪造或遗漏。由你决定是否停用账号。",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    if(!showingUsers&&account.events.size>=200)Text("仅显示最近 200 条记录，搜索在这些记录中进行。",fontSize=12.sp,color=colors.onSurfaceVariant)
+                }
+            }
+            if(showingUsers){
+                if(users.isEmpty()&&!account.busy)item{
+                    AdminEmptyState(if(query.isNotBlank()||state!="all"&&filter=="all")"没有找到匹配的账号"else if(filter=="pending")"暂无待审批账号"else"暂无账号",if(query.isNotBlank()||state!="all"&&filter=="all")"换个关键词，或清空筛选后再试。"else if(filter=="pending")"新申请会显示在这里。"else"可以创建账号并分配使用期限。")
+                }
+                items(users,key={it.getString("id")}){user->
+                    AdminUserCard(user,account.usersVerified,manageable,account.user?.optString("id"),
+                        onAction={next->target=user;action=next},onRemove={computer->removing=user to computer})
+                }
+            }else{
+                if(events.isEmpty()&&!account.busy)item{AdminEmptyState(if(query.isBlank())"暂无记录"else"没有找到匹配的记录",if(query.isBlank())"新的操作会显示在这里。"else"换个关键词再试。")}
+                items(events,key={it.getString("id")}){event->
+                    Surface(shape=RoundedCornerShape(14.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
+                        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text(event.optString("summary"),fontWeight=FontWeight.SemiBold)
+                            val username=event.optString("username").takeIf{it.isNotBlank()&&it!="null"}?:event.optJSONObject("details")?.optString("username")?.takeIf{it.isNotBlank()}?:"已删除账号"
+                            Text("$username · ${accountDate(event.optLong("createdAt"))}",fontSize=12.sp,color=colors.onSurfaceVariant)
+                            if(event.optString("severity")=="warning"){
+                                Text("版本：${event.optJSONObject("details")?.optString("version").orEmpty()}",fontSize=12.sp)
+                                FlowRow{
+                                    if(event.isNull("acknowledgedAt"))TextButton(onClick={account.acknowledge(event.getString("id"))},enabled=manageable){Text("标记已处理")}
+                                    val user=account.users.find{it.optString("id")==event.optString("userId")}
+                                    if(user!=null&&user.optString("role")!="admin"&&user.optString("accessState")=="active")TextButton(onClick={target=user;action="disable"},enabled=manageable){Text("停用此账号",color=colors.error)}
+                                }
                             }
-                        }
-                        TextButton(onClick={target=user;action="quota"},enabled=!account.busy){Text("调整电脑额度")}
-                        if(user.optString("role")!="admin")FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            if(user.optString("accessState")=="pending"){
-                                TextButton(onClick={target=user;action="approve"},enabled=!account.busy){Text("批准")}
-                                TextButton(onClick={target=user;action="reject"},enabled=!account.busy){Text("拒绝")}
-                            }else{
-                                TextButton(onClick={target=user;action=if(user.optString("accessState")=="active")"disable"else"enable"},enabled=!account.busy){Text(if(user.optString("accessState")=="active")"停用账号"else"启用 / 续期")}
-                            }
-                            TextButton(onClick={target=user;action="phone"},enabled=!account.busy){Text("移除手机")}
-                            TextButton(onClick={target=user;action="password"},enabled=!account.busy){Text("重置密码")}
-                            TextButton(onClick={target=user;action="delete"},enabled=!account.busy,modifier=Modifier.testTag("delete-account-${user.getString("id")}")){Text("删除账号",color=MaterialTheme.colorScheme.error)}
                         }
                     }
                 }
             }
-        }else{
-            if(filter=="security")Text("这里是客户端状态报告，可能被伪造或遗漏。由你决定是否停用账号。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            val list=account.events.filter{filter=="events"||it.optString("severity")=="warning"}
-            if(list.isEmpty())Text("暂无记录",Modifier.padding(vertical=24.dp))
-            list.forEach{event->
-                Surface(shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-                    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text(event.optString("summary"),fontWeight=FontWeight.SemiBold)
-                        val eventUsername=event.optString("username").takeIf{it.isNotBlank()&&it!="null"}?:event.optJSONObject("details")?.optString("username")?.takeIf{it.isNotBlank()}?:"已删除账号"
-                        Text("$eventUsername · ${accountDate(event.optLong("createdAt"))}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        if(event.optString("severity")=="warning"){
-                            Text("版本：${event.optJSONObject("details")?.optString("version").orEmpty()}",fontSize=12.sp)
-                            Row{
-                                if(event.isNull("acknowledgedAt"))TextButton(onClick={account.acknowledge(event.getString("id"))},enabled=!account.busy){Text("标记已处理")}
-                                val user=account.users.find{it.optString("id")==event.optString("userId")}
-                                if(user!=null&&user.optString("role")!="admin"&&user.optString("accessState")=="active")TextButton(onClick={target=user;action="disable"},enabled=!account.busy){Text("停用此账号",color=MaterialTheme.colorScheme.error)}
-                            }
-                        }
-                    }
-                }
-            }
+            item{Text("前台每 15 秒检查。后台提醒受系统调度和通知权限影响。",fontSize=11.sp,color=colors.onSurfaceVariant)}
         }
-        Text("前台每 15 秒检查。后台提醒受系统调度和通知权限影响。",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     target?.let{user->
         if(action=="quota")ComputerQuotaDialog(user,{target=null}){account.computerLimit(user.getString("id"),it);target=null}
@@ -212,6 +242,69 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
         }},confirmButton={TextButton(onClick={account.removeComputer(user.getString("id"),computer.getString("id"));removing=null},enabled=!account.busy){Text("确认移除",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={removing=null}){Text("取消")}})
     }
     if(create)CreateAccountDialog({create=false}){name,pass,display,days->account.create(name,pass,display,days);create=false}
+}
+
+@Composable private fun AdminEmptyState(title:String,description:String){
+    Column(Modifier.fillMaxWidth().padding(vertical=32.dp),verticalArrangement=Arrangement.spacedBy(8.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        PocketIcon("搜索",Modifier.size(28.dp))
+        Text(title,fontWeight=FontWeight.SemiBold)
+        Text(description,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun AdminUserCard(user:JSONObject,fresh:Boolean,enabled:Boolean,owner:String?,onAction:(String)->Unit,onRemove:(JSONObject)->Unit){
+    val id=user.getString("id");val state=user.optString("accessState");val admin=user.optString("role")=="admin"
+    val colors=MaterialTheme.colorScheme
+    var expanded by rememberSaveable(id){mutableStateOf(false)}
+    val computers=user.optJSONArray("computers").objects().ifEmpty{listOfNotNull(user.optJSONObject("computer"))}
+    val name=user.optString("displayName").ifBlank{user.optString("username")}
+    Surface(modifier=Modifier.testTag("account-card-$id"),shape=RoundedCornerShape(16.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Row(verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Text(name,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=if(expanded)Int.MAX_VALUE else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(user.optString("username"),fontSize=13.sp,color=colors.onSurfaceVariant)
+                }
+                Surface(shape=RoundedCornerShape(6.dp),color=if(state=="active")colors.primaryContainer else colors.surfaceVariant){
+                    Text(if(admin)"管理员"else accountStateLabel(state),Modifier.padding(horizontal=8.dp,vertical=5.dp),fontSize=12.sp,color=if(state=="active")colors.onPrimaryContainer else colors.onSurfaceVariant)
+                }
+            }
+            if(state=="pending"||expanded)user.optString("reason").takeIf{it.isNotBlank()}?.let{Text(it,fontSize=13.sp,color=colors.onSurfaceVariant,maxLines=if(expanded)Int.MAX_VALUE else 2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)}
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    Text("电脑 ${computers.size} / ${user.optInt("maxComputers",5)} 台",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    Text(if(user.isNull("expiresAt"))"未设置到期日"else"有效期至 ${accountDate(user.optLong("expiresAt"))}",fontSize=12.sp,color=colors.onSurfaceVariant)
+                }
+                TextButton(onClick={expanded=!expanded},modifier=Modifier.testTag("manage-account-$id")){Text(if(expanded)"收起详情"else"管理账号")}
+            }
+            if(state=="pending"&&!admin)Row{
+                FilledTonalButton(onClick={onAction("approve")},enabled=enabled){Text("批准")}
+                TextButton(onClick={onAction("reject")},enabled=enabled){Text("拒绝")}
+            }
+            if(expanded){
+                HorizontalDivider(color=colors.outlineVariant)
+                Text("手机：${user.optString("phone").takeIf{it!="null"&&it.isNotBlank()}?:"未绑定"}",fontSize=13.sp)
+                computers.forEach{computer->
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        PocketIcon("电脑",Modifier.size(18.dp))
+                        Text(computer.optString("name").ifBlank{"未命名电脑"},Modifier.weight(1f),fontSize=13.sp,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        ComputerOnlineIndicator(computer,fresh)
+                        if(!admin||id==owner)TextButton(onClick={onRemove(computer)},enabled=enabled,modifier=Modifier.testTag("remove-computer-${computer.getString("id")}").semantics{contentDescription="移除 ${user.optString("username")} 的电脑：${computer.optString("name")}"}){Text("移除",fontSize=12.sp)}
+                    }
+                }
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    TextButton(onClick={onAction("quota")},enabled=enabled){Text("调整电脑额度")}
+                    if(!admin){
+                        if(state!="pending")TextButton(onClick={onAction(if(state=="active")"disable"else"enable")},enabled=enabled){Text(if(state=="active")"停用账号"else"启用 / 续期")}
+                        TextButton(onClick={onAction("phone")},enabled=enabled){Text("移除手机")}
+                        TextButton(onClick={onAction("password")},enabled=enabled){Text("重置密码")}
+                        TextButton(onClick={onAction("delete")},enabled=enabled,modifier=Modifier.testTag("delete-account-$id")){Text("删除账号",color=colors.error)}
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable fun ComputerOnlineIndicator(computer:JSONObject,fresh:Boolean=true){

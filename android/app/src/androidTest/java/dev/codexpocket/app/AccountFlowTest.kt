@@ -93,13 +93,13 @@ class AccountFlowTest {
         compose.onNodeWithText("安全提醒",substring=false).performClick()
         compose.onNodeWithText("客户端签名与正式发布证书不一致").assertIsDisplayed()
         shot("04-admin-alert")
-        compose.onNodeWithText("停用此账号").performScrollTo().performClick()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasText("停用此账号"));compose.onNodeWithText("停用此账号").performClick()
         compose.onNodeWithText("确认",substring=false).performClick()
         until{!account.busy&&account.users.any{it.optString("id")==id&&it.optString("accessState")=="disabled"}}
         try{api.post("/api/account/me",token=token);Assert.fail("Logged-out session must remain revoked")}catch(e:AccountException){Assert.assertEquals(401,e.status)}
         val disabled=api.post("/api/account/login",JSONObject().put("username",username).put("password",password).put("client","desktop").put("deviceId",Encoding.secret()))
         Assert.assertEquals("disabled",disabled.getJSONObject("user").getString("accessState"))
-        compose.onNodeWithText("标记已处理").performScrollTo().performClick()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasText("标记已处理"));compose.onNodeWithText("标记已处理").performClick()
         until{!account.busy&&account.alerts==0}
         compose.onNodeWithText("全部账号").performClick();shot("05-admin-users")
         compose.runOnUiThread{account.logout()};until{!account.loggedIn}
@@ -152,7 +152,13 @@ class AccountFlowTest {
         val ownerKeep=enroll(token,"管理员办公电脑");val ownerRemove=enroll(token,"管理员备用电脑")
         compose.runOnUiThread{account.login("owner",password)};until{account.isAdmin&&!account.busy}
         compose.onNodeWithContentDescription("打开设置").performClick();compose.onNodeWithText("用户中心").performScrollTo().performClick()
-        fun choose(id:String){compose.onNodeWithTag("remove-computer-$id").performScrollTo().performClick()}
+        fun choose(computerId:String){
+            val userId=account.users.first{u->u.optJSONArray("computers").objects().any{it.optString("id")==computerId}}.getString("id")
+            compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("manage-account-$userId"))
+            if(compose.onNodeWithTag("manage-account-$userId").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text=="管理账号")compose.onNodeWithTag("manage-account-$userId").performClick()
+            compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("remove-computer-$computerId"))
+            compose.onNodeWithTag("remove-computer-$computerId").performClick()
+        }
         choose(remove);compose.onNodeWithText("取消",substring=false).performClick()
         Assert.assertEquals(2,account.users.first{it.optString("id")==user.getString("id")}.getJSONArray("computers").length())
         choose(remove);shot("selected-computer-confirm");compose.onNodeWithText("确认移除").performClick()
@@ -175,13 +181,19 @@ class AccountFlowTest {
         compose.runOnUiThread{account.login("owner",password)};until{account.isAdmin&&!account.busy}
         compose.onNodeWithContentDescription("打开设置").performClick();compose.onNodeWithText("用户中心").performScrollTo().performClick()
         compose.onNodeWithTag("delete-account-$ownerId").assertDoesNotExist()
-        compose.onNodeWithTag("delete-account-$id").performScrollTo().performClick()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("manage-account-$id"))
+        if(compose.onNodeWithTag("manage-account-$id").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text=="管理账号")compose.onNodeWithTag("manage-account-$id").performClick()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("delete-account-$id"))
+        compose.onNodeWithTag("delete-account-$id").performClick()
         compose.onNodeWithTag("confirm-delete-account").assertIsNotEnabled()
         compose.onNodeWithTag("delete-account-confirmation").performTextInput("incorrect")
         compose.onNodeWithTag("confirm-delete-account").assertIsNotEnabled()
         compose.onNodeWithText("取消",substring=false).performClick()
         Assert.assertEquals(id,api.post("/api/account/me",token=deletedSession).getJSONObject("user").getString("id"))
-        compose.onNodeWithTag("delete-account-$id").performScrollTo().performClick()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("manage-account-$id"))
+        if(compose.onNodeWithTag("manage-account-$id").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].first().text=="管理账号")compose.onNodeWithTag("manage-account-$id").performClick()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("delete-account-$id"))
+        compose.onNodeWithTag("delete-account-$id").performClick()
         compose.onNodeWithTag("delete-account-confirmation").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText,androidx.compose.ui.text.AnnotatedString("")))
         compose.onNodeWithTag("delete-account-confirmation").performTextInput(username)
         androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -190,7 +202,8 @@ class AccountFlowTest {
         compose.onNodeWithTag("confirm-delete-account").performClick()
         until{!account.busy&&account.users.none{it.optString("id")==id}}
         compose.onNodeWithTag("delete-account-$id").assertDoesNotExist()
-        compose.onNodeWithText("账号 $username 已删除").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasText("账号 $username 已删除"))
+        compose.onNodeWithText("账号 $username 已删除").assertIsDisplayed()
         Assert.assertTrue(account.isAdmin)
         Assert.assertTrue(account.users.any{it.optString("id")==ownerId})
         try{api.post("/api/account/me",token=deletedSession);Assert.fail("Deleted account sessions must be invalid")}catch(e:AccountException){Assert.assertEquals(401,e.status)}
@@ -207,7 +220,7 @@ class AccountFlowTest {
     @Test fun lanEntryPairsAndConnectsWithoutLoginAndRejectsPublicAddresses(){
         val args=InstrumentationRegistry.getArguments();val pairing=args.getString("lanPairing")!!
         val config=JSONObject(pairing);Assert.assertTrue(PocketConnection.isLanPairing(config))
-        Assert.assertFalse(PocketConnection.isLanPairing(JSONObject(pairing).put("relay","https://203.0.113.10:24443")))
+        Assert.assertFalse(PocketConnection.isLanPairing(JSONObject(pairing).put("relay","https://82.157.186.24:24443")))
         Assert.assertFalse(PocketConnection.isLanPairing(JSONObject(pairing).put("relay","https://192.168.1.300:24444")))
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
         compose.onNodeWithText("局域网使用").performClick()

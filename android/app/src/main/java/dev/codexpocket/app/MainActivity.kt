@@ -262,7 +262,7 @@ class MainActivity : ComponentActivity() {
                             })
                     }
                     2->ComputerScreen(model,scan,{showPair=true})
-                    4,5->if(account?.isAdmin==true)key(tab){AdminScreen(account,if(tab==5)"all"else"pending")}else Text("需要管理员权限")
+                    4,5->if(account!=null)key(tab){AdminScreen(account,if(tab==5)"all"else"pending")}else Text("需要管理员权限")
                     else->SettingsScreen(model,onComputer={tab=2},onTasks={tab=1},account=account,onAdmin={tab=4},onUsers={tab=5},onExitLan=onExitLan,onEnterLan=onEnterLan,onSwitchService=onSwitchService)
                 }
             }

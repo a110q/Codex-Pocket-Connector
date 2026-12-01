@@ -27,6 +27,36 @@ async function setup(t) {
   return Object.assign(f,{post,root,register,approve,desktop,host});
 }
 
+test('admin user pages include older accounts once, retain device ownership and enforce authorization',async t=>{
+  const f=await setup(t),visitor=await f.register('page_visitor');
+  const db=new DatabaseSync(f.dbPath);
+  try {
+    const root=db.prepare('SELECT * FROM accounts WHERE id=?').get(f.root.user.id);
+    const insert=db.prepare('INSERT INTO accounts(id,username,display_name,password_hash,role,status,reason,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)');
+    db.exec('BEGIN');
+    for(let n=0;n<505;n++)insert.run(`page-${n}`,`page_${String(n).padStart(3,'0')}`,`分页测试 ${n}`,root.password_hash,'user','pending','隔离分页测试',root.created_at-1000,root.created_at-1000);
+    db.exec('COMMIT');
+  } finally { db.close(); }
+  const first=await f.call('/api/admin/users',{limit:100},f.root.token);
+  assert.equal(first.total,507);assert.equal(first.users.length,100);assert.equal(first.nextOffset,100);
+  const users=[...first.users];let next=first.nextOffset;
+  while(next!==null){const page=await f.call('/api/admin/users',{offset:next,limit:100},f.root.token);users.push(...page.users);next=page.nextOffset;}
+  const second=await f.call('/api/admin/users',{offset:500},f.root.token);
+  assert.equal(second.users.length,7);assert.equal(second.nextOffset,null);
+  const ids=users.map(u=>u.id);
+  assert.equal(new Set(ids).size,507);assert(ids.includes('page-0'));
+  const phone=users.find(u=>u.id===visitor.user.id);
+  assert(Array.isArray(phone.computers));assert.equal(phone.phone,null);
+  assert(!JSON.stringify(first).includes('password_hash'));
+  assert.equal((await f.post('/api/admin/users',{offset:500},visitor.phone.token)).status,403);
+  assert.equal((await f.post('/api/admin/users',{offset:500})).status,401);
+  for(const offset of [-1,1.5,'500',Number.MAX_SAFE_INTEGER+1])assert.equal((await f.post('/api/admin/users',{offset},f.root.token)).status,400);
+  for(const limit of [0,501,1.5,'100'])assert.equal((await f.post('/api/admin/users',{limit},f.root.token)).status,400);
+  assert.deepEqual((await f.call('/api/admin/users',{offset:507},f.root.token)).users,[]);
+  await f.restartRelay();
+  assert.equal((await f.call('/api/admin/users',{offset:500},f.root.token)).users.length,7);
+});
+
 test('admin computer presence follows each desktop socket, never mobile-only pairing or stored bindings',async t=>{
   const f=await setup(t),alice=await f.register('presence');await f.approve(alice.user);
   await f.call('/api/account/me',{},alice.phone.token);

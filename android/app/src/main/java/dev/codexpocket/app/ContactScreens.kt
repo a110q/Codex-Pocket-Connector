@@ -59,7 +59,7 @@ class ContactsModel(private val context:Context,private val account:AccountModel
     }catch(e:CancellationException){throw e}catch(e:Exception){editable=false;error=if(e is AccountException&&e.status==404)"当前服务尚未升级联系方式管理功能。"else"暂时无法刷新联系方式，请稍后重试。"}finally{busy=false}}}
     fun save(value:JSONObject){if(busy||!editable)return;busy=true;error=null;message=null;scope.launch{try{
         val result=account?.saveContacts(value)?:throw IllegalStateException("需要管理员权限")
-        contacts=result;store.save(JSONObject().put("contacts",result));message="联系方式已保存，用户重新打开页面即可看到。"
+        contacts=result;store.save(JSONObject().put("contacts",result));message="联系方式已保存"
     }catch(e:CancellationException){throw e}catch(e:Exception){error=when{e is AccountException&&e.status==404->"当前服务尚未升级联系方式管理功能。";e is AccountException&&e.status<500->e.message?:"保存失败，请重试";else->"保存失败，请检查网络后重试。"}}finally{busy=false}}}
 }
 
@@ -76,32 +76,38 @@ class ContactsModel(private val context:Context,private val account:AccountModel
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun ContactScreen(model:ContactsModel,admin:Boolean=false,onBack:()->Unit){
     val context=LocalContext.current;val clipboard=LocalClipboardManager.current;val scope=rememberCoroutineScope()
     val colors=MaterialTheme.colorScheme
     var draft by remember(model.contacts){mutableStateOf(JSONObject(model.contacts.toString()))}
     var expanded by remember{mutableStateOf<Pair<String,String>?>(null)}
     var localMessage by remember{mutableStateOf<String?>(null)}
+    var localError by remember{mutableStateOf<String?>(null)}
     var picking by remember{mutableStateOf("personalQr")}
     var processing by remember{mutableStateOf(false)}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{
-        processing=true;localMessage=null
+        processing=true;localMessage=null;localError=null
         try{val value=withContext(Dispatchers.IO){prepareContactImage(context,uri)};draft=JSONObject(draft.toString()).put(picking,value)}
-        catch(e:CancellationException){throw e}catch(e:Exception){localMessage=e.message?:"无法读取图片，请重新选择"}finally{processing=false}
+        catch(e:CancellationException){throw e}catch(e:Exception){localError=if(e is IllegalArgumentException||e is IllegalStateException)e.message?:"无法读取图片，请重新选择"else"无法读取图片，请重新选择"}finally{processing=false}
     }}
     LaunchedEffect(model){model.refresh()}
     val data=if(admin)draft else model.contacts
-    Surface(Modifier.fillMaxSize(),color=colors.background){Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()){
-        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回设置",enabled=!model.busy&&!processing,onClick=onBack);Text(if(admin)"联系方式管理"else"联系我们",fontSize=18.sp,fontWeight=FontWeight.SemiBold)}
+    val dirty=admin&&draft.toString()!=model.contacts.toString()
+    Surface(Modifier.fillMaxSize().testTag("contact-screen"),color=colors.background){Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()){
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+            PocketAction("返回","返回设置",enabled=!model.busy&&!processing,onClick=onBack)
+            Text(if(admin)"联系方式管理"else"联系我们",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+            PocketAction("刷新","刷新联系方式",enabled=!model.busy&&!processing){model.refresh()}
+        }
         HorizontalDivider(color=colors.outlineVariant)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             if(model.busy||processing)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(admin) {
-                Text("让用户找到你。",fontSize=26.sp,fontWeight=FontWeight.SemiBold)
-                Text("保存后对当前服务的用户生效。群码失效时，可以随时在这里换新。",fontSize=13.sp,color=colors.onSurfaceVariant)
-                model.error?.let{Text(it,color=colors.error)}
-                listOf("title" to "页面标题","description" to "联系说明","wechatId" to "个人微信号（选填）","groupExpiresOn" to "群码有效期（年-月-日，选填）").forEach{(key,label)->
-                    OutlinedTextField(data.optString(key),{draft=JSONObject(draft.toString()).put(key,it.take(if(key=="description")500 else if(key=="title")60 else if(key=="wechatId")64 else 10))},label={Text(label)},modifier=Modifier.fillMaxWidth(),enabled=model.editable&&!model.busy&&!processing,singleLine=key!="description",minLines=if(key=="description")3 else 1)
+                Text("联系信息",fontSize=22.sp,fontWeight=FontWeight.SemiBold)
+                Text("选图后先预览，点击底部保存才会更新当前服务的联系方式。相册原图不变。",fontSize=13.sp,color=colors.onSurfaceVariant)
+                listOf("title" to "页面标题","description" to "联系说明").forEach{(key,label)->
+                    OutlinedTextField(data.optString(key),{draft=JSONObject(draft.toString()).put(key,it.take(if(key=="description")500 else if(key=="title")60 else if(key=="wechatId")64 else 10))},label={Text(label)},modifier=Modifier.fillMaxWidth(),enabled=model.editable&&!model.busy&&!processing,singleLine=key!="description",minLines=if(key=="description")2 else 1)
                 }
             }else{
                 CodexMark(Modifier.size(40.dp));Text(data.optString("title").ifBlank{"联系与交流"},fontSize=26.sp,fontWeight=FontWeight.SemiBold)
@@ -115,10 +121,10 @@ class ContactsModel(private val context:Context,private val account:AccountModel
                         Text(label,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
                         if(key=="groupQr"&&data.optString("groupExpiresOn").isNotBlank()){
                             val date=data.optString("groupExpiresOn");val expired=try{!LocalDate.now().isBefore(LocalDate.parse(date))}catch(_:Exception){false}
-                            Text(if(expired)"群二维码已到期，请添加个人微信获取新群码。"else"请在 $date 前使用，实际有效期以微信为准。",fontSize=12.sp,color=if(expired)colors.error else colors.onSurfaceVariant,modifier=Modifier.testTag("contact-expiry"))
+                            Text(if(expired&&admin)"群二维码已到期，请更换二维码并更新有效期。"else if(expired)"群二维码已到期，请添加个人微信获取新群码。"else"请在 $date 前使用，实际有效期以微信为准。",fontSize=12.sp,color=if(expired)colors.error else colors.onSurfaceVariant,modifier=Modifier.testTag("contact-expiry"))
                         }
                         if(bitmap!=null){
-                            Image(bitmap.asImageBitmap(),"$label 二维码，点击放大",Modifier.fillMaxWidth().heightIn(max=330.dp).background(Color.White,RoundedCornerShape(10.dp)).clickable{expanded=label to value}.padding(8.dp),contentScale=ContentScale.Fit)
+                            Image(bitmap.asImageBitmap(),"$label 二维码，点击放大",Modifier.fillMaxWidth().height(if(admin)180.dp else 260.dp).background(Color.White,RoundedCornerShape(10.dp)).clickable{expanded=label to value}.padding(8.dp),contentScale=ContentScale.Fit)
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 TextButton(onClick={expanded=label to value}){Text("查看大图")}
                                 TextButton(onClick={scope.launch{localMessage=try{withContext(Dispatchers.IO){saveContactImage(context,value)};"二维码已保存到相册，可在微信扫一扫中从相册选择。"}catch(e:CancellationException){throw e}catch(_:Exception){"保存失败，请稍后重试。"}}}){Text("保存到相册")}
@@ -128,9 +134,16 @@ class ContactsModel(private val context:Context,private val account:AccountModel
                             Text("微信号：${data.optString("wechatId")}",fontSize=14.sp)
                             TextButton(onClick={clipboard.setText(AnnotatedString(data.optString("wechatId")));localMessage="微信号已复制"}){Text("复制微信号")}
                         }
-                        if(admin)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            OutlinedButton(onClick={picking=key;picker.launch("image/*")},enabled=model.editable&&!model.busy&&!processing){Text(if(value.isBlank())"上传二维码"else"更换二维码")}
+                        if(admin)FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            OutlinedButton(onClick={picking=key;picker.launch("image/*")},enabled=model.editable&&!model.busy&&!processing,modifier=Modifier.testTag("replace-$key")){Text(if(value.isBlank())"上传二维码"else"更换二维码")}
                             if(value.isNotBlank())TextButton(onClick={draft=JSONObject(draft.toString()).put(key,"")},enabled=model.editable&&!model.busy&&!processing){Text("移除")}
+                        }
+                        if(admin){
+                            val field=if(key=="personalQr")"wechatId"else"groupExpiresOn"
+                            OutlinedTextField(data.optString(field),{draft=JSONObject(draft.toString()).put(field,it.take(if(field=="wechatId")64 else 10))},
+                                label={Text(if(field=="wechatId")"个人微信号（选填）"else"群码有效期（年-月-日，选填）")},
+                                supportingText={if(field=="groupExpiresOn")Text("更换群码后，请核对新二维码的有效期。")},
+                                modifier=Modifier.fillMaxWidth(),singleLine=true,enabled=model.editable&&!model.busy&&!processing)
                         }
                     }
                 }
@@ -138,9 +151,17 @@ class ContactsModel(private val context:Context,private val account:AccountModel
             if(!admin&&data.optString("personalQr").isBlank()&&data.optString("groupQr").isBlank()&&data.optString("wechatId").isBlank()){
                 Text("管理员尚未设置联系方式。")
             }
-            model.message?.let{Text(it,color=colors.primary)};localMessage?.let{Text(it,fontSize=13.sp,color=colors.primary,modifier=Modifier.testTag("contact-message"))}
-            if(admin)Button(onClick={model.save(draft)},enabled=model.editable&&!model.busy&&!processing,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("保存联系方式")}
-            OutlinedButton(onClick={model.refresh()},enabled=!model.busy&&!processing,modifier=Modifier.fillMaxWidth()){Text("刷新联系方式")}
+            localMessage?.let{Text(it,fontSize=13.sp,color=colors.primary,modifier=Modifier.testTag("contact-message"))}
+        }
+        if(admin)Surface(color=colors.surface){
+            Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                (localError?:model.error)?.let{Text(it,color=colors.error,fontSize=13.sp,modifier=Modifier.testTag("contact-error"))}
+                if(!dirty)model.message?.let{Text(it,color=colors.primary,fontSize=13.sp)}
+                if(dirty)Text("有未保存的修改",color=colors.onSurfaceVariant,fontSize=12.sp,modifier=Modifier.testTag("contact-unsaved"))
+                Button(onClick={localError=null;model.save(draft)},enabled=model.editable&&!model.busy&&!processing,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){
+                    Text(if(processing)"正在处理图片…"else if(model.busy)"正在同步…"else"保存联系方式")
+                }
+            }
         }
     }}
     expanded?.let{(label,value)->Dialog(onDismissRequest={expanded=null},properties=DialogProperties(usePlatformDefaultWidth=false)){
@@ -153,14 +174,23 @@ class ContactsModel(private val context:Context,private val account:AccountModel
     }}
 }
 
-private fun prepareContactImage(context:Context,uri:Uri):String {
+internal fun prepareContactImage(context:Context,uri:Uri):String {
     val bytes=context.contentResolver.openInputStream(uri)?.use{input->val output=ByteArrayOutputStream();val buffer=ByteArray(8192);while(output.size()<=8*1024*1024){val n=input.read(buffer);if(n<0)break;output.write(buffer,0,n)};output.toByteArray()}?:error("无法打开图片")
     require(bytes.size<=8*1024*1024){"原图不能超过 8 MB"}
     val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
     require(bounds.outWidth in 64..12000&&bounds.outHeight in 64..12000){"请选择有效的二维码图片"}
-    val options=BitmapFactory.Options().apply{while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>1800)inSampleSize*=2}
+    val options=BitmapFactory.Options().apply{
+        inSampleSize=1
+        while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>1800&&minOf(bounds.outWidth,bounds.outHeight)/(inSampleSize*2)>=64)inSampleSize*=2
+    }
     val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)?:error("无法读取图片")
-    try{val output=ByteArrayOutputStream();bitmap.compress(Bitmap.CompressFormat.JPEG,92,output);require(output.size()<=512*1024){"图片过大，请裁剪到二维码后重试"};return "data:image/jpeg;base64,"+Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP)}finally{bitmap.recycle()}
+    try{
+        require(bitmap.width in 64..4096&&bitmap.height in 64..4096){"图片过长，请裁剪到二维码后重试"}
+        val output=ByteArrayOutputStream()
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG,92,output)){"无法处理图片，请重新选择"}
+        require(output.size()<=512*1024){"图片过大，请裁剪到二维码后重试"}
+        return "data:image/jpeg;base64,"+Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP)
+    }finally{bitmap.recycle()}
 }
 internal fun saveContactImage(context:Context,value:String):Uri {
     val bitmap=contactBitmap(value)?:error("二维码无效")

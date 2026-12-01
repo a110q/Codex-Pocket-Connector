@@ -59,19 +59,22 @@ class ComputerPresenceTest {
     private fun until(condition:()->Boolean){compose.waitUntil(20000){var done=false;compose.runOnUiThread{done=condition()};done}}
     private fun refresh(expected:Boolean?){online.set(expected);compose.runOnUiThread{account.refresh()};until{!account.busy&&account.usersVerified&&account.users.firstOrNull()?.optJSONArray("computers")?.optJSONObject(0)?.opt("online")==expected}}
     private fun shot(name:String){compose.waitForIdle();File(compose.activity.getExternalFilesDir(null),"$name.png").outputStream().use{InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)}}
+    private fun expand(){compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("manage-account-visitor"));compose.onNodeWithTag("manage-account-visitor").performClick()}
     @Test fun sameComputerRowChangesFromOfflineToOnlineAndBackWithoutLeavingTheList(){
-        compose.onNodeWithContentDescription("电脑离线").performScrollTo().assertIsDisplayed()
+        expand()
+        compose.onNodeWithContentDescription("电脑离线").assertIsDisplayed()
         compose.runOnUiThread{account.start()}
         until{account.usersVerified&&account.users.firstOrNull()?.optJSONArray("computers")?.optJSONObject(0)?.opt("online")==false}
         online.set(true)
         until{account.usersVerified&&account.users.firstOrNull()?.optJSONArray("computers")?.optJSONObject(0)?.opt("online")==true}
-        compose.onNodeWithContentDescription("电脑在线").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("电脑在线").assertIsDisplayed()
         compose.onNodeWithContentDescription("电脑离线").assertDoesNotExist();shot("computer-presence-online-light")
         compose.runOnUiThread{dark=true};shot("computer-presence-online-dark")
-        refresh(false);compose.onNodeWithContentDescription("电脑离线").performScrollTo().assertIsDisplayed();compose.onNodeWithContentDescription("电脑在线").assertDoesNotExist()
+        refresh(false);compose.onNodeWithContentDescription("电脑离线").assertIsDisplayed();compose.onNodeWithContentDescription("电脑在线").assertDoesNotExist()
     }
     @Test fun oldServerAndUnverifiedCachedFlagsNeverShowAnOnlineDot(){
-        refresh(null);compose.onNodeWithContentDescription("电脑在线状态未知").performScrollTo().assertIsDisplayed()
+        expand()
+        refresh(null);compose.onNodeWithContentDescription("电脑在线状态未知").assertIsDisplayed()
         compose.onNodeWithContentDescription("电脑离线").assertDoesNotExist()
         compose.runOnUiThread{stale=true}
         compose.onNodeWithContentDescription("电脑在线状态未知").assertIsDisplayed();compose.onNodeWithContentDescription("电脑在线").assertDoesNotExist()

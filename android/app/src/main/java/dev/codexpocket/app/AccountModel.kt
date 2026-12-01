@@ -65,6 +65,7 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     var notice by mutableStateOf<String?>(null)
     var users by mutableStateOf<List<JSONObject>>(emptyList());private set
     var usersVerified by mutableStateOf(false);private set
+    var usersLimited by mutableStateOf(false);private set
     var events by mutableStateOf<List<JSONObject>>(emptyList());private set
     var pending by mutableIntStateOf(0);private set
     var alerts by mutableIntStateOf(0);private set
@@ -87,6 +88,20 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     fun start(){foreground=true;usersVerified=false;polling?.cancel();polling=scope.launch{while(isActive&&foreground){if(!busy&&token!=null)refreshNow();delay(if(loggedIn&&!canUse)5000 else 15000)}}}
     fun stop(){foreground=false;polling?.cancel();polling=null;verified=false;usersVerified=false;grant()}
     fun refresh(){if(!busy)scope.launch{busy=true;try{refreshNow()}finally{busy=false}}}
+    private fun loadUsers(current:String):Pair<List<JSONObject>,Boolean> {
+        val users=linkedMapOf<String,JSONObject>()
+        var offset=0
+        while(true){
+            val page=api.post("/api/admin/users",JSONObject().put("offset",offset).put("limit",100),current)
+            val items=page.optJSONArray("users").objects()
+            items.forEach{users[it.getString("id")]=it}
+            if(!page.has("nextOffset"))return users.values.toList() to (items.size>=500)
+            if(page.isNull("nextOffset"))return users.values.toList() to false
+            val next=page.getInt("nextOffset")
+            check(items.isNotEmpty()&&next>offset){"账号列表未加载完整，请刷新重试"}
+            offset=next
+        }
+    }
     private suspend fun refreshNow()=refreshLock.withLock {
         val current=token?:return@withLock;val epoch=generation
         try {
@@ -94,9 +109,9 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
             if(epoch!=generation)return@withLock
             user=result.getJSONObject("user");hostId=result.optJSONObject("host")?.optString("id");hosts=if(result.has("hosts"))result.optJSONArray("hosts").objects()else listOfNotNull(result.optJSONObject("host"));verified=true;error=null;persist();grant()
             if(isAdmin){
-                val lists=withContext(Dispatchers.IO){api.post("/api/admin/users",token=current) to api.post("/api/admin/events",token=current)}
+                val lists=withContext(Dispatchers.IO){loadUsers(current) to api.post("/api/admin/events",token=current)}
                 if(epoch!=generation)return@withLock
-                users=lists.first.optJSONArray("users").objects();usersVerified=true;events=lists.second.optJSONArray("events").objects();pending=lists.second.optInt("pending");alerts=lists.second.optInt("alerts")
+                users=lists.first.first;usersLimited=lists.first.second;usersVerified=true;events=lists.second.optJSONArray("events").objects();pending=lists.second.optInt("pending");alerts=lists.second.optInt("alerts")
                 AccountNotifications.show(context,events)
                 AccountNotifications.schedule(context)
             }
