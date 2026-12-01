@@ -17,7 +17,7 @@ public static class WriterFixture {
   }
 }
 '@
-  $file = Join-Path $directory 'rollout-runtime.jsonl'
+  $file = Join-Path $directory ('rollout-' + [char]0x6D4B + [char]0x8BD5 + '.jsonl')
   [IO.File]::WriteAllText($file, '{}')
   $start = New-Object Diagnostics.ProcessStartInfo
   $start.FileName = $executable
@@ -29,6 +29,7 @@ public static class WriterFixture {
   if ($writer.StandardOutput.ReadLine() -ne 'ready') { throw 'Fixture did not acquire the file' }
   $script = Join-Path $root 'scripts/read-runtime-writers.ps1'
   function Query-Writers {
+    param([bool]$WithBom = $false)
     $queryStart = New-Object Diagnostics.ProcessStartInfo
     $queryStart.FileName = Join-Path $PSHOME 'powershell.exe'
     $queryStart.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '"'
@@ -38,7 +39,11 @@ public static class WriterFixture {
     $queryStart.RedirectStandardError = $true
     $query = [Diagnostics.Process]::Start($queryStart)
     try {
-      $query.StandardInput.WriteLine((ConvertTo-Json -InputObject @($file) -Compress))
+      $utf8 = New-Object System.Text.UTF8Encoding($false)
+      $bytes = $utf8.GetBytes((ConvertTo-Json -InputObject @($file) -Compress))
+      if ($WithBom) { $bytes = [byte[]](0xEF, 0xBB, 0xBF) + $bytes }
+      $query.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+      $query.StandardInput.BaseStream.Flush()
       $query.StandardInput.Close()
       $output = $query.StandardOutput.ReadToEnd()
       $errors = $query.StandardError.ReadToEnd()
@@ -50,6 +55,8 @@ public static class WriterFixture {
   $rows = @(Query-Writers)
   if ($rows.Count -ne 1 -or $rows[0].pid -ne $writer.Id -or $rows[0].path -ne $file) { throw 'Open writer was not identified' }
   if ([Math]::Abs(([DateTime]::Parse($rows[0].startedAt).ToUniversalTime() - $writer.StartTime.ToUniversalTime()).TotalMilliseconds) -gt 1) { throw 'Writer start time did not match' }
+  $bomRows = @(Query-Writers $true)
+  if ($bomRows.Count -ne 1 -or $bomRows[0].pid -ne $writer.Id -or $bomRows[0].path -ne $file) { throw 'UTF-8 BOM input did not identify the same writer' }
   $writer.StandardInput.WriteLine('finish')
   if (-not $writer.WaitForExit(5000)) { throw 'Writer fixture did not finish' }
   if (@(Query-Writers).Count -ne 0) { throw 'Exited writer is still reported' }

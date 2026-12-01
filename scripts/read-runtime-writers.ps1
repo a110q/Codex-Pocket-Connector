@@ -1,7 +1,9 @@
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$files = @([Console]::In.ReadToEnd() | ConvertFrom-Json)
+# Read the byte pipe directly. Windows PowerShell's Console.In can retain a
+# UTF-8 BOM from .NET callers and then reject otherwise valid JSON.
+$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8, $true)
+try { $files = @($reader.ReadToEnd() | ConvertFrom-Json) } finally { $reader.Dispose() }
 # Restart Manager is queried only. Never call RmShutdown or RmRestart.
 Add-Type -TypeDefinition @'
 using System;
