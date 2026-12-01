@@ -27,39 +27,15 @@ public static class WriterFixture {
   $start.RedirectStandardOutput = $true
   $writer = [Diagnostics.Process]::Start($start)
   if ($writer.StandardOutput.ReadLine() -ne 'ready') { throw 'Fixture did not acquire the file' }
-  $script = Join-Path $root 'scripts/read-runtime-writers.ps1'
-  function Query-Writers {
-    param([bool]$WithBom = $false)
-    $queryStart = New-Object Diagnostics.ProcessStartInfo
-    $queryStart.FileName = Join-Path $PSHOME 'powershell.exe'
-    $queryStart.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '"'
-    $queryStart.UseShellExecute = $false
-    $queryStart.RedirectStandardInput = $true
-    $queryStart.RedirectStandardOutput = $true
-    $queryStart.RedirectStandardError = $true
-    $query = [Diagnostics.Process]::Start($queryStart)
-    try {
-      $utf8 = New-Object System.Text.UTF8Encoding($false)
-      $bytes = $utf8.GetBytes((ConvertTo-Json -InputObject @($file) -Compress))
-      if ($WithBom) { $bytes = [byte[]](0xEF, 0xBB, 0xBF) + $bytes }
-      $query.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-      $query.StandardInput.BaseStream.Flush()
-      $query.StandardInput.Close()
-      $output = $query.StandardOutput.ReadToEnd()
-      $errors = $query.StandardError.ReadToEnd()
-      if (-not $query.WaitForExit(10000)) { $query.Kill(); throw 'Query timed out' }
-      if ($query.ExitCode -ne 0) { throw ('Query failed: ' + $errors) }
-      return @($output | ConvertFrom-Json)
-    } finally { $query.Dispose() }
-  }
-  $rows = @(Query-Writers)
-  if ($rows.Count -ne 1 -or $rows[0].pid -ne $writer.Id -or $rows[0].path -ne $file) { throw 'Open writer was not identified' }
-  if ([Math]::Abs(([DateTime]::Parse($rows[0].startedAt).ToUniversalTime() - $writer.StartTime.ToUniversalTime()).TotalMilliseconds) -gt 1) { throw 'Writer start time did not match' }
-  $bomRows = @(Query-Writers $true)
-  if ($bomRows.Count -ne 1 -or $bomRows[0].pid -ne $writer.Id -or $bomRows[0].path -ne $file) { throw 'UTF-8 BOM input did not identify the same writer' }
+  # Exercise the same Node -> PowerShell byte pipe as the shipped connector.
+  # Do not mix StreamWriter with direct BaseStream writes in the fixture.
+  $queryTest = Join-Path $PSScriptRoot 'query-runtime-writers.mjs'
+  & node $queryTest $file $writer.Id $writer.StartTime.ToUniversalTime().ToString('o')
+  if ($LASTEXITCODE -ne 0) { throw 'Open writer query failed' }
   $writer.StandardInput.WriteLine('finish')
   if (-not $writer.WaitForExit(5000)) { throw 'Writer fixture did not finish' }
-  if (@(Query-Writers).Count -ne 0) { throw 'Exited writer is still reported' }
+  & node $queryTest $file 0
+  if ($LASTEXITCODE -ne 0) { throw 'Exited writer is still reported' }
   Write-Output 'PASS: Windows runtime writer appears while the file is open and disappears after exit'
 } finally {
   if ($null -ne $writer) {
