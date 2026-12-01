@@ -19,6 +19,16 @@ function password(value) {
   return value;
 }
 
+// Older releases only retained the deletion event. Keep those entries visible,
+// but never invent the old password, access term, quota or device credentials.
+const deletedAccountsFrom = `FROM account_events e
+  LEFT JOIN account_recycle r ON r.id=e.id
+  WHERE e.type='account.deleted' AND e.user_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id=e.user_id)
+  AND (r.id IS NULL OR r.restored_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM account_events later
+    WHERE later.user_id=e.user_id AND later.type IN ('account.deleted','account.restored') AND later.rowid>e.rowid)`;
+
 // Password work is asynchronous and bounded: do not block routing or let many
 // concurrent KDFs exhaust the small relay container's memory.
 export class Accounts {
@@ -43,6 +53,10 @@ export class Accounts {
       id TEXT PRIMARY KEY, user_id TEXT, actor_id TEXT, type TEXT NOT NULL, severity TEXT NOT NULL,
       summary TEXT NOT NULL, details TEXT NOT NULL, created_at INTEGER NOT NULL, acknowledged_at INTEGER);
       CREATE INDEX IF NOT EXISTS account_events_created ON account_events(created_at);
+      CREATE INDEX IF NOT EXISTS account_events_user_type ON account_events(user_id,type);
+      CREATE TABLE IF NOT EXISTS account_recycle (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, snapshot TEXT,
+      deleted_at INTEGER NOT NULL, deleted_by TEXT, restored_at INTEGER, restored_by TEXT);
       CREATE TABLE IF NOT EXISTS account_security_dedup (
       user_id TEXT NOT NULL, device_hash TEXT NOT NULL, signal TEXT NOT NULL, seen_at INTEGER NOT NULL,
       PRIMARY KEY(user_id,device_hash,signal));`);
@@ -64,6 +78,17 @@ export class Accounts {
   }
   event(userId, actorId, type, severity, summary, details = {}) {
     const id = randomUUID(); this.db.prepare('INSERT INTO account_events VALUES(?,?,?,?,?,?,?,?,NULL)').run(id, userId, actorId, type, severity, summary, JSON.stringify(details), this.clock()); return id;
+  }
+  deletedAccount(id) {
+    return this.db.prepare(`SELECT e.*,r.snapshot ${deletedAccountsFrom} AND e.id=?`).get(id);
+  }
+  publicDeleted(row) {
+    const saved=row.snapshot?JSON.parse(row.snapshot):null, details=JSON.parse(row.details);
+    const name=saved?.username??details.username;
+    return { id:row.id, userId:row.user_id, username:name, displayName:saved?.display_name??details.displayName??name,
+      deletedAt:row.created_at, recoveryMode:saved?'complete':'history',
+      accessState:saved?this.state(saved):null, expiresAt:saved?.expires_at??null, maxComputers:saved?.max_hosts??null,
+      usernameInUse:!!this.db.prepare('SELECT 1 FROM accounts WHERE username=?').get(name) };
   }
   async hash(value, encoded) {
     if (this.hashing >= 2) throw fail(429, '登录服务繁忙，请稍后重试');
@@ -243,9 +268,46 @@ export class Accounts {
       const rows = this.db.prepare('SELECT * FROM accounts ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?').all(limit,offset);
       const users = rows.map(row => {
         const computers = this.computers(row.id).map(computer => ({ ...computer, online:this.state(row)==='active'?this.computerOnline(computer.id):false }));
-        return { ...this.public(row), phone:this.db.prepare('SELECT name FROM account_phones WHERE user_id=?').get(row.id)?.name ?? null, computer:computers[0] ?? null, computers };
+        const phone=this.db.prepare('SELECT name FROM account_phones WHERE user_id=?').get(row.id);
+        return { ...this.public(row), phone:phone?.name??null, phoneBound:!!phone, computer:computers[0] ?? null, computers };
       });
-      return { users, total, nextOffset:offset + users.length < total ? offset + users.length : null };
+      return { users, total, nextOffset:offset + users.length < total ? offset + users.length : null, accountRecovery:'recycle-v1' };
+    }
+    if (path === '/api/admin/users/deleted') {
+      const offset=body.offset??0,limit=body.limit??100;
+      if(!Number.isSafeInteger(offset)||offset<0)throw fail(400,'账号列表位置无效');
+      if(!Number.isInteger(limit)||limit<1||limit>500)throw fail(400,'每次读取需要 1–500 个账号');
+      const total=this.db.prepare(`SELECT count(*) AS n ${deletedAccountsFrom}`).get().n;
+      const users=this.db.prepare(`SELECT e.*,r.snapshot ${deletedAccountsFrom} ORDER BY e.created_at DESC,e.rowid DESC LIMIT ? OFFSET ?`).all(limit,offset).map(row=>this.publicDeleted(row));
+      return {users,total,nextOffset:offset+users.length<total?offset+users.length:null,accountRecovery:'recycle-v1'};
+    }
+    if (path === '/api/admin/users/restore') {
+      if(typeof body.recoveryId!=='string'||!body.recoveryId)throw fail(400,'请选择要恢复的账号');
+      const previous=this.deletedAccount(body.recoveryId);
+      if(!previous)throw fail(404,'账号已恢复或不在已删除列表，请刷新');
+      const legacyPassword=previous.snapshot?null:await this.hash(password(body.password));
+      if(!previous.snapshot&&body.days===undefined)throw fail(400,'历史删除记录没有原有效期，请设置使用天数');
+      const duration=previous.snapshot?null:this.days(body.days);
+      // Password derivation yields to other requests; recheck both the actor and
+      // the deletion entry before committing any account or audit changes.
+      const {user:restorer}=this.session(req,{admin:true});
+      let restored;
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const entry=this.deletedAccount(body.recoveryId);
+        if(!entry)throw fail(404,'账号已恢复或不在已删除列表，请刷新');
+        const saved=entry.snapshot?JSON.parse(entry.snapshot):null,details=JSON.parse(entry.details),now=this.clock();
+        if(saved&&saved.role!=='user')throw fail(403,'不能从已删除列表恢复管理员');
+        const name=username(saved?.username??details.username);
+        if(this.db.prepare('SELECT 1 FROM accounts WHERE username=?').get(name))throw fail(409,'该登录账号已被重新注册，请先确认现有账号，恢复不会替换它');
+        this.db.prepare('INSERT INTO accounts(id,username,display_name,password_hash,role,status,reason,rejection_reason,expires_at,created_at,updated_at,max_hosts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(entry.user_id,name,saved?.display_name??text(details.displayName??name,60,'名称'),saved?.password_hash??legacyPassword,'user',saved?.status??'active',saved?.reason??'从历史删除记录恢复',saved?.rejection_reason??'',saved?saved.expires_at:now+duration,saved?.created_at??now,now,saved?.max_hosts??5);
+        this.db.prepare('UPDATE account_recycle SET restored_at=?,restored_by=?,snapshot=NULL WHERE id=?').run(now,restorer.id,entry.id);
+        this.event(entry.user_id,restorer.id,'account.restored','info','管理员恢复了已删除账号',{username:name,recoveryMode:saved?'complete':'history'});
+        restored=this.public(this.row(entry.user_id));
+        this.db.exec('COMMIT');
+      } catch(error){this.db.exec('ROLLBACK');throw error;}
+      return {ok:true,user:restored};
     }
     if (path === '/api/admin/users/computers') {
       const target=this.row(body.userId),limit=body.limit;
@@ -263,6 +325,7 @@ export class Accounts {
       if (target.role === 'admin' || target.id === actor.id) throw fail(403, '不能删除超级管理员或当前登录账号');
       if (body.confirmUsername !== target.username) throw fail(400, '请输入完整登录账号以确认删除');
       const hostIds = this.computers(target.id).map(host => host.id);
+      let recoveryId;
       this.db.exec('BEGIN IMMEDIATE');
       try {
         for (const hostId of hostIds) {
@@ -279,11 +342,12 @@ export class Accounts {
         this.db.prepare('DELETE FROM account_security_dedup WHERE user_id=?').run(target.id);
         this.db.prepare("UPDATE account_events SET acknowledged_at=? WHERE user_id=? AND severity='warning' AND acknowledged_at IS NULL").run(this.clock(), target.id);
         this.db.prepare('DELETE FROM accounts WHERE id=?').run(target.id);
-        this.event(target.id, actor.id, 'account.deleted', 'info', '管理员删除了账号', { username: target.username, displayName: target.display_name, computers: hostIds.length });
+        recoveryId=this.event(target.id, actor.id, 'account.deleted', 'info', '管理员删除了账号', { username: target.username, displayName: target.display_name, computers: hostIds.length });
+        this.db.prepare('INSERT INTO account_recycle(id,user_id,snapshot,deleted_at,deleted_by) VALUES(?,?,?,?,?)').run(recoveryId,target.id,JSON.stringify(target),this.clock(),actor.id);
         this.db.exec('COMMIT');
       } catch (e) { this.db.exec('ROLLBACK'); throw e; }
       this.changed(target.id, hostIds);
-      return { ok: true };
+      return { ok: true, recoverable:true, recoveryId };
     }
     if (path === '/api/admin/users/decision') {
       const target = this.row(body.userId); if (!target) throw fail(404, '账号不存在');

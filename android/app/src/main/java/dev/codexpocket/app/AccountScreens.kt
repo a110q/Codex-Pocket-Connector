@@ -151,8 +151,10 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     var removing by remember{mutableStateOf<Pair<JSONObject,JSONObject>?>(null)}
     val colors=MaterialTheme.colorScheme
     val manageable=account.isAdmin&&!account.busy
-    val showingUsers=filter=="pending"||filter=="all"
-    val users=remember(account.users,query,filter,state){filterAdminUsers(account.users,query,if(filter=="pending")"pending" else state)}
+    val showingDeleted=filter=="deleted"
+    val showingUsers=filter=="pending"||filter=="all"||showingDeleted
+    DisposableEffect(account,showingDeleted){account.viewDeleted(showingDeleted);onDispose{account.viewDeleted(false)}}
+    val users=remember(account.users,account.deletedUsers,query,filter,state){filterAdminUsers(if(showingDeleted)account.deletedUsers else account.users,query,if(filter=="pending")"pending" else if(showingDeleted)"all"else state)}
     val events=account.events.filter{event->
         (filter=="events"||event.optString("severity")=="warning")&&
             (query.isBlank()||listOf(event.optString("summary"),event.optString("username"),event.optJSONObject("details")?.optString("username").orEmpty()).any{it.contains(query.trim(),ignoreCase=true)})
@@ -166,13 +168,13 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                 }
                 TextButton(onClick=account::refresh,enabled=!account.busy){Text("刷新")}
             }
-            val sections=listOf("all" to "全部账号","pending" to "待审批","security" to "安全提醒","events" to "操作记录")
+            val sections=listOf("all" to "全部账号","pending" to "待审批","deleted" to "已删除","security" to "安全提醒","events" to "操作记录")
             ScrollableTabRow(sections.indexOfFirst{it.first==filter}.coerceAtLeast(0),containerColor=colors.background,contentColor=colors.primary,edgePadding=0.dp,divider={}){
                 sections.forEach{(id,label)->
                     Tab(selected=filter==id,onClick={filter=id;query=""},text={Text(label)},modifier=Modifier.heightIn(min=48.dp))
                 }
             }
-            OutlinedTextField(query,{query=it},singleLine=true,placeholder={Text(if(showingUsers)"搜索账号、称呼或电脑"else"搜索账号或记录")},
+            OutlinedTextField(query,{query=it},singleLine=true,placeholder={Text(if(showingDeleted)"搜索已删除的账号或称呼"else if(showingUsers)"搜索账号、称呼或设备"else"搜索账号或记录")},
                 leadingIcon={PocketIcon("搜索")},trailingIcon={if(query.isNotEmpty())TextButton(onClick={query=""}){Text("清空")}},
                 shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth().testTag("admin-search"))
             if(filter=="all")Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -186,23 +188,26 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                     account.error?.let{Text(it,color=colors.error,modifier=Modifier.testTag("admin-error"))}
                     account.notice?.let{Text(it,color=colors.primary)}
+                    if(showingDeleted)account.deletedError?.let{Text(it,color=colors.error,modifier=Modifier.testTag("deleted-users-error"))}
                     if(account.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if(!account.usersVerified&&account.users.isNotEmpty())Text("以下是上次读取的账号，刷新成功后可继续管理。",fontSize=12.sp,color=colors.onSurfaceVariant)
-                    if(showingUsers&&account.usersLimited)Text("当前服务只返回最近 500 个账号，搜索仅在这些账号中进行。升级服务后可查询全部账号。",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    if(!(if(showingDeleted)account.deletedUsersVerified else account.usersVerified)&&users.isNotEmpty())Text("以下是上次读取的账号，刷新成功后可继续管理。",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    if(showingUsers&&!showingDeleted&&account.usersLimited)Text("当前服务只返回最近 500 个账号，搜索仅在这些账号中进行。升级服务后可查询全部账号。",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    if(showingDeleted)Text("误删的账号可在这里恢复。恢复后需要重新登录、配对设备。",fontSize=13.sp,color=colors.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Text(if(showingUsers)"${users.size} 个账号"else"${events.size} 条记录",Modifier.weight(1f),fontSize=13.sp,color=colors.onSurfaceVariant, maxLines=2)
-                        if(showingUsers)FilledTonalButton(onClick={create=true},enabled=manageable){PocketIcon("新增",Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("新建账号")}
+                        Text(if(showingDeleted)"${users.size} 个已删除账号"else if(showingUsers)"${users.size} 个账号"else"${events.size} 条记录",Modifier.weight(1f),fontSize=13.sp,color=colors.onSurfaceVariant, maxLines=2)
+                        if(showingUsers&&!showingDeleted)FilledTonalButton(onClick={create=true},enabled=manageable){PocketIcon("新增",Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("新建账号")}
                     }
                     if(filter=="security")Text("这里是客户端状态报告，可能被伪造或遗漏。由你决定是否停用账号。",fontSize=12.sp,color=colors.onSurfaceVariant)
                     if(!showingUsers&&account.events.size>=200)Text("仅显示最近 200 条记录，搜索在这些记录中进行。",fontSize=12.sp,color=colors.onSurfaceVariant)
                 }
             }
             if(showingUsers){
-                if(users.isEmpty()&&!account.busy)item{
-                    AdminEmptyState(if(query.isNotBlank()||state!="all"&&filter=="all")"没有找到匹配的账号"else if(filter=="pending")"暂无待审批账号"else"暂无账号",if(query.isNotBlank()||state!="all"&&filter=="all")"换个关键词，或清空筛选后再试。"else if(filter=="pending")"新申请会显示在这里。"else"可以创建账号并分配使用期限。")
+                if(users.isEmpty()&&!account.busy&&(!showingDeleted||account.deletedUsersVerified))item{
+                    AdminEmptyState(if(query.isNotBlank()||state!="all"&&filter=="all")"没有找到匹配的账号"else if(showingDeleted)"暂无已删除账号"else if(filter=="pending")"暂无待审批账号"else"暂无账号",if(query.isNotBlank()||state!="all"&&filter=="all")"换个关键词，或清空筛选后再试。"else if(showingDeleted)"删除后的账号会显示在这里，方便误删时恢复。"else if(filter=="pending")"新申请会显示在这里。"else"可以创建账号并分配使用期限。")
                 }
                 items(users,key={it.getString("id")}){user->
-                    AdminUserCard(user,account.usersVerified,manageable,account.user?.optString("id"),
+                    if(showingDeleted)DeletedAccountCard(user,manageable&&account.deletedUsersVerified){account.error=null;target=user;action="restore"}
+                    else AdminUserCard(user,account.usersVerified,manageable,account.user?.optString("id"),
                         onAction={next->target=user;action=next},onRemove={computer->removing=user to computer})
                 }
             }else{
@@ -230,7 +235,8 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     }
     target?.let{user->
         if(action=="quota")ComputerQuotaDialog(user,{target=null}){account.computerLimit(user.getString("id"),it);target=null}
-        else if(action=="delete")DeleteAccountDialog(user,account.busy,{target=null}){account.deleteAccount(user.getString("id"),user.getString("username"));target=null}
+        else if(action=="delete")DeleteAccountDialog(user,account.busy,{target=null},account.recoverySupported){account.deleteAccount(user.getString("id"),user.getString("username"));target=null}
+        else if(action=="restore")RestoreAccountDialog(user,account.busy,account.error,{target=null}){password,days->account.restoreAccount(user.getString("id"),password,days){target=null}}
         else if(action=="password")AccountPasswordDialog("重置 ${user.optString("username")} 的密码",false,{target=null}){_,next->account.resetPassword(user.getString("id"),next);target=null}
         else AdminDecisionDialog(user,action,{target=null}){days,note->if(action=="phone")account.removePhone(user.getString("id"))else account.decision(user.getString("id"),action,days,note);target=null}
     }
@@ -282,9 +288,11 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                 FilledTonalButton(onClick={onAction("approve")},enabled=enabled){Text("批准")}
                 TextButton(onClick={onAction("reject")},enabled=enabled){Text("拒绝")}
             }
+            AdminPhoneDevice(user,enabled){onAction("phone")}
             if(expanded){
                 HorizontalDivider(color=colors.outlineVariant)
-                Text("手机：${user.optString("phone").takeIf{it!="null"&&it.isNotBlank()}?:"未绑定"}",fontSize=13.sp)
+                Text("电脑设备",style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+                if(computers.isEmpty())Text("未绑定电脑",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
                 computers.forEach{computer->
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         PocketIcon("电脑",Modifier.size(18.dp))
@@ -297,12 +305,36 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                     TextButton(onClick={onAction("quota")},enabled=enabled){Text("调整电脑额度")}
                     if(!admin){
                         if(state!="pending")TextButton(onClick={onAction(if(state=="active")"disable"else"enable")},enabled=enabled){Text(if(state=="active")"停用账号"else"启用 / 续期")}
-                        TextButton(onClick={onAction("phone")},enabled=enabled){Text("移除手机")}
                         TextButton(onClick={onAction("password")},enabled=enabled){Text("重置密码")}
                         TextButton(onClick={onAction("delete")},enabled=enabled,modifier=Modifier.testTag("delete-account-$id")){Text("删除账号",color=colors.error)}
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable private fun AdminPhoneDevice(user:JSONObject,enabled:Boolean,onRemove:()->Unit){
+    val id=user.getString("id")
+    val bound=user.optBoolean("phoneBound",user.has("phone")&&!user.isNull("phone"))
+    val name=user.optString("phone").takeIf{it.isNotBlank()&&it!="null"}?:"Android 手机（未提供型号）"
+    val removable=bound&&user.optString("role")!="admin"
+    val largeText=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.2f
+    val label:@Composable (Modifier)->Unit={modifier->
+        Column(modifier,verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Text("手机设备",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(bound)name else"未绑定手机",style=MaterialTheme.typography.bodyMedium,modifier=Modifier.testTag("phone-name-$id"))
+        }
+    }
+    val remove:@Composable ()->Unit={
+        if(removable)TextButton(onClick=onRemove,enabled=enabled,modifier=Modifier.heightIn(min=48.dp).testTag("remove-phone-$id").semantics{contentDescription="移除 ${user.optString("username")} 的手机：$name"}){Text("移除手机")}
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("phone-device-$id")){
+        if(maxWidth<280.dp||largeText)Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            label(Modifier.fillMaxWidth())
+            if(removable)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){remove()}
+        }else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            label(Modifier.weight(1f));remove()
         }
     }
 }
@@ -314,15 +346,48 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     Box(Modifier.size(9.dp).background(if(online==null)androidx.compose.ui.graphics.Color.Transparent else color,CircleShape).border(1.dp,color,CircleShape).testTag("computer-presence-${computer.optString("id")}").semantics{contentDescription=label})
 }
 
-@Composable fun DeleteAccountDialog(user:JSONObject,busy:Boolean,onDismiss:()->Unit,submit:()->Unit){
+@Composable fun DeleteAccountDialog(user:JSONObject,busy:Boolean,onDismiss:()->Unit,recoverable:Boolean=false,submit:()->Unit){
     var confirmation by remember(user.getString("id")){mutableStateOf("")}
     val username=user.getString("username")
     AlertDialog(onDismissRequest=onDismiss,title={Text("删除账号？")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Text(user.optString("displayName").ifBlank{username},fontWeight=FontWeight.SemiBold)
-        Text("将永久删除账号 $username，退出该账号的所有登录，并解除手机和电脑绑定。此操作无法撤销。",fontSize=13.sp)
+        Text(if(recoverable)"将删除账号 $username，退出该账号的所有登录，并解除手机和电脑绑定。误删后可在「已删除」中恢复账号。"else"将永久删除账号 $username，退出该账号的所有登录，并解除手机和电脑绑定。当前中继尚不支持恢复账号。",fontSize=13.sp)
         Text("电脑上的 Codex 对话和项目文件会保留，已开始的任务不会停止。",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(confirmation,{confirmation=it.take(32)},label={Text("输入登录账号确认")},placeholder={Text(username)},singleLine=true,modifier=Modifier.fillMaxWidth().testTag("delete-account-confirmation"))
-    }},confirmButton={TextButton(onClick=submit,enabled=!busy&&confirmation==username,modifier=Modifier.testTag("confirm-delete-account")){Text("永久删除",color=if(!busy&&confirmation==username)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha=.38f))}},dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
+    }},confirmButton={TextButton(onClick=submit,enabled=!busy&&confirmation==username,modifier=Modifier.testTag("confirm-delete-account")){Text(if(recoverable)"删除账号"else"永久删除",color=if(!busy&&confirmation==username)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha=.38f))}},dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
+}
+
+@Composable private fun DeletedAccountCard(user:JSONObject,enabled:Boolean,restore:()->Unit){
+    val colors=MaterialTheme.colorScheme
+    Surface(shape=RoundedCornerShape(16.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant),modifier=Modifier.testTag("deleted-account-${user.getString("id")}")){
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(user.optString("displayName"),style=MaterialTheme.typography.titleMedium)
+            Text(user.optString("username"),style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+            Text("删除于 ${accountDate(user.optLong("deletedAt"))}",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            if(user.optString("recoveryMode")=="history")Text("历史删除记录 · 恢复时需设置新密码和有效期",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            if(user.optBoolean("usernameInUse"))Text("该登录账号已被重新注册。请先确认现有账号归属，恢复不会替换它。",style=MaterialTheme.typography.bodySmall,color=colors.error)
+            FilledTonalButton(onClick=restore,enabled=enabled&&!user.optBoolean("usernameInUse"),modifier=Modifier.heightIn(min=48.dp).testTag("restore-account-${user.getString("id")}")){Text("恢复账号")}
+        }
+    }
+}
+
+@Composable private fun RestoreAccountDialog(user:JSONObject,busy:Boolean,error:String?,onDismiss:()->Unit,submit:(String?,Int)->Unit){
+    val historical=user.optString("recoveryMode")=="history"
+    var password by remember(user.getString("id")){mutableStateOf("")}
+    var days by remember(user.getString("id")){mutableStateOf("30")}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("恢复这个账号？")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text(user.optString("username"),style=MaterialTheme.typography.titleMedium)
+        if(historical){
+            Text("历史记录只保留了账号和称呼，请设置新密码和使用天数。电脑额度设为 5 台，恢复后可调整。",style=MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(password,{password=it.take(128)},label={Text("新密码，10–128 个字符")},visualTransformation=PasswordVisualTransformation(),singleLine=true,enabled=!busy,modifier=Modifier.testTag("restore-password"))
+            OutlinedTextField(days,{days=it.filter(Char::isDigit).take(4)},label={Text("使用天数（1–3650）")},singleLine=true,enabled=!busy,modifier=Modifier.testTag("restore-days"))
+        }else{
+            Text("恢复原账号资料、密码、使用期限和电脑额度。",style=MaterialTheme.typography.bodyMedium)
+            if(user.optString("accessState")!="active")Text("原状态：${accountStateLabel(user.optString("accessState"))}。恢复后仍保留此状态，可在账号中调整。",style=MaterialTheme.typography.bodySmall)
+        }
+        Text("旧设备不会自动连接，请用户重新登录、配对。",style=MaterialTheme.typography.bodyMedium)
+        error?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium,modifier=Modifier.testTag("restore-error"))}
+    }},confirmButton={TextButton(onClick={submit(if(historical)password else null,days.toIntOrNull()?:30)},enabled=!busy&&(!historical||(password.length in 10..128&&(days.toIntOrNull()?:0) in 1..3650)),modifier=Modifier.testTag("confirm-restore-account")){Text(if(busy)"正在恢复…"else"确认恢复")}},dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
 }
 
 @Composable fun ComputerQuotaDialog(user:JSONObject,onDismiss:()->Unit,submit:(Int)->Unit){
@@ -341,7 +406,10 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     AlertDialog(onDismissRequest=onDismiss,title={Text(title)},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
         Text("账号：${user.optString("username")}")
         if(approving)OutlinedTextField(days,{days=it.filter(Char::isDigit).take(4)},label={Text("使用天数（1–3650）")},singleLine=true)
-        if(action in listOf("disable","phone","computer"))Text("现有远程连接将断开，后续访问会被阻止。电脑上已开始的任务不会自动停止。",fontSize=13.sp)
+        if(action=="phone"){
+            Text("手机：${user.optString("phone").takeIf{it.isNotBlank()&&it!="null"}?:"Android 手机（未提供型号）"}",fontSize=13.sp)
+            Text("解除这部手机的绑定并退出旧手机登录，当前远程连接会断开。账号和电脑绑定保留，新手机可重新登录、配对。",fontSize=13.sp)
+        }else if(action in listOf("disable","computer"))Text("现有远程连接将断开，后续访问会被阻止。电脑上已开始的任务不会自动停止。",fontSize=13.sp)
         if(action !in listOf("phone","computer"))OutlinedTextField(note,{note=it.take(500)},label={Text("说明（可选）")},minLines=2)
     }},confirmButton={TextButton(onClick={submit(days.toIntOrNull()?:30,note)},enabled=!approving||(days.toIntOrNull()?:0) in 1..3650){Text("确认")}},dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
 }

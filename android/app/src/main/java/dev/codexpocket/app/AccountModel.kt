@@ -28,7 +28,10 @@ class AccountApi(val defaults:JSONObject) {
             .apply{token?.takeIf{it.isNotBlank()}?.let{header("Authorization","Bearer $it")}}.build()
         client.newCall(request).execute().use { response->
             val json=JSONObject(response.body?.string()?:"{}")
-            if(!response.isSuccessful)throw AccountException(response.code,json.optString("error","请求失败 ${response.code}"))
+            if(!response.isSuccessful){
+                val message=json.optString("error","请求失败 ${response.code}")
+                throw AccountException(response.code,if(message=="Internal server error")"服务暂时无法完成操作，请稍后重试"else message)
+            }
             return json
         }
     }
@@ -66,6 +69,11 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     var users by mutableStateOf<List<JSONObject>>(emptyList());private set
     var usersVerified by mutableStateOf(false);private set
     var usersLimited by mutableStateOf(false);private set
+    var recoverySupported by mutableStateOf(false);private set
+    var deletedUsers by mutableStateOf<List<JSONObject>>(emptyList());private set
+    var deletedUsersVerified by mutableStateOf(false);private set
+    var deletedError by mutableStateOf<String?>(null);private set
+    private var viewingDeleted=false
     var events by mutableStateOf<List<JSONObject>>(emptyList());private set
     var pending by mutableIntStateOf(0);private set
     var alerts by mutableIntStateOf(0);private set
@@ -86,17 +94,22 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     }
     fun close(){generation++;stop();scope.cancel()}
     fun start(){foreground=true;usersVerified=false;polling?.cancel();polling=scope.launch{while(isActive&&foreground){if(!busy&&token!=null)refreshNow();delay(if(loggedIn&&!canUse)5000 else 15000)}}}
-    fun stop(){foreground=false;polling?.cancel();polling=null;verified=false;usersVerified=false;grant()}
+    fun stop(){foreground=false;polling?.cancel();polling=null;verified=false;usersVerified=false;deletedUsersVerified=false;grant()}
     fun refresh(){if(!busy)scope.launch{busy=true;try{refreshNow()}finally{busy=false}}}
-    private fun loadUsers(current:String):Pair<List<JSONObject>,Boolean> {
+    fun viewDeleted(show:Boolean){viewingDeleted=show;if(show){deletedUsersVerified=false;refresh()}}
+    private data class UserList(val users:List<JSONObject>,val limited:Boolean,val recovery:Boolean)
+    private fun loadUsers(current:String,path:String="/api/admin/users"):UserList {
         val users=linkedMapOf<String,JSONObject>()
         var offset=0
+        var recovery=false
         while(true){
-            val page=api.post("/api/admin/users",JSONObject().put("offset",offset).put("limit",100),current)
+            val page=api.post(path,JSONObject().put("offset",offset).put("limit",100),current)
+            if(offset==0)recovery=page.optString("accountRecovery")=="recycle-v1"
+            check(page.has("users")){"服务未返回账号列表，请刷新重试"}
             val items=page.optJSONArray("users").objects()
             items.forEach{users[it.getString("id")]=it}
-            if(!page.has("nextOffset"))return users.values.toList() to (items.size>=500)
-            if(page.isNull("nextOffset"))return users.values.toList() to false
+            if(!page.has("nextOffset"))return UserList(users.values.toList(),items.size>=500,recovery)
+            if(page.isNull("nextOffset"))return UserList(users.values.toList(),false,recovery)
             val next=page.getInt("nextOffset")
             check(items.isNotEmpty()&&next>offset){"账号列表未加载完整，请刷新重试"}
             offset=next
@@ -111,7 +124,19 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
             if(isAdmin){
                 val lists=withContext(Dispatchers.IO){loadUsers(current) to api.post("/api/admin/events",token=current)}
                 if(epoch!=generation)return@withLock
-                users=lists.first.first;usersLimited=lists.first.second;usersVerified=true;events=lists.second.optJSONArray("events").objects();pending=lists.second.optInt("pending");alerts=lists.second.optInt("alerts")
+                users=lists.first.users;usersLimited=lists.first.limited;recoverySupported=lists.first.recovery;usersVerified=true;events=lists.second.optJSONArray("events").objects();pending=lists.second.optInt("pending");alerts=lists.second.optInt("alerts")
+                if(viewingDeleted){
+                    deletedUsersVerified=false;deletedError=null
+                    if(!recoverySupported){deletedError="当前中继尚不支持恢复账号，请先更新中继服务。"}
+                    else try{
+                        val removed=withContext(Dispatchers.IO){loadUsers(current,"/api/admin/users/deleted")}
+                        if(epoch!=generation)return@withLock
+                        deletedUsers=removed.users;deletedUsersVerified=true
+                    }catch(e:CancellationException){throw e}catch(e:Exception){
+                        if(epoch!=generation)return@withLock
+                        deletedError=e.message?:"无法读取已删除账号，请刷新重试"
+                    }
+                }
                 AccountNotifications.show(context,events)
                 AccountNotifications.schedule(context)
             }
@@ -119,7 +144,7 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
         } catch(e:CancellationException){throw e}
         catch(e:Exception){
             if(epoch!=generation)return@withLock
-            verified=false;usersVerified=false;error=e.message?:"无法验证账号状态"
+            verified=false;usersVerified=false;deletedUsersVerified=false;error=e.message?:"无法验证账号状态"
             if(e is AccountException&&e.status==401){token=null;user=null;persist();AccountNotifications.cancel(context)}
             grant()
         }
@@ -155,18 +180,23 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     fun apply(reason:String)=operation("/api/account/apply",JSONObject().put("reason",reason))
     fun decision(id:String,action:String,days:Int=30,note:String="")=operation("/api/admin/users/decision",JSONObject().put("userId",id).put("action",action).put("days",days).put("note",note))
     fun create(username:String,password:String,displayName:String,days:Int)=operation("/api/admin/users/create",JSONObject().put("username",username).put("password",password).put("displayName",displayName).put("days",days))
-    fun removePhone(id:String)=operation("/api/admin/devices/remove",JSONObject().put("userId",id).put("device","phone"))
+    fun removePhone(id:String)=operation("/api/admin/devices/remove",JSONObject().put("userId",id).put("device","phone")){notice="已解除手机绑定，用户可以在新手机重新登录"}
     fun removeComputer(id:String,hostId:String){
         if(hostId.isBlank()){error="请选择要移除的电脑";return}
         operation("/api/admin/devices/remove",JSONObject().put("userId",id).put("device","computer").put("hostId",hostId)){notice="已移除所选电脑"}
     }
     fun computerLimit(id:String,limit:Int)=operation("/api/admin/users/computers",JSONObject().put("userId",id).put("limit",limit))
-    fun deleteAccount(id:String,username:String)=operation("/api/admin/users/delete",JSONObject().put("userId",id).put("confirmUsername",username)){users=users.filterNot{it.optString("id")==id};notice="账号 $username 已删除"}
+    fun deleteAccount(id:String,username:String)=operation("/api/admin/users/delete",JSONObject().put("userId",id).put("confirmUsername",username)){users=users.filterNot{it.optString("id")==id};notice="账号 $username 已删除";deletedUsersVerified=false}
+    fun restoreAccount(id:String,newPassword:String?=null,days:Int=30,onRestored:()->Unit={}){
+        val body=JSONObject().put("recoveryId",id)
+        if(newPassword!=null)body.put("password",newPassword).put("days",days)
+        operation("/api/admin/users/restore",body){notice="账号已恢复，请重新登录并配对设备";onRestored()}
+    }
     fun resetPassword(id:String,password:String)=operation("/api/admin/password/reset",JSONObject().put("userId",id).put("password",password))
     fun acknowledge(id:String)=operation("/api/admin/events/ack",JSONObject().put("id",id))
     fun changePassword(old:String,next:String)=operation("/api/account/password",JSONObject().put("currentPassword",old).put("password",next)){notice="登录密码已修改，其他设备需要重新登录"}
     fun logout(){
-        val current=token;generation++;token=null;user=null;verified=false;usersVerified=false;busy=false;error=null;notice=null;users=emptyList();events=emptyList();pending=0;alerts=0;hostId=null;hosts=emptyList();persist();grant();AccountNotifications.cancel(context)
+        val current=token;generation++;token=null;user=null;verified=false;usersVerified=false;deletedUsersVerified=false;recoverySupported=false;viewingDeleted=false;deletedUsers=emptyList();deletedError=null;busy=false;error=null;notice=null;users=emptyList();events=emptyList();pending=0;alerts=0;hostId=null;hosts=emptyList();persist();grant();AccountNotifications.cancel(context)
         if(current!=null)scope.launch{try{withContext(Dispatchers.IO){api.post("/api/account/logout",token=current)}}catch(_:Exception){}}
     }
 }

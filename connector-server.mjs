@@ -69,6 +69,10 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         return res.end(JSON.stringify(await managerRequest('/api/pairing')));
       }
       if (req.method === 'GET' && url.pathname === '/api/diagnostics') return res.end(JSON.stringify(await diagnose({ paths:activePaths(), defaults: profiles.defaults(), managerPort, status:currentStatus, ...(request ? { request } : {}) })));
+      if (req.method === 'GET' && url.pathname === '/api/bindings') {
+        if(mode()==='lan')return res.end(JSON.stringify({mode:'lan',accounts:[]}));
+        return res.end(JSON.stringify({mode:'cloud',service:profiles.info().builtin?'默认公网服务':profiles.info().relay,...await enrollment().bindings()}));
+      }
       if (req.method === 'GET' && url.pathname === '/api/updates') return res.end(JSON.stringify(updates.state()));
       if (req.method !== 'POST') { res.writeHead(404).end('{}'); return; }
       let text = ''; for await (const part of req) { text += part; if (Buffer.byteLength(text) > 32768) throw new Error('输入内容过长'); }
@@ -110,6 +114,13 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       if (url.pathname === '/api/disconnect') { if(runtime.busy)throw new Error('正在连接，请稍候。');await runtime.stop(); return res.end(JSON.stringify({ stopped: true })); }
       if (url.pathname === '/api/pair/decision') return res.end(JSON.stringify(await managerRequest('/api/decision', body)));
       if (url.pathname === '/api/pair/renew') return res.end(JSON.stringify(await managerRequest('/api/reset', {})));
+      if (url.pathname === '/api/bindings/remove') {
+        if(mode()==='lan')throw new Error('局域网连接没有账号绑定');
+        if(runtime.busy)throw new Error('正在连接，请稍后解除绑定');
+        await enrollment().removeBinding(body.userId);
+        await runtime.stop();
+        return res.end(JSON.stringify({ok:true,bindings:await enrollment().bindings()}));
+      }
       if (url.pathname === '/api/register') return res.end(JSON.stringify(await enrollment().register(body)));
       if (url.pathname === '/api/login') return res.end(JSON.stringify(await account().login(body)));
       if (url.pathname === '/api/logout') return res.end(JSON.stringify(await account().logout()));

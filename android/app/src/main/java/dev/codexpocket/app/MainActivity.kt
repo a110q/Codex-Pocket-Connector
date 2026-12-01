@@ -228,7 +228,7 @@ class MainActivity : ComponentActivity() {
     BackHandler(model.selected!=null){if(model.previewKind!=null)model.closePreview()else model.back()}
     Scaffold(containerColor=MaterialTheme.colorScheme.background,snackbarHost={if(model.selected==null)SnackbarHost(snack)},
         topBar={if(model.selected==null){
-            Row(Modifier.statusBarsPadding().fillMaxWidth().heightIn(min=76.dp).padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.background(MaterialTheme.colorScheme.surface).statusBarsPadding().fillMaxWidth().heightIn(min=76.dp).padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
                 if(tab==0){
                     Column(Modifier.weight(1f)){
                         Text(if(model.showArchived)"已归档"else"工作空间",style=MaterialTheme.typography.titleLarge)
@@ -571,11 +571,11 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             if(model.referencesFor().isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState())){model.referencesFor().forEach{path->InputChip(true,{model.removeReference(path)},label={Text("@$path ×",fontSize=11.sp)})}}
             model.imageStatus?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)}
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-            Column(Modifier.padding(horizontal=12.dp).padding(top=6.dp,bottom=if(keyboardOpen)4.dp else 12.dp)){
+            Column(Modifier.padding(horizontal=12.dp).padding(top=8.dp,bottom=if(keyboardOpen)4.dp else 12.dp)){
                 ComposerSettings(settings,model.connected&&!model.loadingThread&&!model.busy){section->focus.clearFocus();settingsSection=section;showSettings=true}
                 Spacer(Modifier.height(2.dp))
-                Surface(modifier=Modifier.testTag("chat-composer"),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surface,
-                    border=BorderStroke(1.dp,if(composerFocused)MaterialTheme.colorScheme.primary.copy(alpha=.6f)else PocketPalette.inputBorder)){
+                Surface(modifier=Modifier.testTag("chat-composer"),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface,
+                    border=BorderStroke(if(composerFocused)2.dp else 1.dp,if(composerFocused)MaterialTheme.colorScheme.primary else PocketPalette.inputBorder)){
                     Row(Modifier.fillMaxWidth().padding(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.Bottom){
                         AttachmentPickerButton(model,thread.getString("id"),onReference={tools="files"})
                         BasicTextField(model.draft,{model.draft=it},textStyle=MaterialTheme.typography.bodyMedium.copy(fontSize=15.sp,lineHeight=22.sp,color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),

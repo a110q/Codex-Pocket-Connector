@@ -27,7 +27,10 @@ class AdminUsersTest {
     private lateinit var account:AccountModel
     private val failing=AtomicBoolean(false)
     private val legacy=AtomicBoolean(false)
+    private val recovery=AtomicBoolean(false)
+    private val deletedFailing=AtomicBoolean(false)
     private val offsets=CopyOnWriteArrayList<Int>()
+    private val deletedOffsets=CopyOnWriteArrayList<Int>()
     @Before fun setup(){
         val cert=HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         server=MockWebServer();server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),false);server.start()
@@ -43,8 +46,16 @@ class AdminUsersTest {
                     val count=if(legacy.get())500 else minOf(100,503-offset)
                     val users=JSONArray()
                     repeat(count){n->val i=offset+n;users.put(JSONObject().put("id","user-$i").put("username","user_$i").put("displayName",if(i==502)"较早注册的用户"else"用户 $i").put("role","user").put("accessState","active").put("computers",JSONArray().put(JSONObject().put("id","pc-$i").put("name",if(i==502)"研发电脑"else"电脑 $i"))))}
-                    JSONObject().put("users",users).apply{if(!legacy.get())put("nextOffset",if(offset+count<503)offset+count else JSONObject.NULL)}
+                    JSONObject().put("users",users).apply{if(recovery.get())put("accountRecovery","recycle-v1");if(!legacy.get())put("nextOffset",if(offset+count<503)offset+count else JSONObject.NULL)}
                 }
+                "/api/admin/users/deleted"->{
+                    if(deletedFailing.get())return MockResponse().setResponseCode(503).setBody("{\"error\":\"已删除账号暂时无法读取，请刷新重试\"}")
+                    val offset=JSONObject(request.body.readUtf8()).optInt("offset");deletedOffsets.add(offset)
+                    val count=minOf(100,503-offset);val users=JSONArray()
+                    repeat(count){n->val i=offset+n;users.put(JSONObject().put("id","deleted-$i").put("userId","old-$i").put("username","deleted_$i").put("displayName","已删除用户 $i").put("deletedAt",System.currentTimeMillis()).put("recoveryMode","complete").put("accessState","active"))}
+                    JSONObject().put("users",users).put("nextOffset",if(offset+count<503)offset+count else JSONObject.NULL).put("accountRecovery","recycle-v1")
+                }
+                "/api/admin/users/restore"->return MockResponse().setResponseCode(500).setBody("{\"error\":\"Internal server error\"}")
                 else->JSONObject()
             };return MockResponse().setBody(result.toString())
         }}
@@ -58,7 +69,12 @@ class AdminUsersTest {
         finally{if(::server.isInitialized)server.shutdown()}
     }
     private fun until(check:()->Boolean){compose.waitUntil(20000){var done=false;compose.runOnUiThread{done=check()};done}}
-    private fun shot(name:String){File(compose.activity.getExternalFilesDir(null),"mobile-$name.png").outputStream().use{InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)}}
+    private fun shot(name:String){
+        compose.waitForIdle()
+        val instrument=InstrumentationRegistry.getInstrumentation()
+        instrument.waitForIdleSync();android.os.SystemClock.sleep(400);instrument.waitForIdleSync()
+        File(compose.activity.getExternalFilesDir(null),"mobile-$name.png").outputStream().use{instrument.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)}
+    }
     @Test fun searchIncludesAccountsPastFiveHundredAndMatchesComputerNames(){
         Assert.assertEquals(503,account.users.size);Assert.assertEquals(listOf(0,100,200,300,400,500),offsets.toList())
         compose.onNodeWithTag("admin-search").performTextInput("较早 研发电脑")
@@ -84,5 +100,31 @@ class AdminUsersTest {
         legacy.set(true);offsets.clear();compose.runOnUiThread{account.refresh()};until{!account.busy&&account.usersVerified}
         Assert.assertEquals(500,account.users.size);Assert.assertTrue(account.usersLimited);Assert.assertEquals(listOf(0),offsets.toList())
         compose.onNodeWithText("当前服务只返回最近 500 个账号，搜索仅在这些账号中进行。升级服务后可查询全部账号。").assertIsDisplayed()
+    }
+    @Test fun legacyRelayExplainsRecoverySupportWithoutBreakingExistingAccountManagement(){
+        compose.onNodeWithText("已删除",substring=false).performScrollTo().performClick()
+        until{!account.busy&&account.deletedError!=null}
+        compose.onNodeWithTag("deleted-users-error").assertTextEquals("当前中继尚不支持恢复账号，请先更新中继服务。")
+        Assert.assertTrue(deletedOffsets.isEmpty());Assert.assertTrue(account.usersVerified)
+        compose.onNodeWithText("全部账号",substring=false).performScrollTo().performClick()
+        compose.onNodeWithText("新建账号",substring=false).assertIsEnabled()
+    }
+    @Test fun deletedPaginationAndReadOrWriteFailuresNeverPretendRecoverySucceeded(){
+        recovery.set(true);compose.runOnUiThread{account.refresh()};until{!account.busy&&account.recoverySupported}
+        compose.onNodeWithText("已删除",substring=false).performScrollTo().performClick();until{!account.busy&&account.deletedUsersVerified}
+        Assert.assertEquals(503,account.deletedUsers.size);Assert.assertEquals(listOf(0,100,200,300,400,500),deletedOffsets.toList())
+        compose.onNodeWithTag("admin-search").performTextInput("deleted_502");androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("restore-account-deleted-502"))
+        compose.onNodeWithTag("restore-account-deleted-502").assertIsEnabled()
+        deletedFailing.set(true);compose.onNodeWithText("刷新",substring=false).performClick();until{!account.busy&&account.deletedError!=null}
+        Assert.assertEquals(503,account.deletedUsers.size);Assert.assertTrue(account.usersVerified)
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("deleted-users-error"));compose.onNodeWithTag("deleted-users-error").assertIsDisplayed();shot("deleted-refresh-error")
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("restore-account-deleted-502"));compose.onNodeWithTag("restore-account-deleted-502").assertIsNotEnabled()
+        deletedFailing.set(false);compose.onNodeWithText("刷新",substring=false).performClick();until{!account.busy&&account.deletedUsersVerified}
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("restore-account-deleted-502"));compose.onNodeWithTag("restore-account-deleted-502").performClick()
+        compose.onNodeWithTag("confirm-restore-account").performClick();until{!account.busy&&account.error!=null}
+        Assert.assertEquals(503,account.deletedUsers.size);Assert.assertNull(account.notice)
+        compose.onNodeWithTag("restore-error").assertTextEquals("服务暂时无法完成操作，请稍后重试")
+        compose.onNodeWithTag("confirm-restore-account").assertIsEnabled();shot("restore-write-error")
     }
 }

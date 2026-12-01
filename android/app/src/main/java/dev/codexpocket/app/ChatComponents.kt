@@ -46,11 +46,15 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
     when(role){
         "tool","summary"->ToolRecord(message,onDetail,onRelated)
         "user"->BoxWithConstraints(Modifier.fillMaxWidth()){
-            val bubbleWidth=maxWidth*.84f
-            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
+            val bubbleWidth=maxWidth
+            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start){
                 Surface(color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape=RoundedCornerShape(16.dp,6.dp,16.dp,16.dp),border=BorderStroke(1.dp,PocketPalette.bubbleBorder),modifier=Modifier.widthIn(max=bubbleWidth)){
+                    shape=RoundedCornerShape(12.dp),modifier=Modifier.widthIn(max=bubbleWidth).fillMaxWidth()){
                     Column(Modifier.padding(horizontal=14.dp,vertical=10.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            PocketIcon("前往",Modifier.size(14.dp));Spacer(Modifier.width(8.dp));Text("你",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                        }
+                        Spacer(Modifier.height(6.dp))
                         images()
                         if(replies.isNotEmpty())Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                             replies.forEach { reply->Column(verticalArrangement=Arrangement.spacedBy(5.dp)){

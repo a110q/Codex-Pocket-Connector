@@ -1,0 +1,24 @@
+import { writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { X509Certificate } from 'node:crypto';
+import { fixture } from './connector-fixture.mjs';
+import { startConnector } from '../../connector-server.mjs';
+import { writePrivate } from '../../connector-core.mjs';
+import { secret } from '../../protocol.mjs';
+
+const f=await fixture(),password='Local-ui-test-password-060';
+await f.call('/api/admin/bootstrap',{username:'owner',password,displayName:'隔离测试管理员'},f.admin);
+const root=await f.call('/api/account/login',{username:'owner',password,client:'desktop',deviceId:secret()});
+const legacy=(await f.call('/api/admin/users/create',{username:'history_restore',password,displayName:'历史误删的账号',days:7},root.token)).user;
+await f.call('/api/admin/users/delete',{userId:legacy.id,confirmUsername:legacy.username},root.token);
+const db=new DatabaseSync(f.dbPath);db.prepare('DELETE FROM account_recycle WHERE user_id=?').run(legacy.id);db.close();
+const user=(await f.call('/api/admin/users/create',{username:'bound_device',password,displayName:'当前电脑绑定的测试账号',days:30},root.token)).user;
+const login=await f.call('/api/account/login',{username:user.username,password,client:'desktop',deviceId:secret()});
+const paths=f.paths('desktop-binding-ui'),config={...f.defaults,name:'本机绑定管理验收电脑',hostId:secret().slice(0,32),desktopToken:secret(),pairCode:secret(),key:secret(),managerToken:secret(),mobileClaim:true};
+await f.call('/api/account/hosts/enroll',config,login.token);writePrivate(paths.config,config);
+const other={hostId:secret().slice(0,32),desktopToken:secret(),pairCode:secret(),name:'需要保留的另一台电脑'};
+await f.call('/api/account/hosts/enroll',other,login.token);
+const connector=await startConnector({paths,defaults:f.defaults,port:43831,status:async()=>null});
+writeFileSync('.private/account-recovery-0.9.20/fixture.json',JSON.stringify({relay:f.defaults.relay.replace('127.0.0.1','localhost'),pin:new X509Certificate(config.caCert).fingerprint256.replaceAll(':','').toLowerCase(),port:new URL(f.defaults.relay).port,deviceId:secret(),connectorUrl:connector.url,dbPath:f.dbPath,directory:f.directory,hostId:config.hostId,otherHostId:other.hostId,userId:user.id}),{mode:0o600});
+console.log('Isolated recovery UI fixture ready. No production data used.');
+let closing=false;for(const signal of ['SIGINT','SIGTERM'])process.on(signal,async()=>{if(closing)return;closing=true;await connector.close();await f.close();console.log('Isolated recovery UI fixture cleaned.');process.exit(0)});

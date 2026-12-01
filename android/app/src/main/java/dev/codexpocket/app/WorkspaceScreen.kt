@@ -179,7 +179,7 @@ private enum class WorkspaceFilter(val label:String){
 
 @Composable private fun ProjectHeading(project:JSONObject,count:Int,running:Int,waiting:Int,completed:Int,open:Boolean,connected:Boolean,onToggle:()->Unit,onNew:()->Unit){
     var menu by remember{mutableStateOf(false)};var path by remember{mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth().padding(start=8.dp,top=8.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().background(PocketPalette.subtle,RoundedCornerShape(10.dp)).padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){
         Row(Modifier.weight(1f).clickable(onClick=onToggle).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
             PocketIcon(if(open)"下拉" else "展开",Modifier.size(14.dp));Spacer(Modifier.width(6.dp))
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant){PocketIcon("项目",Modifier.size(18.dp))}
@@ -201,7 +201,7 @@ private enum class WorkspaceFilter(val label:String){
 }
 
 @Composable private fun CompletionDot(description:String){
-    Box(Modifier.size(8.dp).background(Color(0xFF2785F5),RoundedCornerShape(50)).semantics{contentDescription=description})
+    Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary,RoundedCornerShape(50)).semantics{contentDescription=description})
 }
 
 @Composable private fun ProjectActivityCount(text:String,color:Color,description:String){

@@ -28,20 +28,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val PocketGreen = Color(0xFF167D59)
+val PocketGreen = Color(0xFF397A59)
 
 object PocketPalette {
     @Composable private fun tone(light:Long,dark:Long)=Color(if(MaterialTheme.colorScheme.background.luminance()>.5f)light else dark)
-    val muted:Color @Composable get()=tone(0xFF626B7D,0xFFACB4C8)
-    val subtle:Color @Composable get()=tone(0xFFF1F4FA,0xFF232737)
-    val lavender:Color @Composable get()=tone(0xFFF3F0FF,0xFF302D4B)
-    val lavenderBorder:Color @Composable get()=tone(0xFFE4DFFF,0xFF4A4368)
-    val bubbleBorder:Color @Composable get()=tone(0xFFDCE2FF,0xFF454D77)
-    val inputBorder:Color @Composable get()=tone(0xFFDCE2F0,0xFF3A4058)
-    val errorBorder:Color @Composable get()=tone(0xFFF3C7C9,0xFF79444B)
+    val muted:Color @Composable get()=tone(0xFF626C7E,0xFFAAB2C2)
+    val subtle:Color @Composable get()=tone(0xFFEFF3F9,0xFF242B3A)
+    val lavender:Color @Composable get()=tone(0xFFEEF3FC,0xFF2A3549)
+    val lavenderBorder:Color @Composable get()=tone(0xFFCCD9EF,0xFF455A7C)
+    val bubbleBorder:Color @Composable get()=tone(0xFFD5E0F2,0xFF455A7C)
+    val inputBorder:Color @Composable get()=tone(0xFFABC2EC,0xFF39465A)
+    val errorBorder:Color @Composable get()=tone(0xFFEAC4C8,0xFF714951)
 }
 
-@Composable fun pocketSuccess():Color = if(MaterialTheme.colorScheme.background.luminance()>.5f)PocketGreen else Color(0xFF7BD5B1)
+@Composable fun pocketSuccess():Color = if(MaterialTheme.colorScheme.background.luminance()>.5f)PocketGreen else Color(0xFF82B89D)
 
 @Composable fun PocketTheme(appearance:String="system",content:@Composable ()->Unit) {
     val dark=when(appearance){"dark"->true;"light"->false;else->isSystemInDarkTheme()}
@@ -50,23 +50,23 @@ object PocketPalette {
         androidx.core.view.WindowCompat.getInsetsController(window,view).apply{isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark}
     }}
     val colors=if(dark)darkColorScheme(
-        primary=Color(0xFFBDC5FF),onPrimary=Color(0xFF202750),primaryContainer=Color(0xFF2A3154),onPrimaryContainer=Color(0xFFE0E4FF),
-        secondary=Color(0xFFBDC5FF),onSecondary=Color(0xFF202750),secondaryContainer=Color(0xFF302D4B),onSecondaryContainer=Color(0xFFE0E4FF),
-        tertiary=Color(0xFFE7B868),tertiaryContainer=Color(0xFF372C1C),onTertiaryContainer=Color(0xFFF3D49E),
-        background=Color(0xFF141620),onBackground=Color(0xFFE9EBF4),surface=Color(0xFF1D202C),onSurface=Color(0xFFE9EBF4),
-        surfaceVariant=Color(0xFF282C3E),onSurfaceVariant=Color(0xFFB0B5C6),outline=Color(0xFF8C94AD),outlineVariant=Color(0xFF3A4058),
-        surfaceContainerLowest=Color(0xFF141620),surfaceContainerLow=Color(0xFF1D202C),surfaceContainer=Color(0xFF232737),surfaceContainerHigh=Color(0xFF282C3E),surfaceContainerHighest=Color(0xFF3A4058),
+        primary=Color(0xFFABC2EC),onPrimary=Color(0xFF172C50),primaryContainer=Color(0xFF2B3D58),onPrimaryContainer=Color(0xFFDFE9FB),
+        secondary=Color(0xFFABC2EC),onSecondary=Color(0xFF172C50),secondaryContainer=Color(0xFF2A3549),onSecondaryContainer=Color(0xFFDFE9FB),
+        tertiary=Color(0xFFD8B270),tertiaryContainer=Color(0xFF3B3020),onTertiaryContainer=Color(0xFFEBD3A5),
+        background=Color(0xFF151C26),onBackground=Color(0xFFE8E6E0),surface=Color(0xFF1C2330),onSurface=Color(0xFFE8E6E0),
+        surfaceVariant=Color(0xFF293346),onSurfaceVariant=Color(0xFFAAB2C2),outline=Color(0xFF8895AB),outlineVariant=Color(0xFF39465A),
+        surfaceContainerLowest=Color(0xFF151C26),surfaceContainerLow=Color(0xFF1C2330),surfaceContainer=Color(0xFF242B3A),surfaceContainerHigh=Color(0xFF293346),surfaceContainerHighest=Color(0xFF39465A),
         error=Color(0xFFFFB4AC),errorContainer=Color(0xFF402522),onErrorContainer=Color(0xFFFFDAD4),surfaceTint=Color.Transparent
     )else lightColorScheme(
-        primary=Color(0xFF4355B9),onPrimary=Color.White,primaryContainer=Color(0xFFEEF1FF),onPrimaryContainer=Color(0xFF1E2547),
-        secondary=Color(0xFF4355B9),onSecondary=Color.White,secondaryContainer=Color(0xFFF3F0FF),onSecondaryContainer=Color(0xFF4355B9),
-        tertiary=Color(0xFF9A6416),tertiaryContainer=Color(0xFFFFF6E6),onTertiaryContainer=Color(0xFF765015),
-        background=Color(0xFFF8FAFD),onBackground=Color(0xFF191C24),surface=Color.White,onSurface=Color(0xFF191C24),
-        surfaceVariant=Color(0xFFF1F4FA),onSurfaceVariant=Color(0xFF525866),outline=Color(0xFF7C8496),outlineVariant=Color(0xFFE5E9F2),
-        surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF8FAFD),surfaceContainer=Color(0xFFF1F4FA),surfaceContainerHigh=Color(0xFFE8ECF6),surfaceContainerHighest=Color(0xFFE5E9F2),
-        error=Color(0xFFB91C1C),errorContainer=Color(0xFFFFF8F8),onErrorContainer=Color(0xFF991B1B),surfaceTint=Color.Transparent
+        primary=Color(0xFF3F6CC4),onPrimary=Color.White,primaryContainer=Color(0xFFEDF3FF),onPrimaryContainer=Color(0xFF27478C),
+        secondary=Color(0xFF3F6CC4),onSecondary=Color.White,secondaryContainer=Color(0xFFEEF3FC),onSecondaryContainer=Color(0xFF3F6CC4),
+        tertiary=Color(0xFF896320),tertiaryContainer=Color(0xFFFCF3E1),onTertiaryContainer=Color(0xFF725315),
+        background=Color(0xFFF7F9FC),onBackground=Color(0xFF343945),surface=Color.White,onSurface=Color(0xFF343945),
+        surfaceVariant=Color(0xFFEFF3F9),onSurfaceVariant=Color(0xFF586274),outline=Color(0xFF758298),outlineVariant=Color(0xFFDFE5EE),
+        surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF7F9FC),surfaceContainer=Color(0xFFEFF3F9),surfaceContainerHigh=Color(0xFFE7EDF6),surfaceContainerHighest=Color(0xFFDFE5EE),
+        error=Color(0xFFAD3E4C),errorContainer=Color(0xFFFFF1F1),onErrorContainer=Color(0xFF903442),surfaceTint=Color.Transparent
     )
-    MaterialTheme(colorScheme=colors,shapes=Shapes(small=RoundedCornerShape(12.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(18.dp)),typography=Typography(
+    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(16.dp)),typography=Typography(
         bodyLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=15.sp,lineHeight=24.sp),
         bodyMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,lineHeight=22.sp),
         bodySmall=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=12.sp,lineHeight=18.sp),
@@ -143,7 +143,7 @@ object PocketPalette {
 
 
 @Composable internal fun PocketIconTile(kind:String,modifier:Modifier=Modifier,tint:Color=MaterialTheme.colorScheme.primary,filled:Boolean=false){
-    Surface(modifier.size(42.dp),shape=RoundedCornerShape(13.dp),color=if(filled)tint else tint.copy(alpha=.09f),contentColor=if(filled)MaterialTheme.colorScheme.onPrimary else tint){
+    Surface(modifier.size(42.dp),shape=RoundedCornerShape(10.dp),color=if(filled)tint else tint.copy(alpha=.09f),contentColor=if(filled)MaterialTheme.colorScheme.onPrimary else tint){
         Box(contentAlignment=Alignment.Center){PocketIcon(kind,Modifier.size(22.dp))}
     }
 }
@@ -151,5 +151,24 @@ object PocketPalette {
 @Composable fun PocketSheetHandle(){
     Box(Modifier.fillMaxWidth().padding(top=16.dp,bottom=12.dp),contentAlignment=Alignment.Center){
         Box(Modifier.size(width=36.dp,height=4.dp).background(MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(50)))
+    }
+}
+
+// Original geometric POCKET lettering. Shared 5×7 grid with the desktop wordmark.
+@Composable internal fun PocketWordmark(modifier:Modifier=Modifier){
+    val ink=MaterialTheme.colorScheme.primary
+    val rows=remember{listOf(
+        listOf("11110","10001","10001","11110","10000","10000","10000"),
+        listOf("01110","10001","10001","10001","10001","10001","01110"),
+        listOf("01111","10000","10000","10000","10000","10000","01111"),
+        listOf("10001","10010","10100","11000","10100","10010","10001"),
+        listOf("11111","10000","10000","11110","10000","10000","11111"),
+        listOf("11111","00100","00100","00100","00100","00100","00100")
+    )}
+    Canvas(modifier.aspectRatio(35f/7f).semantics{contentDescription="Pocket"}){
+        val cell=size.width/35f
+        rows.forEachIndexed{letter,glyph->glyph.forEachIndexed{y,row->row.forEachIndexed{x,bit->
+            if(bit=='1')drawRect(ink,Offset((letter*6+x)*cell,y*cell),Size(cell*.88f,cell*.88f))
+        }}}
     }
 }

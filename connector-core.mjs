@@ -29,6 +29,25 @@ export class Enrollment {
   constructor({ paths = connectorPaths(), defaults, request = relayRequest, pairingOnly = false }) {
     this.paths = paths; this.defaults = validateDefaults(defaults); this.request = request; this.busy = false; this.pairingOnly = pairingOnly;
   }
+  async bindings() {
+    if(!existsSync(this.paths.config))return {registered:false,accounts:[]};
+    const config=readJson(this.paths.config);
+    try {return {registered:true,...await this.request(config,'/api/hosts/accounts',{hostId:config.hostId})};}
+    catch(error){
+      if(error.statusCode===401)return {registered:true,revoked:true,name:config.name,accounts:[]};
+      if(error.statusCode===404)throw new Error('当前中继尚不支持查看本机账号绑定，请先更新中继服务');
+      if(error.statusCode>=500)throw new Error('中继暂时无法读取绑定，请稍后重试');
+      if(!error.statusCode)throw new Error('无法连接中继，请检查网络和证书设置后重试');
+      throw error;
+    }
+  }
+  async removeBinding(userId) {
+    if(!existsSync(this.paths.config))throw new Error('这台电脑尚未绑定账号');
+    if(typeof userId!=='string'||!userId)throw new Error('请选择要解除的账号绑定');
+    const config=readJson(this.paths.config);
+    try{return await this.request(config,'/api/hosts/accounts/remove',{hostId:config.hostId,userId});}
+    catch(error){if(error.statusCode>=500)throw new Error('中继暂时无法解除绑定，请稍后重试');if(!error.statusCode)throw new Error('未能确认解除结果，请检查网络并刷新绑定');throw error;}
+  }
   async prepare({ name = hostname() } = {}) {
     if (this.busy) throw new Error('正在准备连接，请稍候');
     this.busy = true;

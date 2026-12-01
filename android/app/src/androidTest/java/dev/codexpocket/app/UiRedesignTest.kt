@@ -64,6 +64,51 @@ class UiRedesignTest {
         context.contentResolver.openOutputStream(uri)!!.use{instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)}
         context.contentResolver.update(uri,ContentValues().apply{put(MediaStore.Images.Media.IS_PENDING,0)},null,null)
     }
+    @Test fun desktopProjectAliasesKeepNewChatsInsideTheirFolderAndShowEmptyProjects(){
+        peer.projects.put(0,JSONObject().put("projectId","empty").put("title","YunqiPay"))
+        peer.projects.put(1,JSONObject().put("projectId","box-old").put("canonicalProjectId","box-new").put("title","全能文件保管箱"))
+        peer.projects.put(2,JSONObject().put("projectId","clean").put("title","C盘清理大师"))
+        peer.projects.put(JSONObject().put("projectId","excel").put("title","excel逆向修复"))
+        while(peer.threads.length()>0)peer.threads.remove(0)
+        peer.threads.put(JSONObject().put("id","ui-drawing").put("projectId","box-new").put("title","创建骑车 SVG 动画").put("status","idle"))
+        compose.runOnUiThread{model.refresh()};until{model.projects.size==4&&model.threads.size==1}
+        compose.onNodeWithText("YunqiPay").assertIsDisplayed()
+        compose.onNodeWithText("全能文件保管箱").performClick()
+        compose.onNodeWithText("创建骑车 SVG 动画").assertDoesNotExist()
+        compose.onNodeWithText("独立对话").assertDoesNotExist()
+        // A desktop-created conversation arrives while the project is collapsed.
+        peer.threads.put(JSONObject().put("id","ui-greeting").put("projectId","box-new").put("title","回应问候").put("status","idle"))
+        compose.runOnUiThread{model.refresh()};until{model.threads.size==2}
+        compose.onNodeWithText("回应问候").assertDoesNotExist()
+        compose.onNodeWithText("全能文件保管箱").performClick()
+        compose.onNodeWithText("回应问候").assertIsDisplayed()
+        compose.onNodeWithText("创建骑车 SVG 动画").assertIsDisplayed()
+        shot("project-membership-matches-desktop")
+        // The visible project may switch to its canonical ID before the next thread reply.
+        peer.threads.getJSONObject(1).put("projectId","box-old").put("canonicalProjectId","box-new")
+        peer.projects.getJSONObject(1).put("projectId","box-new")
+        compose.runOnUiThread{model.refresh()};until{model.projects[1].optString("projectId")=="box-new"&&model.threads[1].optString("projectId")=="box-old"}
+        compose.onNodeWithText("全能文件保管箱").performClick()
+        compose.onNodeWithText("回应问候").assertDoesNotExist()
+        compose.onNodeWithText("独立对话").assertDoesNotExist()
+        peer.threads.put(JSONObject().put("id","ui-independent").put("projectId",JSONObject.NULL).put("title","创建骑车 SVG 动画").put("status","idle"))
+        compose.runOnUiThread{model.refresh()};until{model.threads.size==3}
+        compose.onNodeWithTag("workspace-list-ALL").performScrollToNode(hasText("创建骑车 SVG 动画"))
+        compose.onNodeWithText("创建骑车 SVG 动画").assertIsDisplayed()
+        compose.onNodeWithText("回应问候").assertDoesNotExist()
+        Assert.assertEquals(3,model.threads.size)
+    }
+    @Test fun projectMembershipNeverGuessesByTitleOrCrossesHosts(){
+        val project=JSONObject().put("projectId","box-old").put("canonicalProjectId","box-new").put("hostId","local")
+        fun thread(projectId:Any)=JSONObject().put("projectId",projectId).put("hostId","local").put("title","同名会话")
+        Assert.assertTrue(threadBelongsToProject(thread("box-new"),project))
+        Assert.assertTrue(threadBelongsToProject(thread("box-old"),project))
+        Assert.assertFalse(threadBelongsToProject(thread(JSONObject.NULL).put("canonicalProjectId","box-new"),project))
+        Assert.assertFalse(threadBelongsToProject(thread("box-new").put("hostId","remote"),project))
+        Assert.assertFalse(threadBelongsToProject(thread("different-project"),project))
+        Assert.assertFalse(threadBelongsToProject(thread("different-project").put("canonicalProjectId",JSONObject.NULL),JSONObject(project.toString()).put("canonicalProjectId",JSONObject.NULL)))
+        Assert.assertFalse(threadBelongsToProject(thread("different-project"),JSONObject().put("projectId",JSONObject.NULL)))
+    }
     @Test fun workspaceFiltersFollowUpdatesWithoutOpeningConversations(){
         peer.threads.getJSONObject(1).put("status","waitingForApproval")
         peer.threads.getJSONObject(2).put("status","waitingForUserInput")

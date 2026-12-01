@@ -64,6 +64,14 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
   function insertHost(body) {
     db.prepare('INSERT INTO hosts(id,name,desktop_hash,pair_hash,pair_expires,created_at) VALUES(?,?,?,?,?,?)').run(body.hostId, body.name.trim(), digest(body.desktopToken), digest(body.pairCode), clock() + 10 * 60_000, clock());
   }
+  // Device management proves possession of this computer's private credential.
+  // An expired/disabled account must not trap the local owner in its binding.
+  function desktopIdentity(req,hostId) {
+    const host=checkHost(hostId)&&getHost(hostId);
+    const token=req.headers.authorization?.replace(/^Bearer /,'');
+    if(!host||!checkSecret(token)||!equalHash(digest(token),host.desktop_hash))throw error(401,'电脑身份已失效，请重新连接');
+    return host;
+  }
   function authenticate(req, role, hostId) {
     if (!checkHost(hostId)) throw error(401, 'Unauthorized');
     const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
@@ -103,7 +111,7 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
       if (!allowPeer(req.socket.remoteAddress)) throw error(403, 'Only local network peers are allowed');
       rateLimit(req);
       const path = new URL(req.url, 'http://relay').pathname;
-      if (req.method === 'GET' && path === '/healthz') return res.end(JSON.stringify({ ok: true, protocol: 1, service: 'codex-pocket', enrollment: 'invite-v1', accounts: 'approval-v1', desktopEnrollment: 'mobile-claim-v1', computers:'multi-v1', deviceRemoval:'selected-v1', accountDeletion:'confirmed-v1', ...(allowPairingOnly ? { pairingOnly:'desktop-confirm-v1' } : {}) }));
+      if (req.method === 'GET' && path === '/healthz') return res.end(JSON.stringify({ ok: true, protocol: 1, service: 'codex-pocket', enrollment: 'invite-v1', accounts: 'approval-v1', desktopEnrollment: 'mobile-claim-v1', computers:'multi-v1', deviceRemoval:'selected-v1', accountDeletion:'confirmed-v1', accountRecovery:'recycle-v1', accountBindings:'local-desktop-v1', ...(allowPairingOnly ? { pairingOnly:'desktop-confirm-v1' } : {}) }));
       if (req.method !== 'POST') throw error(404, 'Not found');
       if (path === '/api/admin/contacts') accounts.session(req, { admin:true });
       const body = await jsonBody(req, path === '/api/admin/contacts' ? 1450000 : 8192);
@@ -228,6 +236,27 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
         const host = authenticate(req, 'desktop', body.hostId);
         const pairingOnly = pairingOnlyHost(host.id);
         return res.end(JSON.stringify({ registered: true, name: host.name, mobilePaired: !!host.mobile_hash, pairExpiresAt: host.pair_expires, accountManaged: !!accounts.owner(host.id), mobileClaim: !pairingOnly && !!claimHost(host.id), pairingOnly }));
+      }
+      if (path === '/api/hosts/accounts') {
+        const host=desktopIdentity(req,body.hostId),owner=accounts.row(accounts.owner(host.id));
+        return res.end(JSON.stringify({hostId:host.id,name:host.name,accounts:owner?[{id:owner.id,username:owner.username,displayName:owner.display_name,accessState:accounts.state(owner)}]:[],
+          pairedPhone:host.mobile_hash?{name:host.mobile_name?.trim()||'Android 手机（未提供型号）'}:null,accountBindings:'local-desktop-v1'}));
+      }
+      if (path === '/api/hosts/accounts/remove') {
+        const host=desktopIdentity(req,body.hostId),owner=accounts.owner(host.id);
+        if(typeof body.userId!=='string'||!body.userId)throw error(400,'请选择要解除的账号绑定');
+        if(owner!==body.userId||!accounts.row(owner))throw error(409,'这台电脑的绑定已变化，请刷新后再操作');
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare('UPDATE hosts SET desktop_hash=?,mobile_hash=NULL,mobile_name=NULL,pending_hash=NULL,pending_name=NULL,pair_hash=NULL,pair_expires=NULL WHERE id=?').run(digest(secret()),host.id);
+          db.prepare('UPDATE account_hosts SET user_id=? WHERE host_id=?').run('revoked:'+owner+':'+randomUUID(),host.id);
+          db.prepare('DELETE FROM account_legacy_mobile WHERE host_id=?').run(host.id);
+          db.prepare('UPDATE mobile_claim_hosts SET pending_user_id=NULL,pending_session_hash=NULL WHERE host_id=?').run(host.id);
+          accounts.event(owner,null,'computer.unbound','info','电脑端解除了本机账号绑定',{hostId:host.id,name:host.name});
+          db.exec('COMMIT');
+        } catch(error){db.exec('ROLLBACK');throw error;}
+        accounts.changed(owner,[host.id]);
+        return res.end(JSON.stringify({ok:true}));
       }
       if (path === '/api/pair/status') {
         const host = checkHost(body.hostId) ? getHost(body.hostId) : null;
