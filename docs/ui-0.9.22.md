@@ -15,3 +15,5 @@ UI 回归继续经过原有模型及本地隔离 TLS 服务，验证搜索、筛
 `DESIGN.md` 与 `.impeccable/design.json` 已按实际采用的规则更新。原文件的副本位于 `docs/design-history/0.9.21/DESIGN.md` 和 `docs/design-history/0.9.21/impeccable-design.json`。实际画面保存在 `design/review/0.9.22/`，验收记录见 `docs/verification-0.9.22.md`。
 
 本轮为本地实现和验证，未发布 GitHub 或更新线上服务。Windows 最终程序、Android 旧系统和用户真机仍需目标环境验收；未对速度、内存或安装包大小作性能改进承诺。
+
+后续正式发布已于 2026 年 12 月 5 日完成，安装包与线上更新结果见 [0.9.22 发布记录](release-0.9.22.md)。上述“未发布”保留为本地开发阶段的历史记录。
