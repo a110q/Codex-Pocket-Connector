@@ -1,0 +1,376 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T13:38:49Z",
+  "title": "Design System: Codex Pocket",
+  "extensions": {
+    "colorMeta": {
+      "blue": {
+        "role": "primary",
+        "displayName": "雾蓝操作色 · 亮色"
+      },
+      "blue-dark": {
+        "role": "primary",
+        "displayName": "雾蓝操作色 · 暗色"
+      },
+      "on-blue": {
+        "role": "primary",
+        "displayName": "主色上的文字 · 亮色"
+      },
+      "on-blue-dark": {
+        "role": "primary",
+        "displayName": "主色上的文字 · 暗色"
+      },
+      "pale": {
+        "role": "primary",
+        "displayName": "浅蓝强调面 · 亮色"
+      },
+      "pale-dark": {
+        "role": "primary",
+        "displayName": "浅蓝强调面 · 暗色"
+      },
+      "bg": {
+        "role": "neutral",
+        "displayName": "页面底色 · 亮色"
+      },
+      "bg-dark": {
+        "role": "neutral",
+        "displayName": "页面底色 · 暗色"
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "工作面 · 亮色"
+      },
+      "paper-dark": {
+        "role": "neutral",
+        "displayName": "工作面 · 暗色"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "正文 · 亮色"
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "正文 · 暗色"
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "辅助文字 · 亮色"
+      },
+      "muted-dark": {
+        "role": "neutral",
+        "displayName": "辅助文字 · 暗色"
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "细线 · 亮色"
+      },
+      "line-dark": {
+        "role": "neutral",
+        "displayName": "细线 · 暗色"
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "导航强调面 · 亮色"
+      },
+      "hover-dark": {
+        "role": "neutral",
+        "displayName": "导航强调面 · 暗色"
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Web 正文"
+      },
+      "page-title": {
+        "displayName": "Web 功能页标题"
+      },
+      "section-title": {
+        "displayName": "Web 通用二级标题"
+      },
+      "compact": {
+        "displayName": "Web 表单与导航文字"
+      },
+      "caption": {
+        "displayName": "Web 辅助文字"
+      },
+      "button": {
+        "displayName": "Web 主次按钮"
+      }
+    },
+    "themeBindings": {
+      "light": {
+        "--blue": "{colors.blue}",
+        "--on-blue": "{colors.on-blue}",
+        "--pale": "{colors.pale}",
+        "--bg": "{colors.bg}",
+        "--paper": "{colors.paper}",
+        "--ink": "{colors.ink}",
+        "--muted": "{colors.muted}",
+        "--line": "{colors.line}",
+        "--hover": "{colors.hover}"
+      },
+      "dark": {
+        "--blue": "{colors.blue-dark}",
+        "--on-blue": "{colors.on-blue-dark}",
+        "--pale": "{colors.pale-dark}",
+        "--bg": "{colors.bg-dark}",
+        "--paper": "{colors.paper-dark}",
+        "--ink": "{colors.ink-dark}",
+        "--muted": "{colors.muted-dark}",
+        "--line": "{colors.line-dark}",
+        "--hover": "{colors.hover-dark}"
+      },
+      "aliases": {
+        "--focus": "--blue",
+        "--input": "--bg"
+      }
+    },
+    "native": {
+      "android": {
+        "source": "android/app/src/main/java/dev/codexpocket/app/DesignSystem.kt",
+        "units": {
+          "layout": "dp",
+          "text": "sp",
+          "color": "#RRGGBB；共同颜色使用 DESIGN.md 的 {colors.*} 文档引用"
+        },
+        "colorScheme": {
+          "primary": {
+            "light": "{colors.blue}",
+            "dark": "{colors.blue-dark}"
+          },
+          "onPrimary": {
+            "light": "{colors.on-blue}",
+            "dark": "{colors.on-blue-dark}"
+          },
+          "primaryContainer": {
+            "light": "{colors.pale}",
+            "dark": "{colors.pale-dark}"
+          },
+          "onPrimaryContainer": {
+            "light": "#27478C",
+            "dark": "#DFE9FB"
+          },
+          "background": {
+            "light": "{colors.bg}",
+            "dark": "{colors.bg-dark}"
+          },
+          "onBackground": {
+            "light": "{colors.ink}",
+            "dark": "{colors.ink-dark}"
+          },
+          "surface": {
+            "light": "{colors.paper}",
+            "dark": "{colors.paper-dark}"
+          },
+          "onSurface": {
+            "light": "{colors.ink}",
+            "dark": "{colors.ink-dark}"
+          },
+          "surfaceVariant": {
+            "light": "#EFF3F9",
+            "dark": "#293346"
+          },
+          "onSurfaceVariant": {
+            "light": "{colors.muted}",
+            "dark": "{colors.muted-dark}"
+          },
+          "outlineVariant": {
+            "light": "{colors.line}",
+            "dark": "{colors.line-dark}"
+          }
+        },
+        "surfaceTint": "transparent",
+        "palette": {
+          "subtle": {
+            "light": "#EFF3F9",
+            "dark": "#242B3A"
+          },
+          "inputBorder": {
+            "light": "{colors.blue-dark}",
+            "dark": "{colors.line-dark}"
+          }
+        },
+        "typography": {
+          "bodyLarge": {
+            "fontFamily": "FontFamily.SansSerif",
+            "fontSize": "15sp",
+            "lineHeight": "24sp"
+          },
+          "bodyMedium": {
+            "fontFamily": "FontFamily.SansSerif",
+            "fontSize": "14sp",
+            "lineHeight": "22sp"
+          },
+          "bodySmall": {
+            "fontFamily": "FontFamily.SansSerif",
+            "fontSize": "12sp",
+            "lineHeight": "18sp"
+          },
+          "titleLarge": {
+            "fontFamily": "FontFamily.SansSerif",
+            "fontSize": "22sp",
+            "lineHeight": "30sp",
+            "fontWeight": 600
+          },
+          "titleMedium": {
+            "fontFamily": "FontFamily.SansSerif",
+            "fontSize": "16sp",
+            "lineHeight": "24sp",
+            "fontWeight": 600
+          },
+          "labelLarge": {
+            "fontFamily": "FontFamily.SansSerif",
+            "fontSize": "14sp",
+            "fontWeight": 500
+          }
+        },
+        "rounded": {
+          "extraSmall": "6dp",
+          "small": "10dp",
+          "medium": "12dp",
+          "large": "16dp"
+        },
+        "spacing": [
+          "4dp",
+          "6dp",
+          "8dp",
+          "10dp",
+          "12dp",
+          "16dp",
+          "20dp",
+          "24dp"
+        ],
+        "borders": {
+          "standard": "1dp",
+          "composerFocused": "2dp"
+        },
+        "touchTarget": "48dp",
+        "components": {
+          "connectionPanel": {
+            "shape": "12dp",
+            "rowPadding": "16dp",
+            "rowGap": "12dp",
+            "backgroundRole": "surface",
+            "borderRole": "outlineVariant"
+          },
+          "projectHeading": {
+            "shape": "10dp",
+            "backgroundRole": "PocketPalette.subtle",
+            "minHeight": "48dp"
+          },
+          "userMessage": {
+            "shape": "12dp",
+            "width": "fillMaxWidth",
+            "alignment": "Start",
+            "backgroundRole": "primaryContainer",
+            "textRole": "onPrimaryContainer",
+            "padding": "horizontal=14dp, vertical=10dp"
+          },
+          "composer": {
+            "shape": "12dp",
+            "backgroundRole": "surface",
+            "borderRole": "PocketPalette.inputBorder",
+            "focusedBorderRole": "primary"
+          },
+          "composerSettings": {
+            "minHeight": "48dp",
+            "fontScaleTwoLineThreshold": 1.2
+          }
+        },
+        "note": "只记录所读代码可证实的原生角色；不将默认 Material 属性或局部例外提升为新增通用 token。"
+      }
+    },
+    "provenance": {
+      "version": "0.9.21",
+      "reference": {
+        "repository": "ccch1mneyyy/dsh-TUI",
+        "commit": "bf8a23c717c7b066190ceb39420cb80614fbc184",
+        "notice": "THIRD_PARTY_NOTICES.md"
+      },
+      "sources": [
+        "connector.html",
+        "android/app/src/main/java/dev/codexpocket/app/DesignSystem.kt",
+        "android/app/src/main/java/dev/codexpocket/app/ConnectionScreens.kt",
+        "android/app/src/main/java/dev/codexpocket/app/ChatComponents.kt",
+        "android/app/src/main/java/dev/codexpocket/app/MainActivity.kt",
+        "android/app/src/main/java/dev/codexpocket/app/WorkspaceScreen.kt"
+      ],
+      "screenshots": [
+        "design/review/0.9.21/desktop-light.png",
+        "design/review/0.9.21/desktop-dark.png",
+        "design/review/0.9.21/android-landing-light.png",
+        "design/review/0.9.21/android-workspace-dark.png",
+        "design/review/0.9.21/android-chat-light.png",
+        "design/review/0.9.21/android-chat-dark.png"
+      ]
+    }
+  },
+  "components": [
+    {
+      "name": "主按钮",
+      "kind": "button",
+      "description": "提取现有按钮外观；样例不执行连接或设置操作。",
+      "html": "<button type=\"button\" class=\"ds-button-primary\">连接 Codex</button>",
+      "css": ".ds-button-primary{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;border:0;font-size:14px;min-height:46px;padding:10px 20px;border-radius:12px;font-weight:550;background:var(--blue,#3f6cc4);color:var(--on-blue,#fff);}.ds-button-primary:hover:not(:disabled){background:#315aa9;}.ds-button-primary:focus-visible{outline:2px solid var(--focus,#3f6cc4);outline-offset:3px;}.ds-button-primary:active:not(:disabled){transform:translateY(1px);}.ds-button-primary:disabled{cursor:not-allowed;opacity:.42;}@media(prefers-reduced-motion:reduce){.ds-button-primary{transition:none!important;animation:none!important;}.ds-button-primary:hover:not(:disabled){transform:none;}}@media(prefers-color-scheme:dark){.ds-button-primary{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;border:0;font-size:14px;min-height:46px;padding:10px 20px;border-radius:12px;font-weight:550;background:var(--blue,#abc2ec);color:var(--on-blue,#172c50);}.ds-button-primary:hover:not(:disabled){background:#c4d5f3;}.ds-button-primary:focus-visible{outline:2px solid var(--focus,#abc2ec);}}",
+      "refersTo": "button-primary"
+    },
+    {
+      "name": "次按钮",
+      "kind": "button",
+      "description": "提取现有按钮外观；样例不执行连接或设置操作。",
+      "html": "<button type=\"button\" class=\"ds-button-secondary\">选择目录</button>",
+      "css": ".ds-button-secondary{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;border:0;font-size:14px;min-height:46px;padding:10px 20px;border-radius:12px;font-weight:550;background:var(--paper,#fff);color:var(--ink,#343945);border:1px solid var(--line,#dfe5ee);}.ds-button-secondary:hover:not(:disabled){border-color:var(--blue,#3f6cc4);background:var(--pale,#edf3ff);}.ds-button-secondary:focus-visible{outline:2px solid var(--focus,#3f6cc4);outline-offset:3px;}.ds-button-secondary:active:not(:disabled){transform:translateY(1px);}.ds-button-secondary:disabled{cursor:not-allowed;opacity:.42;}@media(prefers-reduced-motion:reduce){.ds-button-secondary{transition:none!important;animation:none!important;}.ds-button-secondary:hover:not(:disabled){transform:none;}}@media(prefers-color-scheme:dark){.ds-button-secondary{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;border:0;font-size:14px;min-height:46px;padding:10px 20px;border-radius:12px;font-weight:550;background:var(--paper,#1c2330);color:var(--ink,#e8e6e0);border:1px solid var(--line,#39465a);}.ds-button-secondary:hover:not(:disabled){border-color:var(--blue,#abc2ec);background:var(--pale,#2b3d58);}.ds-button-secondary:focus-visible{outline:2px solid var(--focus,#abc2ec);}}",
+      "refersTo": "button-secondary"
+    },
+    {
+      "name": "侧栏文字按钮",
+      "kind": "button",
+      "description": "提取现有按钮外观；样例不执行连接或设置操作。",
+      "html": "<button type=\"button\" class=\"ds-button-text\">关于与更新</button>",
+      "css": ".ds-button-text{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;border:0;display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 10px;border-radius:8px;font-size:12px;text-align:left;background:none;color:var(--muted,#586274);}.ds-button-text:hover,.ds-button-text[aria-current=\"page\"]{background:var(--hover,#e4ecf9);}.ds-button-text[aria-current=\"page\"]{color:var(--blue,#3f6cc4);font-weight:650;}.ds-button-text:focus-visible{outline:2px solid var(--focus,#3f6cc4);outline-offset:3px;}.ds-button-text:active:not(:disabled){transform:translateY(1px);}.ds-button-text:disabled{cursor:not-allowed;opacity:.42;}@media(prefers-reduced-motion:reduce){.ds-button-text{transition:none!important;animation:none!important;}.ds-button-text:hover:not(:disabled){transform:none;}}@media(prefers-color-scheme:dark){.ds-button-text{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;border:0;display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 10px;border-radius:8px;font-size:12px;text-align:left;background:none;color:var(--muted,#aab2c2);}.ds-button-text:hover,.ds-button-text[aria-current=\"page\"]{background:var(--hover,#2a3b54);}.ds-button-text[aria-current=\"page\"]{color:var(--blue,#abc2ec);}.ds-button-text:focus-visible{outline:2px solid var(--focus,#abc2ec);}}",
+      "refersTo": "button-text"
+    },
+    {
+      "name": "带标签输入框",
+      "kind": "input",
+      "description": "原生 HTML 输入框，展示默认、占位与焦点状态。",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Codex 安装目录或运行程序</span><input class=\"ds-field-input\" placeholder=\"输入完整路径，或点击选择目录\"></label>",
+      "css": ".ds-field{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;display:grid;gap:8px;color:var(--ink,#343945);}.ds-field-label{font-size:13px;font-weight:500;}.ds-field-input{font:inherit;min-height:46px;width:100%;min-width:0;background:var(--input,#f7f9fc);border:1px solid var(--line,#dfe5ee);border-radius:12px;padding:10px 13px;color:var(--ink,#343945);font-size:13px;caret-color:var(--blue,#3f6cc4);}.ds-field-input::placeholder{color:var(--muted,#586274);opacity:1;}.ds-field-input:focus{background:var(--paper,#fff);border-color:var(--blue,#3f6cc4);}.ds-field-input:focus-visible{outline:2px solid var(--focus,#3f6cc4);outline-offset:3px;}@media(prefers-color-scheme:dark){.ds-field{color:var(--ink,#e8e6e0);}.ds-field-input{background:var(--input,#151c26);border:1px solid var(--line,#39465a);color:var(--ink,#e8e6e0);caret-color:var(--blue,#abc2ec);}.ds-field-input::placeholder{color:var(--muted,#aab2c2);}.ds-field-input:focus{background:var(--paper,#1c2330);border-color:var(--blue,#abc2ec);}.ds-field-input:focus-visible{outline:2px solid var(--focus,#abc2ec);}}",
+      "refersTo": "field"
+    },
+    {
+      "name": "连接步骤",
+      "kind": "nav",
+      "description": "当前、普通及禁用步骤；使用实际导航尺寸。",
+      "html": "<nav class=\"ds-nav\" aria-label=\"连接步骤\"><button type=\"button\" class=\"ds-nav-item\" aria-current=\"step\"><span class=\"ds-nav-number\">1</span>选择连接方式</button><button type=\"button\" class=\"ds-nav-item\"><span class=\"ds-nav-number\">2</span>连接 Codex</button><button type=\"button\" class=\"ds-nav-item\" disabled><span class=\"ds-nav-number\">3</span>配对手机</button></nav>",
+      "css": ".ds-nav{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;display:grid;gap:10px;}.ds-nav-item{font:inherit;font-size:13px;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;min-height:52px;padding:12px;text-align:left;display:flex;align-items:center;gap:11px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted,#586274);}.ds-nav-item:hover:not(:disabled){background:var(--hover,#e4ecf9);color:var(--ink,#343945);}.ds-nav-item[aria-current=\"step\"]{color:var(--blue,#3f6cc4);background:var(--hover,#e4ecf9);font-weight:600;}.ds-nav-number{font-size:12px;width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--line,#dfe5ee);border-radius:6px;flex:none;font-variant-numeric:tabular-nums;}.ds-nav-item[aria-current=\"step\"] .ds-nav-number{background:var(--blue,#3f6cc4);color:var(--on-blue,#fff);border-color:var(--blue,#3f6cc4);}.ds-nav-item:focus-visible{outline:2px solid var(--focus,#3f6cc4);outline-offset:3px;}.ds-nav-item:active:not(:disabled){transform:translateY(1px);}.ds-nav-item:disabled{cursor:not-allowed;opacity:.42;}@media(max-width:720px){.ds-nav{display:flex;gap:6px;overflow-x:auto;}.ds-nav-item{font-size:12px;padding:9px 8px;min-height:48px;gap:6px;flex:1;white-space:nowrap;}.ds-nav-number{width:22px;height:22px;font-size:11px;}}@media(max-width:380px){.ds-nav-item{padding:8px 5px;gap:5px;}}@media(prefers-reduced-motion:reduce){.ds-nav-item{transition:none!important;animation:none!important;}.ds-nav-item:hover:not(:disabled){transform:none;}}@media(prefers-color-scheme:dark){.ds-nav{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;display:grid;gap:10px;}.ds-nav-item{font:inherit;font-size:13px;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;min-height:52px;padding:12px;text-align:left;display:flex;align-items:center;gap:11px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted,#aab2c2);}.ds-nav-item:hover:not(:disabled){background:var(--hover,#2a3b54);color:var(--ink,#e8e6e0);}.ds-nav-item[aria-current=\"step\"]{color:var(--blue,#abc2ec);background:var(--hover,#2a3b54);}.ds-nav-number{font-size:12px;width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--line,#39465a);border-radius:6px;flex:none;font-variant-numeric:tabular-nums;}.ds-nav-item[aria-current=\"step\"] .ds-nav-number{background:var(--blue,#abc2ec);color:var(--on-blue,#172c50);border-color:var(--blue,#abc2ec);}.ds-nav-item:focus-visible{outline:2px solid var(--focus,#abc2ec);}.ds-nav-item{font-size:12px;padding:9px 8px;min-height:48px;gap:6px;flex:1;white-space:nowrap;}.ds-nav-item{padding:8px 5px;gap:5px;}}",
+      "refersTo": "navigation"
+    },
+    {
+      "name": "通用内容卡片",
+      "kind": "card",
+      "description": "连接、配对与更新等页面复用的细边框工作面。",
+      "html": "<section class=\"ds-card\"><h2 class=\"ds-card-title\">准备连接</h2><p class=\"ds-card-copy\">确认 Codex 已安装并登录，然后开始连接。</p></section>",
+      "css": ".ds-card{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;background:var(--paper,#fff);color:var(--ink,#343945);border:1px solid var(--line,#dfe5ee);border-radius:16px;margin-top:24px;padding:24px;}.ds-card-title{font-size:17px;margin:0 0 6px;}.ds-card-copy{margin:0;color:var(--muted,#586274);}@media(min-width:721px) and (max-width:950px){.ds-card{padding:22px;}}@media(max-width:720px){.ds-card{padding:20px;}}@media(prefers-color-scheme:dark){.ds-card{font:14px/1.65 -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei\", sans-serif;background:var(--paper,#1c2330);color:var(--ink,#e8e6e0);border:1px solid var(--line,#39465a);border-radius:16px;margin-top:24px;padding:24px;}.ds-card-copy{color:var(--muted,#aab2c2);}.ds-card{padding:22px;}}",
+      "refersTo": "card"
+    }
+  ],
+  "narrative": {
+    "northStar": "雾蓝工作台",
+    "overview": "Codex Pocket 以雾蓝强调操作，以浅色工作面和深蓝灰夜间底色承载紧凑内容。保留既有品牌图标；连接首页使用代码绘制的像素 POCKET 字标。",
+    "keyCharacteristics": [
+      "亮暗色按角色配对。",
+      "内容以细边框、分隔线和色面分层。",
+      "Web px 与 Android dp/sp 分开记录。"
+    ],
+    "rules": [],
+    "dos": [
+      "**Do** 使用对应平台、主题与组件的实际值。",
+      "**Do** 保留中文界面、品牌图标和原创 POCKET 字标。"
+    ],
+    "donts": [
+      "**Don't** 将 CSS px、Compose dp/sp 和截图像素混为同一单位。",
+      "**Don't** 将局部颜色、字号或首页布局扩展为全局规则。"
+    ]
+  }
+}

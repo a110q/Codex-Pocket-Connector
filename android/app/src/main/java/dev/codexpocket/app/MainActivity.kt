@@ -226,9 +226,9 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(model.notice){model.notice?.let{snack.showSnackbar(it);model.notice=null}}
     BackHandler(model.selected==null&&tab!=0){tab=0}
     BackHandler(model.selected!=null){if(model.previewKind!=null)model.closePreview()else model.back()}
-    Scaffold(containerColor=MaterialTheme.colorScheme.background,snackbarHost={if(model.selected==null)SnackbarHost(snack)},
+    Scaffold(containerColor=Color.Transparent,contentColor=MaterialTheme.colorScheme.onBackground,snackbarHost={if(model.selected==null)SnackbarHost(snack)},
         topBar={if(model.selected==null){
-            Row(Modifier.background(MaterialTheme.colorScheme.surface).statusBarsPadding().fillMaxWidth().heightIn(min=76.dp).padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.statusBarsPadding().padding(horizontal=12.dp,vertical=8.dp).pocketGlass(28.dp).fillMaxWidth().heightIn(min=76.dp).padding(start=18.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
                 if(tab==0){
                     Column(Modifier.weight(1f)){
                         Text(if(model.showArchived)"已归档"else"工作空间",style=MaterialTheme.typography.titleLarge)
@@ -464,10 +464,10 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             list.scrollToItem(rowKeys.lastIndex.coerceAtLeast(0));initialScroll=true
         }
     }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         var menu by remember{mutableStateOf(false)}
         var connectionDetails by remember{mutableStateOf(false)}
-        if(!browserFullscreen)BoxWithConstraints(Modifier.fillMaxWidth()){
+        if(!browserFullscreen)BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=6.dp).pocketGlass(26.dp)){
           val separateComputer=maxWidth<480.dp||LocalDensity.current.fontScale>1.2f
           Column{
           Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -562,7 +562,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             }
         }
         snackbar?.let{SnackbarHost(it,Modifier.fillMaxWidth().padding(horizontal=14.dp))}
-        if(!editingAddress&&!browserFullscreen)Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)){
+        if(!editingAddress&&!browserFullscreen)Column(Modifier.fillMaxWidth()){
 
             PendingCard(model,compact=true)
             FileMentionSuggestions(model){tools="files"}
@@ -574,8 +574,8 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             Column(Modifier.padding(horizontal=12.dp).padding(top=8.dp,bottom=if(keyboardOpen)4.dp else 12.dp)){
                 ComposerSettings(settings,model.connected&&!model.loadingThread&&!model.busy){section->focus.clearFocus();settingsSection=section;showSettings=true}
                 Spacer(Modifier.height(2.dp))
-                Surface(modifier=Modifier.testTag("chat-composer"),shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surface,
-                    border=BorderStroke(if(composerFocused)2.dp else 1.dp,if(composerFocused)MaterialTheme.colorScheme.primary else PocketPalette.inputBorder)){
+                Surface(modifier=Modifier.testTag("chat-composer").pocketGlass(28.dp,strong=true),shape=RoundedCornerShape(28.dp),color=Color.Transparent,
+                    border=BorderStroke(if(composerFocused)2.dp else 1.dp,if(composerFocused)MaterialTheme.colorScheme.primary else Color.Transparent)){
                     Row(Modifier.fillMaxWidth().padding(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.Bottom){
                         AttachmentPickerButton(model,thread.getString("id"),onReference={tools="files"})
                         BasicTextField(model.draft,{model.draft=it},textStyle=MaterialTheme.typography.bodyMedium.copy(fontSize=15.sp,lineHeight=22.sp,color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
@@ -586,7 +586,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         val stop=active&&!hasContent
                         val ready=model.connected&&!model.busy&&model.pendingOperation==null
                         Surface(onClick={if(stop)model.stopTurn()else model.send(model.draft)},enabled=ready&&(hasContent||stop),
-                            modifier=Modifier.size(48.dp).semantics{contentDescription=if(stop)"停止"else"发送"},shape=RoundedCornerShape(13.dp),
+                            modifier=Modifier.size(48.dp).semantics{contentDescription=if(stop)"停止"else"发送"},shape=RoundedCornerShape(24.dp),
                             color=if(hasContent&&ready)MaterialTheme.colorScheme.primary else PocketPalette.lavender,
                             contentColor=if(hasContent&&ready)MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary.copy(alpha=if(ready)1f else .45f),
                             border=if(hasContent&&ready)null else BorderStroke(1.dp,PocketPalette.lavenderBorder)){

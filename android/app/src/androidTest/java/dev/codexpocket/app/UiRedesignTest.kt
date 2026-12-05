@@ -45,7 +45,10 @@ class UiRedesignTest {
     @Before fun setup(){
         backup=SecureStore(context).load();peer=UiPeer()
         SecureStore(context).save(JSONObject().put("profile",peer.profile).put("appearance","light"))
-        compose.runOnUiThread{compose.activity.enableEdgeToEdge();model=PocketModel(context);model.start()}
+        compose.runOnUiThread{
+            compose.activity.enableEdgeToEdge()
+            model=PocketModel(context);model.start()
+        }
         compose.setContent{
             val density=androidx.compose.ui.platform.LocalDensity.current
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density,testFontScale)){
@@ -435,6 +438,12 @@ class UiRedesignTest {
         val density=context.resources.displayMetrics.density
         Assert.assertTrue("Chat title must keep at least 200 dp on narrow screens: $title",title.width>=200*density-1)
         Assert.assertTrue("Computer switching must move below the title at large font sizes",computer.top>=title.bottom)
+        assertTitleClearsStatusBar("large text")
+        compose.onNodeWithContentDescription("聊天输入框").performClick().performTextInput("键盘检查")
+        shot("large-text-first-keyboard")
+        assertTitleClearsStatusBar("before opening any sheets")
+        compose.onNodeWithContentDescription("聊天输入框").performTextClearance()
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNodeWithContentDescription("快速切换电脑").performClick()
         compose.onNodeWithText("切换连接的电脑").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
@@ -448,6 +457,18 @@ class UiRedesignTest {
         compose.onNodeWithContentDescription("聊天输入框").performClick().performTextInput("大字号消息")
         compose.onNodeWithContentDescription("发送").assertIsDisplayed().assertIsEnabled()
         shot("large-text-keyboard")
+        assertTitleClearsStatusBar("after closing settings and opening the keyboard")
+        val decor=compose.activity.window.decorView
+        val imeBottom=ViewCompat.getRootWindowInsets(decor)!!.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        val composer=compose.onNodeWithTag("chat-composer").fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow()
+        Assert.assertTrue("The software keyboard must be visible",imeBottom>0)
+        Assert.assertTrue("The composer must stay above the keyboard: $composer",composer.bottom<=decor.height-imeBottom+1)
+    }
+    private fun assertTitleClearsStatusBar(stage:String){
+        val node=compose.onNodeWithTag("chat-title").fetchSemanticsNode()
+        val title=node.layoutInfo.coordinates.boundsInWindow()
+        val statusBar=ViewCompat.getRootWindowInsets(compose.activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.statusBars()).top
+        Assert.assertTrue("Chat title must stay below the status bar ($stage): title=$title, statusBar=$statusBar",title.top>=statusBar)
     }
     private fun execution(id:String,title:String,status:String="completed",turn:String="ui-turn")=JSONObject()
         .put("id",id).put("turnId",turn).put("key","$turn:$id").put("role","tool")
@@ -698,7 +719,8 @@ class UiRedesignTest {
         fun offline(){sockets.last().send(JSONObject().put("type","status").put("peerOnline",false).toString())}
         private val tcp=ConcurrentHashMap<String,Socket>()
         private val workers=Executors.newCachedThreadPool()
-        private val host="ui-only-abcdefghijklmnopqrstuv"
+        // Each isolated peer must miss another test's disk image cache.
+        private val host="ui-only-"+UUID.randomUUID().toString().replace("-","")
         private val key=Encoding.secret();private val codec=UiDesktopCodec(key,host)
         val profile:JSONObject
         var approval=false
@@ -777,6 +799,9 @@ class UiRedesignTest {
             "preview.close"->{tcp.values.forEach{it.close()};tcp.clear();JSONObject()}
             else->error("Unexpected local UI test request: $action")
         }
-        fun close(){sockets.forEach{it.close(1000,"Local UI test finished")};tcp.values.forEach{it.close()};workers.shutdownNow();server.shutdown();website.shutdown()}
+        fun close(){
+            try{sockets.forEach{it.close(1000,"Local UI test finished")};tcp.values.forEach{it.close()};workers.shutdownNow();server.shutdown();website.shutdown()}
+            finally{val cache=java.io.File(context.cacheDir,"message-images/$host");check(!cache.exists()||cache.deleteRecursively()){"Cannot remove isolated UI-test image cache"}}
+        }
     }
 }

@@ -19,7 +19,7 @@ test('native launch failures report only diagnostic codes and close the unannoun
   const source = resolve(import.meta.dirname, '..'), root = resolve(f.directory, 'package');
   const state = resolve(f.directory, 'isolated state');
   mkdirSync(root); mkdirSync(state);
-  for (const file of readdirSync(source).filter(file => /\.mjs$/.test(file) || ['package.json','connector.html','contact-defaults.json'].includes(file))) {
+  for (const file of readdirSync(source).filter(file => /\.mjs$/.test(file) || ['package.json','connector.html','glass-optics.js','contact-defaults.json'].includes(file))) {
     copyFileSync(resolve(source, file), resolve(root, file));
   }
   writeFileSync(resolve(root, 'connector-defaults.json'), JSON.stringify(f.defaults));

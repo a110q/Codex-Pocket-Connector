@@ -49,7 +49,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
             val bubbleWidth=maxWidth
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.Start){
                 Surface(color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape=RoundedCornerShape(12.dp),modifier=Modifier.widthIn(max=bubbleWidth).fillMaxWidth()){
+                    shape=RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=22.dp,bottomEnd=8.dp),modifier=Modifier.widthIn(max=bubbleWidth).fillMaxWidth()){
                     Column(Modifier.padding(horizontal=14.dp,vertical=10.dp)){
                         Row(verticalAlignment=Alignment.CenterVertically){
                             PocketIcon("前往",Modifier.size(14.dp));Spacer(Modifier.width(8.dp));Text("你",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)

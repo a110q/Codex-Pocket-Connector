@@ -38,7 +38,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
     const response = await fetch(`http://127.0.0.1:${currentPort(config)}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${config.managerToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(5000) });
     const data = await response.json(); if (!response.ok) throw new Error(data.error || '配对服务尚未就绪'); return data;
   };
-  const html = readFileSync(resolve(root, 'connector.html'), 'utf8');
+  const html = readFileSync(resolve(root, 'connector.html'), 'utf8').replace('/* POCKET_GLASS_OPTICS */', readFileSync(resolve(root, 'glass-optics.js'), 'utf8'));
   const origin = () => `http://127.0.0.1:${server.address().port}`;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');

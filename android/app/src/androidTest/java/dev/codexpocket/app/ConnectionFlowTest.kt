@@ -1,7 +1,10 @@
 package dev.codexpocket.app
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
+import android.provider.MediaStore
 import android.view.View
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -40,6 +43,20 @@ class ConnectionFlowTest {
         listOf("公网使用","局域网使用","自建中继").forEach{compose.onNodeWithText(it).assertIsDisplayed().assertHasClickAction()}
         compose.onNodeWithText("登录账号").assertDoesNotExist()
     }
+    private fun screenshot(name:String){
+        compose.waitForIdle();Thread.sleep(400)
+        val values=ContentValues().apply{
+            put(MediaStore.Images.Media.DISPLAY_NAME,"$name-${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE,"image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/CodexPocket-${BuildConfig.VERSION_NAME}")
+            put(MediaStore.Images.Media.IS_PENDING,1)
+        }
+        val uri=context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)!!
+        context.contentResolver.openOutputStream(uri)!!.use{
+            instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)
+        }
+        context.contentResolver.update(uri,ContentValues().apply{put(MediaStore.Images.Media.IS_PENDING,0)},null,null)
+    }
     private fun waitForScanButton(label:String){
         compose.waitUntil(10000){runCatching{compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()}.getOrDefault(false)}
         compose.onNodeWithText(label).assertIsDisplayed()
@@ -53,20 +70,24 @@ class ConnectionFlowTest {
     }
     @Test fun firstLaunchHasThreeChoicesAndEachOpensItsOwnScreen(){
         choices()
+        screenshot("connection-home")
         compose.onNodeWithText("公网使用").performClick()
         compose.onNodeWithText("默认公网服务").assertIsDisplayed()
         compose.onNodeWithText("登录账号").assertIsDisplayed()
+        screenshot("connection-account")
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
         choices()
         compose.onNodeWithText("局域网使用").performClick()
         compose.onNodeWithText("无需登录或账号审批，扫码后由电脑确认。").assertIsDisplayed()
         compose.onNodeWithText("扫码连接电脑").assertIsDisplayed()
         compose.onNodeWithText("登录账号").assertDoesNotExist()
+        screenshot("connection-lan")
         pressBackUnconditionally()
         choices()
         compose.onNodeWithText("自建中继").performClick()
         compose.onNodeWithText("扫码配置服务").assertIsDisplayed()
         compose.onNodeWithText("登录账号").assertDoesNotExist()
+        screenshot("connection-selfhost")
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
         choices()
     }

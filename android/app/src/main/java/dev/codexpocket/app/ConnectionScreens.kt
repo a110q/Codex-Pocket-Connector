@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.sp
 
 @Composable fun ConnectionChooser(onCloud:()->Unit,onLan:()->Unit,onSelfHost:()->Unit,onBack:(()->Unit)?=null){
     val colors=MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxSize(),color=colors.background){
+    Surface(Modifier.fillMaxSize(),color=Color.Transparent){
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(24.dp)){
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
             CodexMark(Modifier.size(28.dp))
@@ -25,11 +25,11 @@ import androidx.compose.ui.unit.sp
             onBack?.let{PocketAction("关闭","返回工作空间",onClick=it)}
         }
         Column(Modifier.padding(top=8.dp,bottom=4.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
-            PocketWordmark(Modifier.widthIn(max=252.dp).fillMaxWidth())
+            Text("Pocket",style=MaterialTheme.typography.displayMedium,fontWeight=FontWeight.Bold,letterSpacing=(-1.5).sp)
             Text("让 Codex，随身而行。",style=MaterialTheme.typography.titleLarge)
             Text("选择连接方式，继续你的项目与对话。",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
         }
-        Surface(shape=RoundedCornerShape(12.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
+        PocketGlassPanel(radius=28.dp){
             Column{
                 ConnectionModeCard("公网使用","手机流量或其他 Wi-Fi，也能继续工作。","登录并连接","网页",onClick=onCloud)
                 HorizontalDivider(Modifier.padding(horizontal=16.dp),color=colors.outlineVariant)
@@ -51,8 +51,8 @@ import androidx.compose.ui.unit.sp
     val colors=MaterialTheme.colorScheme
     val tint=when(icon){"局域网"->pocketSuccess();"中继"->if(colors.background.luminance()>.5f)Color(0xFF72608E)else Color(0xFFB3A0D4);else->colors.primary}
     Surface(onClick=onClick,modifier=Modifier.fillMaxWidth(),color=Color.Transparent){
-        Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.Top){
-            CompositionLocalProvider(LocalContentColor provides tint){PocketIcon(icon,Modifier.padding(top=2.dp).size(22.dp))}
+        Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=22.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.Top){
+            Surface(Modifier.size(46.dp).pocketGlass(16.dp),color=Color.Transparent,contentColor=tint,shape=RoundedCornerShape(16.dp)){Box(contentAlignment=Alignment.Center){PocketIcon(icon,Modifier.size(23.dp))}}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(title,style=MaterialTheme.typography.titleMedium)
                 Text(description,style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)

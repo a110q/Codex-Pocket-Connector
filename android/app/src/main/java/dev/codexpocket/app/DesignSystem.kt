@@ -32,12 +32,12 @@ val PocketGreen = Color(0xFF397A59)
 
 object PocketPalette {
     @Composable private fun tone(light:Long,dark:Long)=Color(if(MaterialTheme.colorScheme.background.luminance()>.5f)light else dark)
-    val muted:Color @Composable get()=tone(0xFF626C7E,0xFFAAB2C2)
-    val subtle:Color @Composable get()=tone(0xFFEFF3F9,0xFF242B3A)
+    val muted:Color @Composable get()=tone(0xFF535F70,0xFFAAB2C2)
+    val subtle:Color @Composable get()=tone(0xFFE8EEF5,0xFF242B3A)
     val lavender:Color @Composable get()=tone(0xFFEEF3FC,0xFF2A3549)
     val lavenderBorder:Color @Composable get()=tone(0xFFCCD9EF,0xFF455A7C)
     val bubbleBorder:Color @Composable get()=tone(0xFFD5E0F2,0xFF455A7C)
-    val inputBorder:Color @Composable get()=tone(0xFFABC2EC,0xFF39465A)
+    val inputBorder:Color @Composable get()=tone(0xFF82B9FF,0xFF39465A)
     val errorBorder:Color @Composable get()=tone(0xFFEAC4C8,0xFF714951)
 }
 
@@ -50,30 +50,30 @@ object PocketPalette {
         androidx.core.view.WindowCompat.getInsetsController(window,view).apply{isAppearanceLightStatusBars=!dark;isAppearanceLightNavigationBars=!dark}
     }}
     val colors=if(dark)darkColorScheme(
-        primary=Color(0xFFABC2EC),onPrimary=Color(0xFF172C50),primaryContainer=Color(0xFF2B3D58),onPrimaryContainer=Color(0xFFDFE9FB),
-        secondary=Color(0xFFABC2EC),onSecondary=Color(0xFF172C50),secondaryContainer=Color(0xFF2A3549),onSecondaryContainer=Color(0xFFDFE9FB),
+        primary=Color(0xFF82B9FF),onPrimary=Color(0xFF172C50),primaryContainer=Color(0xFF2B3D58),onPrimaryContainer=Color(0xFFDFE9FB),
+        secondary=Color(0xFF82B9FF),onSecondary=Color(0xFF172C50),secondaryContainer=Color(0xFF2A3549),onSecondaryContainer=Color(0xFFDFE9FB),
         tertiary=Color(0xFFD8B270),tertiaryContainer=Color(0xFF3B3020),onTertiaryContainer=Color(0xFFEBD3A5),
-        background=Color(0xFF151C26),onBackground=Color(0xFFE8E6E0),surface=Color(0xFF1C2330),onSurface=Color(0xFFE8E6E0),
+        background=Color(0xFF10141C),onBackground=Color(0xFFF1F4F9),surface=Color(0xFF1D2430),onSurface=Color(0xFFF1F4F9),
         surfaceVariant=Color(0xFF293346),onSurfaceVariant=Color(0xFFAAB2C2),outline=Color(0xFF8895AB),outlineVariant=Color(0xFF39465A),
-        surfaceContainerLowest=Color(0xFF151C26),surfaceContainerLow=Color(0xFF1C2330),surfaceContainer=Color(0xFF242B3A),surfaceContainerHigh=Color(0xFF293346),surfaceContainerHighest=Color(0xFF39465A),
+        surfaceContainerLowest=Color(0xFF10141C),surfaceContainerLow=Color(0xFF1D2430),surfaceContainer=Color(0xFF242B3A),surfaceContainerHigh=Color(0xFF293346),surfaceContainerHighest=Color(0xFF39465A),
         error=Color(0xFFFFB4AC),errorContainer=Color(0xFF402522),onErrorContainer=Color(0xFFFFDAD4),surfaceTint=Color.Transparent
     )else lightColorScheme(
-        primary=Color(0xFF3F6CC4),onPrimary=Color.White,primaryContainer=Color(0xFFEDF3FF),onPrimaryContainer=Color(0xFF27478C),
-        secondary=Color(0xFF3F6CC4),onSecondary=Color.White,secondaryContainer=Color(0xFFEEF3FC),onSecondaryContainer=Color(0xFF3F6CC4),
+        primary=Color(0xFF005BBD),onPrimary=Color.White,primaryContainer=Color(0xFFEDF3FF),onPrimaryContainer=Color(0xFF27478C),
+        secondary=Color(0xFF005BBD),onSecondary=Color.White,secondaryContainer=Color(0xFFEEF3FC),onSecondaryContainer=Color(0xFF005BBD),
         tertiary=Color(0xFF896320),tertiaryContainer=Color(0xFFFCF3E1),onTertiaryContainer=Color(0xFF725315),
-        background=Color(0xFFF7F9FC),onBackground=Color(0xFF343945),surface=Color.White,onSurface=Color(0xFF343945),
-        surfaceVariant=Color(0xFFEFF3F9),onSurfaceVariant=Color(0xFF586274),outline=Color(0xFF758298),outlineVariant=Color(0xFFDFE5EE),
-        surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF7F9FC),surfaceContainer=Color(0xFFEFF3F9),surfaceContainerHigh=Color(0xFFE7EDF6),surfaceContainerHighest=Color(0xFFDFE5EE),
+        background=Color(0xFFF0F3F8),onBackground=Color(0xFF1D2533),surface=Color.White,onSurface=Color(0xFF1D2533),
+        surfaceVariant=Color(0xFFE8EEF5),onSurfaceVariant=Color(0xFF535F70),outline=Color(0xFF758298),outlineVariant=Color(0xFFD9E1EC),
+        surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF0F3F8),surfaceContainer=Color(0xFFE8EEF5),surfaceContainerHigh=Color(0xFFE7EDF6),surfaceContainerHighest=Color(0xFFD9E1EC),
         error=Color(0xFFAD3E4C),errorContainer=Color(0xFFFFF1F1),onErrorContainer=Color(0xFF903442),surfaceTint=Color.Transparent
     )
-    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(16.dp)),typography=Typography(
+    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(18.dp),large=RoundedCornerShape(28.dp),extraLarge=RoundedCornerShape(32.dp)),typography=Typography(
         bodyLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=15.sp,lineHeight=24.sp),
         bodyMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,lineHeight=22.sp),
         bodySmall=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=12.sp,lineHeight=18.sp),
         titleLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=22.sp,lineHeight=30.sp,fontWeight=FontWeight.SemiBold),
         titleMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=16.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold),
         labelLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,fontWeight=FontWeight.Medium)
-    ),content=content)
+    )){CompositionLocalProvider(LocalContentColor provides colors.onBackground){PocketBackdrop(content)}}
 }
 
 // Chat glyphs are converted directly from the supplied HTML's SVG assets.
@@ -134,7 +134,7 @@ object PocketPalette {
 }
 
 @Composable fun PocketAction(kind:String,label:String=kind,enabled:Boolean=true,onClick:()->Unit){
-    IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(48.dp).semantics{contentDescription=label}){PocketIcon(kind)}
+    IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(48.dp).semantics{contentDescription=label},colors=IconButtonDefaults.iconButtonColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.48f),disabledContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.24f))){PocketIcon(kind)}
 }
 
 @Composable fun CodexMark(modifier:Modifier=Modifier){

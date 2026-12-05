@@ -11,7 +11,7 @@
 </p>
 <p align="center"><a href="#下载安装">下载安装</a> · <a href="#第一次使用">第一次使用</a> · <a href="docs/USER_GUIDE.md">使用手册</a> · <a href="docs/SELF_HOSTING.md">自建中继</a> · <a href="docs/DEVELOPMENT.md">源码构建</a></p>
 
-![电脑连接器实际界面](design/review/0.9.6/desktop-overview.png)
+![液态玻璃界面预览](design/review/0.9.22/ui-preview.png)
 
 > 独立社区项目，与 OpenAI 无隶属关系。需要先安装并登录官方 Codex 桌面应用。新版界面截图来自 Mac App 与 Android 模拟器；项目与对话使用隔离测试数据，不包含真实账号、二维码或生产服务地址。
 
@@ -46,13 +46,13 @@
 
 ## 下载安装
 
-**Android、Windows、macOS 统一为 0.9.21.1（构建号 68）。** 修复新版 Codex 桌面有任务执行、手机却显示“运行中 0”的问题。请同时更新电脑连接器和手机 APK。原配对信息保留；不确定的状态显示“—”。[修复与验证说明](docs/patch-0.9.21.1.md)包含新版状态来源的等待审批细分限制。校验值见同版 `SHA256SUMS.txt`。
+**Android、Windows、macOS 统一为 0.9.22（构建号 69）。** 电脑和手机采用液态玻璃界面，改进浅深色、窄屏、大字键盘布局和中文证书选择。请同时更新电脑连接器和手机 APK，原配对信息保留。[界面与验证说明](docs/ui-0.9.22.md)列出本轮变化及未验证平台。[上一版状态修复说明](docs/patch-0.9.21.1.md)中的等待审批细分限制仍适用。校验值见同版 `SHA256SUMS.txt`。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-0.9.21.1.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-Connector-0.9.21.1-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-Connector-0.9.21.1-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.21.1/Codex-Pocket-Connector-0.9.21.1-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-0.9.22.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-Connector-0.9.22-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-Connector-0.9.22-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-Connector-0.9.22-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 
