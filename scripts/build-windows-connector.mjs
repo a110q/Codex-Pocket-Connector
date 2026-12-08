@@ -44,6 +44,7 @@ export function buildWindowsConnector({ out = releaseDirectory('windows'), confi
   const stage = resolve(root, '.private', `windows-connector-build-${Date.now()}`), name = `Codex-Pocket-Connector-${version}-Windows`, directory = resolve(stage, name), bundle = resolve(directory, 'app');
   mkdirSync(resolve(bundle, 'scripts'), { recursive: true }); mkdirSync(resolve(directory, 'scripts'), { recursive: true }); mkdirSync(out, { recursive: true });
   const files = ['updates.mjs', 'file-links.mjs', 'artifact-web-server.mjs', 'version.mjs', 'pocket-scheduler.mjs', 'extensions-tools.mjs', 'workspace-tools.mjs', 'file-uploads.mjs', 'approvals.mjs', 'image-uploads.mjs', 'relay-profiles.mjs', 'companion.mjs', 'connector.mjs', 'connector-server.mjs', 'connector-core.mjs', 'connector-runtime.mjs', 'app-server-client.mjs', 'desktop-sharing.mjs', 'codex-installation.mjs', 'standalone-adapter.mjs', 'desktop-runtime.mjs', 'rollout-runtime.mjs', 'desktop-owner-bridge.mjs', 'platform.mjs', 'lan.mjs', 'relay.mjs', 'accounts.mjs', 'contacts.mjs', 'contact-defaults.json', 'desktop-adapter.mjs', 'history.mjs', 'protocol.mjs', 'relay-connection.mjs', 'preview-tunnel.mjs', 'manager.html', 'connector.html', 'glass-optics.js', 'package.json', 'package-lock.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md'];
+  files.push('connection-diagnostics.mjs');
   for (const file of files) cpSync(resolve(root, file), resolve(bundle, file));
   const manifest = JSON.parse(readFileSync(resolve(bundle, 'package.json'), 'utf8')); manifest.pocketVersion = version; writeFileSync(resolve(bundle, 'package.json'), JSON.stringify(manifest, null, 2));
   for (const file of ['desktop-service.mjs', 'find-codex-node.ps1', 'windows-state-directory.ps1', 'connect-installed.ps1', 'start-connector.ps1', 'native-window.ps1', 'read-runtime-writers.ps1']) {
@@ -78,6 +79,9 @@ export function buildWindowsConnector({ out = releaseDirectory('windows'), confi
     '应用窗口需要 Microsoft Edge WebView2 Runtime。',
     '若连接器无法启动，请发送弹窗里的诊断编号，或仅发送以下诊断文件：',
     '%LOCALAPPDATA%\\Codex Pocket\\startup-diagnostic.txt',
+    '若窗口能打开但手机连接失败，可发送以下连接诊断文件：',
+    '%LOCALAPPDATA%\\Codex Pocket\\connection-diagnostics.jsonl',
+    '同目录的 connection-diagnostics.jsonl.previous 保存上一份连接日志。',
     '请勿发送该目录下的其他配置文件。', '',
     '此包尚未通过 Windows 11 实机连接验收。', ''
   ];

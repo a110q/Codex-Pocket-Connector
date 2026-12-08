@@ -149,6 +149,8 @@ npm test
 
 欢迎通过 [Issues](https://github.com/a110q/Codex-Pocket-Connector/issues) 反馈。请注明版本、手机与电脑系统、连接方式、复现步骤，并提供脱敏截图或日志。提交前运行相关测试；界面改动建议附上使用虚构数据的截图。
 
+连接故障的服务器查询方法及电脑日志位置见 [连接诊断](docs/connection-diagnostics.md)。
+
 ## 许可证
 
 沿用 [MIT License](LICENSE)。第三方组件遵循各自许可证，见 [第三方说明](THIRD_PARTY_NOTICES.md)。品牌图由维护者提供，不代表 OpenAI 官方产品。

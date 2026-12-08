@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { readFileSync, writeFileSync, appendFileSync, renameSync, mkdirSync, existsSync, realpathSync, statSync, lstatSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync, statSync, lstatSync, openSync, readSync, closeSync } from 'node:fs';
 import { dirname, resolve, basename, relative, extname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, X509Certificate } from 'node:crypto';
@@ -15,6 +15,7 @@ import { PocketScheduler } from './pocket-scheduler.mjs';
 import { HistoryStore } from './history.mjs';
 import { linkedFilePaths, localFilePath } from './file-links.mjs';
 import { RelayConnection } from './relay-connection.mjs';
+import { CLIENT_DIAGNOSTIC_EVENTS, createDiagnosticLogger, clientDiagnosticInfo, diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
 import { startLanRelay } from './lan.mjs';
 import { CipherChannel, secret, digest, equalHash, validateCommand, MUTATIONS, MAX_FRAME } from './protocol.mjs';
 
@@ -199,11 +200,22 @@ export class FileAccess {
 export async function startCompanion(config, { adapter = new DesktopAdapter({ callerThreadId: config.contextThreadId }), port = 43785, statePath = resolve(ROOT, '.private/commands.sqlite'), configPath = CONFIG, desktopRetryMs = 3000 } = {}) {
   mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 });
   const logPath = resolve(dirname(statePath), 'connection-diagnostics.jsonl');
+  const localLog = createDiagnosticLogger({ component: 'desktop', hostId: config.hostId, logPath });
+  let diagnosticsSupported = false, relayConnectionId, lastDesktopFailure = {}, attemptFailure = {}, desktopAttempt = 0, desktopStarted = 0, hadDesktopFailure = false;
+  const reportDiagnostic = (event, details) => {
+    if (diagnosticsSupported && CLIENT_DIAGNOSTIC_EVENTS.has(event)) {
+      try { link.send(JSON.stringify({ type: 'diagnostic', v: 1, event, details: { ...clientDiagnosticInfo(), ...safeDiagnosticDetails(details) } })); }
+      catch { /* Diagnostics are best effort and do not affect encrypted traffic. */ }
+    }
+  };
   const connectionLog = (event, details = {}) => {
-    try {
-      if (existsSync(logPath) && statSync(logPath).size > 65536) renameSync(logPath, logPath + '.previous');
-      appendFileSync(logPath, JSON.stringify({ at: new Date().toISOString(), event, ...details }) + '\n', { mode: 0o600 });
-    } catch { /* Diagnostics must never interrupt a connection. */ }
+    if (localLog(event, { ...details, connectionId: relayConnectionId }) !== false) reportDiagnostic(event, details);
+  };
+  const desktopReady = () => {
+    if (desktopReadyReported) return;
+    desktopReadyReported = true; lastError = '';
+    connectionLog('desktop.ready', { desktopReady: true, attempt: desktopAttempt, durationMs: Math.max(0, Date.now() - desktopStarted), recovered: hadDesktopFailure });
+    lastDesktopFailure = {}; hadDesktopFailure = false;
   };
   const uploads = new ImageUploads(resolve(dirname(statePath), 'image-uploads'));
   const fileUploads = new FileUploads(resolve(dirname(statePath), 'file-uploads'));
@@ -215,8 +227,12 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   let eventTimer; const latestEvents = new Map();
   adapter.on('event', event => {
     if (stopping) return;
-    if (event.type === 'desktop.ready') { desktopReadyReported = true; lastError = ''; }
-    if (event.type === 'desktop.disconnected') desktopReadyReported = false;
+    if (event.type === 'desktop.ready') desktopReady();
+    if (event.type === 'desktop.disconnected') {
+      desktopReadyReported = false; hadDesktopFailure = true;
+      lastError = event.error || 'Codex 连接已断开，正在自动恢复';
+      connectionLog('desktop.disconnected', { desktopReady: false, ...lastDesktopFailure });
+    }
     if (event.type === 'runtime.unavailable') connectionLog('runtime.unavailable');
     if (event.type === 'threads.status') connectionLog('runtime.updated', { threads: event.threads.length, active: event.threads.filter(thread => thread.status === 'active').length });
     if (event.type === 'thread.updated') {
@@ -231,10 +247,19 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
       }, 150);
     } else send({ type: 'event', event });
   });
+  const adapterDiagnostic = diagnostic => {
+    if (stopping || !CLIENT_DIAGNOSTIC_EVENTS.has(diagnostic?.event)) return;
+    const details = safeDiagnosticDetails(diagnostic.details);
+    if (/\.(failed|error|exit)$/.test(diagnostic.event)) { lastDesktopFailure = details; attemptFailure = details; hadDesktopFailure = true; }
+    connectionLog(diagnostic.event, details);
+  };
+  adapter.on('diagnostic', adapterDiagnostic);
   async function connectDesktop() {
     if (stopping || adapter.ready) return;
     if (desktopConnecting) return desktopConnecting;
     desktopReadyReported = false;
+    desktopAttempt++; desktopStarted = Date.now(); attemptFailure = {};
+    connectionLog('desktop.connect.start', { attempt: desktopAttempt, desktopReady: false });
     desktopConnecting = (async () => {
       try {
         await adapter.connect();
@@ -243,19 +268,26 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
         // Every adapter must announce recovery, including older adapters that
         // only update their ready flag. Keep the phone's existing relay socket.
         if (adapter.ready && !desktopReadyReported) {
-          desktopReadyReported = true;
+          desktopReady();
           send({ type: 'event', event: { type: 'desktop.ready', capabilities: adapter.diagnostics().capabilities } });
         }
-      } catch (e) { if (!stopping) lastError = `Codex: ${e.message}`; }
+      } catch (e) { if (!stopping) {
+        lastError = `Codex: ${e.message}`; hadDesktopFailure = true;
+        const currentError = diagnosticError(e);
+        lastDesktopFailure = { stage: 'connect', ...attemptFailure, ...currentError, ...(currentError.code === 'UNKNOWN' && attemptFailure.code ? { code: attemptFailure.code } : {}) };
+        connectionLog('desktop.connect.failed', { ...lastDesktopFailure, attempt: desktopAttempt, durationMs: Date.now() - desktopStarted, desktopReady: false });
+      } }
       finally { desktopConnecting = null; }
     })();
     return desktopConnecting;
   }
   const url = new URL('/relay', config.mode==='lan'?`https://127.0.0.1:${config.lanPort}`:config.relay); url.protocol = 'wss:';
   const link = new RelayConnection(url, { ca: config.caCert, maxPayload: MAX_FRAME, headers: { Authorization: `Bearer ${config.desktopToken}`, 'X-Pocket-Host': config.hostId, 'X-Pocket-Role': 'desktop' } }, {
+    onConnect: details => connectionLog('relay.connect', details),
     onOpen: () => { relayError = ''; connectionLog('relay.open'); },
-    onDisconnect: reason => {
-      connectionLog('relay.disconnected', { reason });
+    onDisconnect: (reason, details) => {
+      connectionLog('relay.disconnected', { ...details, reason });
+      diagnosticsSupported = false; relayConnectionId = undefined;
       preview.close(); mobileOnline = false; channel = null;
       relayError = reason === 'replaced' ? '另一连接器已接管这台电脑，请关闭重复实例；需要时重新点击连接 Codex。'
         : reason === 'authorization-failed' ? '连接授权已失效，请检查账号或重新连接并配对。'
@@ -264,7 +296,15 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     onMessage: async (data, socket) => {
       try {
         const frame = JSON.parse(data.toString());
-        if (frame.type === 'status') { mobileOnline = !!frame.peerOnline; connectionLog('phone.status', { online: mobileOnline }); if (!mobileOnline) { channel = null; preview.close(); } return; }
+        if (frame.type === 'status') {
+          mobileOnline = !!frame.peerOnline;
+          const nextId = safeDiagnosticDetails({ connectionId: frame.connectionId }).connectionId;
+          const firstStatus = !diagnosticsSupported || relayConnectionId !== nextId;
+          diagnosticsSupported = frame.capabilities?.['diagnostics.report'] === true; relayConnectionId = nextId;
+          connectionLog('phone.status', { online: mobileOnline });
+          if (diagnosticsSupported && firstStatus) reportDiagnostic('desktop.state', { desktopReady: adapter.ready, attempt: desktopAttempt, ...(!adapter.ready ? lastDesktopFailure : {}) });
+          if (!mobileOnline) { channel = null; preview.close(); } return;
+        }
         if (frame.type === 'pair/cancelled') { if(pairRequest?.fingerprint===frame.fingerprint)pairRequest=null;return; }
         if (frame.type === 'pair/request') { pairRequest = { name: String(frame.name).slice(0, 80), fingerprint: frame.fingerprint }; return; }
         const payload = crypto.decrypt(frame);
@@ -378,9 +418,11 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     } catch (e) { res.writeHead(400).end(JSON.stringify({ error: e.message })); }
   });
   await new Promise((resolve, reject) => { manager.once('error', reject); manager.listen(port, '127.0.0.1', resolve); });
+  connectionLog('connector.started', { mode: config.mode ?? 'cloud' });
   link.start(); void connectDesktop(); desktopRetry = setInterval(connectDesktop, desktopRetryMs);
   return { manager, adapter, reconnect: () => { if (!stopping) { link.start(); void connectDesktop(); } }, status: () => ({ relayOnline: link.online, relayState: link.state, mobileOnline, desktopReady: adapter.ready }), close: async () => {
-    stopping = true; scheduler.close(); preview.close(); clearTimeout(eventTimer); clearInterval(desktopRetry); link.close(); adapter.close();
+    connectionLog('connector.stopped');
+    stopping = true; adapter.off('diagnostic', adapterDiagnostic); scheduler.close(); preview.close(); clearTimeout(eventTimer); clearInterval(desktopRetry); link.close(); adapter.close();
     await new Promise(resolve => manager.close(resolve)); ledger.close();
   } };
 }

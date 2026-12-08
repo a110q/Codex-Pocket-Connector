@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { checkHost, checkSecret, digest, equalHash, secret, MAX_FRAME } from './protocol.mjs';
 import { Accounts } from './accounts.mjs';
+import { createDiagnosticLogger, diagnosticError, parseClientDiagnostic } from './connection-diagnostics.mjs';
 
 function error(status, message) { return Object.assign(new Error(message), { status }); }
 async function jsonBody(req, limit = 8192) {
@@ -17,9 +18,10 @@ async function jsonBody(req, limit = 8192) {
   try { return JSON.parse(body); } catch { throw error(400, 'Invalid JSON'); }
 }
 
-export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowInsecureLocal = false, clock = Date.now, androidCertificate = '', allowPeer = () => true, allowPairingOnly = false } = {}) {
+export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowInsecureLocal = false, clock = Date.now, androidCertificate = '', allowPeer = () => true, allowPairingOnly = false, diagnosticSink } = {}) {
   if (!checkSecret(adminToken)) throw new Error('A 32-byte RELAY_ADMIN_TOKEN is required');
   if (!cert && !allowInsecureLocal) throw new Error('TLS certificate required');
+  const diagnosticLog = createDiagnosticLogger({ component: 'relay', sink: diagnosticSink, clock });
   if (dbPath !== ':memory:') mkdirSync(dirname(resolve(dbPath)), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(dbPath);
   db.exec(`PRAGMA journal_mode=WAL;
@@ -87,7 +89,7 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
   function send(ws, message) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); }
   function status(id) {
     const r = relayState(id);
-    send(r.desktop, { type: 'status', peerOnline: r.mobile?.readyState === WebSocket.OPEN });
+    send(r.desktop, { type: 'status', peerOnline: r.mobile?.readyState === WebSocket.OPEN, connectionId: r.desktop?.connectionId, capabilities: { 'diagnostics.report': true } });
     send(r.mobile, { type: 'status', peerOnline: r.desktop?.readyState === WebSocket.OPEN });
   }
   function pending(id) {
@@ -313,53 +315,82 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
     } catch (e) { res.statusCode = e.status ?? 500; res.end(JSON.stringify({ error: e.status ? e.message : 'Internal server error' })); }
   }
   const server = cert ? https.createServer({ cert, key, minVersion: 'TLSv1.2' }, handler) : http.createServer(handler);
+  server.on('listening', () => diagnosticLog('relay.started', { port: server.address().port }));
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
   server.on('upgrade', (req, socket, head) => {
+    const id = req.headers['x-pocket-host'], role = req.headers['x-pocket-role'], connectionId = randomUUID();
+    const log = createDiagnosticLogger({ component: 'relay', ...(checkHost(id) ? { hostId: id } : {}), sink: diagnosticSink, clock });
+    const connectionLog = (event, details = {}) => log(event, { ...details, connectionId, role });
     try {
       if (!allowPeer(req.socket.remoteAddress)) throw error(403, 'Only local network peers are allowed');
       rateLimit(req);
       if (req.url !== '/relay' || req.headers.origin) throw error(403, 'Forbidden');
-      const id = req.headers['x-pocket-host'], role = req.headers['x-pocket-role'];
       if (!['desktop', 'mobile'].includes(role)) throw error(401, 'Unauthorized');
       authenticate(req, role, id);
       wss.handleUpgrade(req, socket, head, ws => {
         const route = routes.get(id) ?? {};
-        route[role]?.close(4000, 'Reconnected'); route[role] = ws; routes.set(id, route);
+        if (route[role]) { route[role].diagnosticReason = 'replaced'; route[role].diagnosticLog('relay.replaced'); route[role].close(4000, 'Reconnected'); }
+        route[role] = ws; routes.set(id, route);
+        ws.connectionId = connectionId; ws.diagnosticLog = connectionLog;
+        const connectedAt = clock(), droppedDiagnosticReasons = new Set();
+        let receivedFrames = 0, forwardedFrames = 0, diagnosticWindow = clock(), diagnosticCount = 0;
+        const diagnosticDropped = reason => {
+          if (!droppedDiagnosticReasons.has(reason)) { connectionLog('diagnostic.dropped', { reason }); droppedDiagnosticReasons.add(reason); }
+        };
+        connectionLog('relay.accepted', { peerOnline: route[role === 'desktop' ? 'mobile' : 'desktop']?.readyState === WebSocket.OPEN });
         ws.alive = true; ws.on('pong', () => ws.alive = true);
-        ws.on('error', () => {});
+        ws.on('error', error => connectionLog('relay.socket.error', diagnosticError(error)));
         ws.on('message', (data, isBinary) => {
-          try { authenticate(req, role, id); } catch { ws.close(4003, 'Account no longer authorized'); return; }
-          if (isBinary) return ws.close(1003, 'Text required');
+          try { authenticate(req, role, id); } catch { ws.diagnosticReason = 'authorization-failed'; ws.close(4003, 'Account no longer authorized'); return; }
+          const rejectFrame = (reason, code, message) => { ws.diagnosticReason = reason; connectionLog('relay.frame.rejected', { reason }); ws.close(code, message); };
+          if (isBinary) return rejectFrame('binary-frame', 1003, 'Text required');
           let frame;
-          try { frame = JSON.parse(data.toString()); } catch { return ws.close(1007, 'Invalid JSON'); }
-          if (frame?.v !== 1 || typeof frame.data !== 'string' || frame.data.length > MAX_FRAME) return ws.close(1008, 'Encrypted frames required');
+          try { frame = JSON.parse(data.toString()); } catch { return rejectFrame('invalid-json', 1007, 'Invalid JSON'); }
+          if (frame?.type === 'diagnostic') {
+            // Only an authenticated current desktop can report. A bad or noisy
+            // diagnostic never delays or closes the encrypted business channel.
+            if (clock() - diagnosticWindow >= 60_000) { diagnosticWindow = clock(); diagnosticCount = 0; droppedDiagnosticReasons.clear(); }
+            if (++diagnosticCount > 60) {
+              diagnosticDropped('rate-limit');
+              return;
+            }
+            const diagnostic = role === 'desktop' && route.desktop === ws ? parseClientDiagnostic(frame, data.length) : null;
+            if (diagnostic) connectionLog(`client.${diagnostic.event}`, diagnostic.details);
+            else diagnosticDropped('invalid-diagnostic');
+            return;
+          }
+          if (frame?.v !== 1 || typeof frame.data !== 'string' || frame.data.length > MAX_FRAME) return rejectFrame('invalid-frame', 1008, 'Encrypted frames required');
+          receivedFrames++;
           const peer = relayState(id)[role === 'desktop' ? 'mobile' : 'desktop'];
           if (peer?.readyState === WebSocket.OPEN) {
-            if (peer.bufferedAmount > MAX_FRAME * 4) return peer.close(1013, 'Slow connection');
-            peer.send(data.toString());
+            if (peer.bufferedAmount > MAX_FRAME * 4) { peer.diagnosticReason = 'backpressure'; peer.diagnosticLog('relay.backpressure'); return peer.close(1013, 'Slow connection'); }
+            peer.send(data.toString()); forwardedFrames++;
           }
         });
         ws.accountRequest = req;
-        ws.on('close', () => { if (relayState(id)[role] === ws) { delete route[role]; status(id); if (!route.desktop && !route.mobile) routes.delete(id); } });
+        ws.on('close', closeCode => {
+          connectionLog('relay.closed', { closeCode, reason: ws.diagnosticReason ?? ([4001, 4003].includes(closeCode) ? 'authorization-failed' : 'transport-closed'), uptimeMs: Math.max(0, clock() - connectedAt), receivedFrames, forwardedFrames });
+          if (relayState(id)[role] === ws) { delete route[role]; status(id); if (!route.desktop && !route.mobile) routes.delete(id); }
+        });
         status(id); if (role === 'desktop') pending(id);
       });
-    } catch (e) { socket.end(`HTTP/1.1 ${e.status ?? 401} Unauthorized\r\nConnection: close\r\n\r\n`); }
+    } catch (e) { connectionLog('relay.rejected', { httpStatus: e.status ?? 401 }); socket.end(`HTTP/1.1 ${e.status ?? 401} Unauthorized\r\nConnection: close\r\n\r\n`); }
   });
   const heartbeat = setInterval(() => { for (const [id, peers] of routes) {
     try { accounts.assertHostAllowed(id); } catch { for (const ws of Object.values(peers)) ws.close(4003, 'Account no longer authorized'); continue; }
     for (const [role, ws] of Object.entries(peers)) {
       try { authenticate(ws.accountRequest, role, id); } catch { ws.close(4003, 'Account no longer authorized'); continue; }
-      if (!ws.alive) ws.terminate(); else { ws.alive = false; ws.ping(); }
+      if (!ws.alive) { ws.diagnosticReason = 'heartbeat-timeout'; ws.diagnosticLog('relay.heartbeat.timeout'); ws.terminate(); } else { ws.alive = false; ws.ping(); }
     }
   } }, 25_000);
   heartbeat.unref();
-  async function close() { clearInterval(heartbeat); for (const ws of wss.clients) ws.terminate(); await new Promise(resolve => wss.close(resolve)); await new Promise(resolve => server.close(resolve)); db.close(); }
+  async function close() { diagnosticLog('relay.stopping'); clearInterval(heartbeat); for (const ws of wss.clients) { ws.diagnosticReason = 'server-stop'; ws.terminate(); } await new Promise(resolve => wss.close(resolve)); await new Promise(resolve => server.close(resolve)); db.close(); }
   return { server, close };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const relay = createRelay({ adminToken: process.env.RELAY_ADMIN_TOKEN, dbPath: process.env.RELAY_DB ?? '/data/relay.sqlite', cert: readFileSync(process.env.TLS_CERT ?? '/certs/cert.pem'), key: readFileSync(process.env.TLS_KEY ?? '/certs/key.pem'), androidCertificate: process.env.RELAY_ANDROID_CERT_SHA256 ?? '', allowPairingOnly: process.env.RELAY_PAIRING_ONLY === '1' });
   const port = Number(process.env.PORT ?? 8443);
-  relay.server.listen(port, '0.0.0.0', () => console.log(`Codex Pocket relay listening on TLS port ${port}`));
+  relay.server.listen(port, '0.0.0.0');
   for (const signal of ['SIGTERM','SIGINT']) process.on(signal, () => relay.close().then(() => process.exit(0)));
 }

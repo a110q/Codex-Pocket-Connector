@@ -5,6 +5,11 @@ services:
       dockerfile: deploy/Dockerfile
     image: codex-pocket-relay:local
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     init: true
     read_only: true
     cap_drop: [ALL]

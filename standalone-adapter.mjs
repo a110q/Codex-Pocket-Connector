@@ -52,6 +52,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.extensions = new ExtensionTools(this);
     this.server.on('notification', message => this.onServerEvent(message));
     this.server.on('request', message => this.onServerRequest(message));
+    this.server.on('diagnostic', diagnostic => this.emit('diagnostic', diagnostic));
     this.server.on('disconnect', error => {
       this.stopRuntimeMonitor();
       this.stopDesktopManagementMonitor();
@@ -68,8 +69,8 @@ export class StandaloneAdapter extends DesktopAdapter {
       const [models] = await Promise.all([this.server.pages('model/list'), this.server.request('thread/list', { limit: 1, useStateDbOnly: true, modelProviders: [] }), this.server.request('project/list', { limit: 1 })]);
       current();
       this.models = models.filter(model => !model.hidden).map(model => ({ id: model.model, reasoningEfforts: model.supportedReasoningEfforts.map(value => value.reasoningEffort) }));
-      if (!this.models.length) throw new Error('Codex 尚未提供可用模型，请先登录并配置模型。');
-      try { await this.ensureDesktopIpc(); } catch { /* Stored history remains available while the desktop is closed. */ }
+      if (!this.models.length) throw Object.assign(new Error('Codex 尚未提供可用模型，请先登录并配置模型。'), { code: 'NO_MODELS', stage: 'catalog' });
+      try { await this.ensureDesktopIpc(); } catch (error) { this.emit('diagnostic', { event: 'desktop.ipc.unavailable', details: { code: error.code, stage: 'desktop-ipc' } }); /* Stored history remains available while the desktop is closed. */ }
       current();
       this.ready = true;
       this.startRuntimeMonitor();
@@ -80,7 +81,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     };
     try {
       return await Promise.race([initialize(), new Promise((_, reject) => {
-        deadline = setTimeout(() => reject(new Error('Codex 初始化超时，正在自动重连')), this.options.connectTimeoutMs ?? 25000);
+        deadline = setTimeout(() => reject(Object.assign(new Error('Codex 初始化超时，正在自动重连'), { code: 'ETIMEDOUT', stage: 'connect' })), this.options.connectTimeoutMs ?? 25000);
       })]);
     } catch (error) {
       if (this.initializationAttempt === attempt) {

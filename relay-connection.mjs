@@ -3,8 +3,8 @@ import WebSocket from 'ws';
 // TCP can remain ESTABLISHED after Wi-Fi loss or sleep. Bound both the
 // upgrade handshake and each ping/pong exchange instead of waiting for close.
 export class RelayConnection {
-  constructor(url, options, { onMessage = () => {}, onOpen = () => {}, onDisconnect = () => {}, pingIntervalMs = 15000, pongTimeoutMs = 10000, handshakeTimeoutMs = 12000, retryMinMs = 1000, retryMaxMs = 15000 } = {}) {
-    this.url = url; this.options = options; this.callbacks = { onMessage, onOpen, onDisconnect };
+  constructor(url, options, { onMessage = () => {}, onOpen = () => {}, onDisconnect = () => {}, onConnect = () => {}, pingIntervalMs = 15000, pongTimeoutMs = 10000, handshakeTimeoutMs = 12000, retryMinMs = 1000, retryMaxMs = 15000 } = {}) {
+    this.url = url; this.options = options; this.callbacks = { onMessage, onOpen, onDisconnect, onConnect };
     this.timing = { pingIntervalMs, pongTimeoutMs, handshakeTimeoutMs, retryMinMs, retryMaxMs };
     this.socket = null; this.stopped = true; this.retry = null; this.heartbeat = null; this.pongDeadline = null;
     this.state = 'stopped'; this.failures = 0;
@@ -16,6 +16,7 @@ export class RelayConnection {
   connect() {
     if (this.stopped) return;
     clearTimeout(this.retry); this.retry = null; this.state = 'connecting';
+    this.callbacks.onConnect({ attempt: this.failures + 1 });
     const socket = new WebSocket(this.url, { ...this.options, handshakeTimeout: this.timing.handshakeTimeoutMs });
     this.socket = socket;
     socket.on('open', () => {
@@ -36,21 +37,21 @@ export class RelayConnection {
     socket.on('unexpected-response', (request, response) => {
       response.resume();
       const denied = response.statusCode === 401 || response.statusCode === 403;
-      this.disconnect(socket, denied ? 'authorization-failed' : 'transport-error', !denied);
+      this.disconnect(socket, denied ? 'authorization-failed' : 'transport-error', !denied, { httpStatus: response.statusCode });
     });
-    socket.on('error', () => this.disconnect(socket, 'transport-error'));
+    socket.on('error', error => this.disconnect(socket, 'transport-error', true, { code: error.code }));
     socket.on('close', code => {
-      if (code === 4000) this.disconnect(socket, 'replaced', false);
-      else if (code === 4001 || code === 4003) this.disconnect(socket, 'authorization-failed', false);
-      else this.disconnect(socket, 'transport-closed');
+      if (code === 4000) this.disconnect(socket, 'replaced', false, { closeCode: code });
+      else if (code === 4001 || code === 4003) this.disconnect(socket, 'authorization-failed', false, { closeCode: code });
+      else this.disconnect(socket, 'transport-closed', true, { closeCode: code });
     });
   }
-  disconnect(socket, reason, retry = true) {
+  disconnect(socket, reason, retry = true, details = {}) {
     if (!this.isCurrent(socket)) return;
     this.socket = null; this.clearHeartbeat(); this.state = retry ? 'reconnecting' : reason;
     if (!retry) this.stopped = true;
     // Fence the old connection before terminate emits error/close callbacks.
-    socket.terminate(); this.callbacks.onDisconnect(reason);
+    socket.terminate(); this.callbacks.onDisconnect(reason, details);
     const delay = Math.min(this.timing.retryMaxMs, this.timing.retryMinMs * 2 ** Math.min(this.failures++, 5));
     if (!this.stopped) this.retry = setTimeout(() => this.connect(), delay);
   }

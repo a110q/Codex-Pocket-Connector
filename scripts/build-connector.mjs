@@ -20,6 +20,7 @@ try {
   const defaults = validateDefaults(JSON.parse(readFileSync(arg('--config', resolve(root, '.private/companion.json')), 'utf8')));
   mkdirSync(bundle, { recursive: true }); mkdirSync(resolve(app, 'Contents/MacOS'), { recursive: true }); mkdirSync(out, { recursive: true });
   const files = ['updates.mjs', 'file-links.mjs', 'artifact-web-server.mjs', 'version.mjs', 'pocket-scheduler.mjs', 'extensions-tools.mjs', 'workspace-tools.mjs', 'file-uploads.mjs', 'approvals.mjs', 'image-uploads.mjs', 'relay-profiles.mjs', 'companion.mjs', 'connector.mjs', 'connector-server.mjs', 'connector-core.mjs', 'connector-runtime.mjs', 'app-server-client.mjs', 'desktop-sharing.mjs', 'codex-installation.mjs', 'standalone-adapter.mjs', 'desktop-runtime.mjs', 'rollout-runtime.mjs', 'desktop-owner-bridge.mjs', 'platform.mjs', 'lan.mjs', 'relay.mjs', 'accounts.mjs', 'contacts.mjs', 'contact-defaults.json', 'desktop-adapter.mjs', 'history.mjs', 'protocol.mjs', 'relay-connection.mjs', 'preview-tunnel.mjs', 'manager.html', 'connector.html', 'glass-optics.js', 'package.json', 'package-lock.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md'];
+  files.push('connection-diagnostics.mjs');
   for (const file of files) cpSync(resolve(root, file), resolve(bundle, file));
   for (const file of ['desktop-service.mjs', 'find-codex-node.sh', 'connect-installed.command']) {
     mkdirSync(resolve(bundle, 'scripts'), { recursive: true }); cpSync(resolve(root, 'scripts', file), resolve(bundle, 'scripts', file)); chmodSync(resolve(bundle, 'scripts', file), 0o755);

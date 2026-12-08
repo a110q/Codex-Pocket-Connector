@@ -3,9 +3,11 @@ import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import net from 'node:net';
 import WebSocket from 'ws';
+import { diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
 
 export { resolveCodexCLI as findCodexCLI } from './codex-installation.mjs';
 import { resolveCodexCLI as findCodexCLI } from './codex-installation.mjs';
+const startupMethods = new Set(['initialize', 'model/list', 'thread/list', 'project/list']);
 
 // JSON-RPC over a private stdio process or the local daemon’s Unix socket.
 export class AppServerClient extends EventEmitter {
@@ -13,6 +15,7 @@ export class AppServerClient extends EventEmitter {
     super(); Object.assign(this, { binary, env, cwd, timeoutMs, spawnProcess, controlSocket });
     this.pending = new Map(); this.serial = 0; this.child = null; this.socket = null; this.connecting = null; this.closing = null;
   }
+  diagnostic(event, details = {}) { this.emit('diagnostic', { event, details: safeDiagnosticDetails(details) }); }
   async connect() {
     if (this.connecting) return this.connecting;
     this.connecting = this.start();
@@ -24,17 +27,24 @@ export class AppServerClient extends EventEmitter {
     if (this.closing) await this.closeAndWait();
     const env = { ...this.env };
     for (const key of ['CODEX_THREAD_ID', 'CODEX_DESKTOP_CONTEXT_THREAD_ID', 'CODEX_APP_TOOLS_PIPE_PATH']) delete env[key];
-    const child = this.spawnProcess(this.binary ?? findCodexCLI({env:this.env}), ['app-server'], { env, cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    let binary, child;
+    try { binary = this.binary ?? findCodexCLI({env:this.env}); }
+    catch (error) { this.diagnostic('appserver.discovery.failed', { ...diagnosticError(error), stage: 'discovery' }); throw error; }
+    this.diagnostic('appserver.spawn', { stage: 'spawn', transport: 'stdio' });
+    try { child = this.spawnProcess(binary, ['app-server'], { env, cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
+    catch (error) { this.diagnostic('appserver.spawn.failed', { ...diagnosticError(error), stage: 'spawn' }); throw error; }
     this.child = child; let fragments = [], bufferedBytes = 0;
-    const ended = message => {
+    const ended = (message, event, details) => {
       if (this.child !== child) return;
+      this.diagnostic(event, { ...details, pendingCount: this.pending.size });
       this.child = null;
-      for (const waiter of this.pending.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error(message), { uncertain: /^thread\/(archive|unarchive|delete)$/.test(waiter.method) })); }
-      this.pending.clear(); this.emit('disconnect', new Error(message));
+      const error = Object.assign(new Error(message), safeDiagnosticDetails(details));
+      for (const waiter of this.pending.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error(message), { ...safeDiagnosticDetails(details), uncertain: /^thread\/(archive|unarchive|delete)$/.test(waiter.method) })); }
+      this.pending.clear(); this.emit('disconnect', error);
     };
-    child.on('error', () => ended('Codex 运行程序启动失败，请检查安装。'));
-    child.on('exit', () => ended('Codex 服务已退出，点击重新连接。'));
-    child.stdin.on('error', () => ended('Codex 服务连接已关闭。'));
+    child.on('error', error => ended('Codex 运行程序启动失败，请检查安装。', 'appserver.spawn.failed', { ...diagnosticError(error), stage: 'spawn' }));
+    child.on('exit', (exitCode, signal) => ended('Codex 服务已退出，点击重新连接。', 'appserver.exit', { code: 'PROCESS_EXIT', exitCode, signal, stage: 'stdio' }));
+    child.stdin.on('error', error => ended('Codex 服务连接已关闭。', 'appserver.stdin.error', { ...diagnosticError(error), stage: 'stdio' }));
     // stderr can contain provider configuration; never forward it to the UI.
     child.stderr.on('data', () => {});
     child.stdout.setEncoding('utf8');
@@ -44,7 +54,7 @@ export class AppServerClient extends EventEmitter {
         const end = chunk.indexOf('\n', offset);
         const part = chunk.slice(offset, end < 0 ? chunk.length : end);
         bufferedBytes += Buffer.byteLength(part);
-        if (bufferedBytes > 64 * 1024 * 1024) { ended('Codex 返回的数据超过传输限制。'); child.kill(); return; }
+        if (bufferedBytes > 64 * 1024 * 1024) { ended('Codex 返回的数据超过传输限制。', 'appserver.protocol.error', { code: 'FRAME_TOO_LARGE', stage: 'protocol' }); child.kill(); return; }
         fragments.push(part);
         if (end < 0) break;
         // Large history responses are joined once, not scanned and flattened
@@ -53,7 +63,7 @@ export class AppServerClient extends EventEmitter {
         if (!line.trim()) continue;
         try {
           this.receive(JSON.parse(line));
-        } catch { ended('Codex 返回了无效的数据。'); child.kill(); return; }
+        } catch { ended('Codex 返回了无效的数据。', 'appserver.protocol.error', { code: 'INVALID_JSON', stage: 'protocol' }); child.kill(); return; }
       }
     });
     try { await this.initialize(); } catch (error) { this.close(); throw error; }
@@ -66,8 +76,9 @@ export class AppServerClient extends EventEmitter {
       handshakeTimeout: this.timeoutMs, maxPayload: 64 * 1024 * 1024, perMessageDeflate: false,
     });
     this.socket = socket;
-    const ended = () => {
+    const ended = (error = {}) => {
       if (this.socket !== socket) return;
+      this.diagnostic('appserver.socket.error', { ...diagnosticError(error), stage: 'shared-socket', pendingCount: this.pending.size });
       this.socket = null;
       const message = 'Codex 桌面共享服务连接已断开。';
       for (const waiter of this.pending.values()) {
@@ -78,7 +89,7 @@ export class AppServerClient extends EventEmitter {
       this.emit('disconnect', new Error(message));
     };
     socket.on('error', ended);
-    socket.on('close', ended);
+    socket.on('close', closeCode => ended({ code: 'ECONNRESET', closeCode }));
     socket.on('message', data => {
       if (this.socket !== socket) return;
       try { this.receive(JSON.parse(data.toString())); }
@@ -88,14 +99,19 @@ export class AppServerClient extends EventEmitter {
     catch (error) { this.close(); throw error; }
   }
   async initialize() {
+    const started = Date.now(); this.diagnostic('appserver.initialize.start', { stage: 'initialize' });
     await this.request('initialize', { clientInfo: { name: 'codex_pocket', title: 'Codex Pocket', version: PRODUCT_VERSION }, capabilities: { experimentalApi: true } });
     this.send({ method: 'initialized', params: {} });
+    this.diagnostic('appserver.initialize.ready', { stage: 'initialize', durationMs: Date.now() - started });
   }
   receive(value) {
     const waiter = value.method ? null : this.pending.get(value.id);
     if (waiter) {
       clearTimeout(waiter.timer); this.pending.delete(value.id);
-      if (value.error) waiter.reject(Object.assign(new Error(value.error.message), { code: value.error.code }));
+      if (value.error) {
+        if (startupMethods.has(waiter.method)) this.diagnostic('appserver.request.failed', { method: waiter.method, code: value.error.code, stage: waiter.method === 'initialize' ? 'initialize' : 'catalog' });
+        waiter.reject(Object.assign(new Error(value.error.message), { code: value.error.code }));
+      }
       else waiter.resolve(value.result);
     } else if (value.method && value.id != null) this.emit('request', value);
     else if (value.method) this.emit('notification', value);
@@ -108,7 +124,7 @@ export class AppServerClient extends EventEmitter {
   request(method, params = {}, timeoutMs = this.timeoutMs) {
     return new Promise((resolve, reject) => {
       const id = ++this.serial;
-      const timer = setTimeout(() => { this.pending.delete(id); const error = new Error(`Codex 请求超时：${method}`); error.uncertain = /^(turn\/|review\/start|thread\/(start|archive|unarchive|delete|name\/set)|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method); reject(error); }, timeoutMs);
+      const timer = setTimeout(() => { this.pending.delete(id); const error = Object.assign(new Error(`Codex 请求超时：${method}`), { code: 'ETIMEDOUT' }); if (startupMethods.has(method)) this.diagnostic('appserver.request.failed', { method, code: error.code, durationMs: timeoutMs, stage: method === 'initialize' ? 'initialize' : 'catalog' }); error.uncertain = /^(turn\/|review\/start|thread\/(start|archive|unarchive|delete|name\/set)|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method); reject(error); }, timeoutMs);
       this.pending.set(id, { method, resolve, reject, timer });
       try { this.send({ id, method, params }); } catch (error) { clearTimeout(timer); this.pending.delete(id); if (/^thread\/(archive|unarchive|delete)$/.test(method)) error.notSubmitted = true; reject(error); }
     });
