@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 
 // Unit fixtures must never discover or subscribe to the user's real desktop.
-const fixtureAdapter = options => new StandaloneAdapter({ ipcPath: '/codex-pocket-tests/no-ipc.sock', runtimeCatalog: false, ...options });
+const fixtureAdapter = options => new StandaloneAdapter({ ipcPath: '/codex-pocket-tests/no-ipc.sock', runtimeCatalog: false, sharedDesktop: false, ...options });
 
 test('desktop visible projects override canonical rows, support empty results and retain aliases', async t => {
   const server = new Server();
@@ -313,11 +313,13 @@ test('public project creation retains the desktop project root and canonical ass
   assert.equal(server.calls[1].params.name, 'QA');
 });
 
-test('unavailable desktop or invalid project is explicitly rejected before creating any thread', async t => {
+test('missing private desktop IPC cannot block real App Server creation, while invalid projects are still rejected', async t => {
   const { a, server } = publicCreateFixture(t, { ipcError: Error('closed') });
-  await assert.rejects(a.createThread({ text: 'offline' }), e => e.notSubmitted === true && !e.uncertain);
+  const result = await a.createThread({ text: 'private IPC unavailable' });
+  assert.equal(result.threadId, 'phone-thread');
+  const count = server.calls.length;
   await assert.rejects(a.createThread({ text: 'invalid project', projectId: 'missing' }), e => e.notSubmitted === true);
-  assert.equal(server.calls.length, 0);
+  assert.equal(server.calls.length, count);
 });
 
 test('an ambiguous public start or first turn never creates another thread or sends again', async t => {
@@ -328,6 +330,9 @@ test('an ambiguous public start or first turn never creates another thread or se
   await assert.rejects(turn.a.createThread({ text: 'once' }), e => e.uncertain === true);
   assert.equal(turn.server.calls.filter(c => c.method === 'thread/start').length, 1);
   assert.equal(turn.server.calls.filter(c => c.method === 'turn/start').length, 1);
+  const closed = publicCreateFixture(t, { turnError: Object.assign(Error('closed before first turn'), { notSubmitted: true }) });
+  await assert.rejects(closed.a.createThread({ text: 'created once' }), e => e.uncertain === true && !e.notSubmitted);
+  assert.equal(closed.server.calls.filter(c => c.method === 'thread/start').length, 1);
 });
 
 test('following up uses the same persisted thread and completion refreshes the desktop list', async t => {

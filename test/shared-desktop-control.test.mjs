@@ -1,0 +1,361 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { StandaloneAdapter } from '../standalone-adapter.mjs';
+import { AppServerClient } from '../app-server-client.mjs';
+import WebSocket from 'ws';
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { fixture as relayFixture } from './support/connector-fixture.mjs';
+import { startCompanion } from '../companion.mjs';
+import { CipherChannel, digest, secret } from '../protocol.mjs';
+
+class SharedBackend extends EventEmitter {
+  calls = []; replies = []; connected = 0; closed = 0;
+  loaded = ['desktop-chat'];
+  thread = { id: 'desktop-chat', name: '电脑原对话', cwd: '/test-project', model: 'test-model', status: { type: 'idle' }, turns: [] };
+  settings = { model: 'test-model', reasoningEffort: 'high', activePermissionProfile: ':workspace', approvalPolicy: 'on-request' };
+  async connect() { this.connected++; }
+  async pages(method) {
+    this.calls.push({ method });
+    if (method === 'thread/loaded/list') return [...this.loaded];
+    if (method === 'thread/turns/list') return structuredClone(this.thread.turns);
+    throw Error('Unexpected shared page: ' + method);
+  }
+  async request(method, params) {
+    this.calls.push({ method, params });
+    if (method === 'thread/resume') return { thread: structuredClone(this.thread), ...this.settings };
+    if (method === 'thread/read') return { thread: structuredClone(this.thread) };
+    if (method === 'thread/turns/list') return { data: structuredClone(this.thread.turns), nextCursor: null };
+    if (method === 'thread/settings/update') {
+      Object.assign(this.settings, params, params.effort ? { reasoningEffort: params.effort } : {});
+      if (this.settingsFile) writeFileSync(this.settingsFile, JSON.stringify(this.settings));
+      return {};
+    }
+    if (method === 'turn/start' || method === 'turn/steer') {
+      const turn = { id: params.expectedTurnId ?? 'phone-follow-up', status: 'inProgress', items: [{ type: 'userMessage', id: 'phone-message', clientUserMessageId: params.clientUserMessageId, content: params.input }] };
+      if (method === 'turn/start') this.thread.turns.push(turn);
+      else this.thread.turns.find(t => t.id === params.expectedTurnId).items.push(...turn.items);
+      this.thread.status = { type: 'active' };
+      if (this.turnError) throw this.turnError;
+      return { turn };
+    }
+    if (method === 'turn/interrupt') { this.thread.status = { type: 'idle' }; this.thread.turns.forEach(t => t.status = 'interrupted'); return {}; }
+    if (method === 'thread/queue/list') return { data: [] };
+    if (method === 'thread/start') {
+      this.thread.id = 'phone-created-chat'; this.thread.cwd = params.cwd;
+      this.loaded.push(this.thread.id);
+      return { thread: structuredClone(this.thread), ...this.settings };
+    }
+    if (method === 'thread/name/set') { this.thread.name = params.name; return {}; }
+    throw Error('Unexpected shared request: ' + method);
+  }
+  send(value) { this.replies.push(value); }
+  close() { this.closed++; }
+}
+
+function fixture(t, { backend = new SharedBackend(), ...options } = {}) {
+  const main = new EventEmitter(); main.calls = [];
+  main.request = async (method, params) => {
+    main.calls.push({ method, params });
+    if (method === 'thread/read') return { thread: { ...structuredClone(backend.thread), status: { type: 'notLoaded' } } };
+    if (method === 'thread/turns/list') return { data: structuredClone(backend.thread.turns) };
+    if (method === 'thread/resume') throw Error('thread desktop-chat already has an active writer');
+    throw Error('Unexpected private request: ' + method);
+  };
+  main.close = () => {};
+  const adapter = new StandaloneAdapter({ server: main, catalog: false, runtimeCatalog: false, platform: 'win32',
+    createSharedClient: () => backend, ownerRetryDelayMs: 1, sharedRetryMs: 0, ...options });
+  adapter.ready = true;
+  adapter.models = [{ id: 'test-model', reasoningEfforts: ['high', 'low'] }, { id: 'next-model', reasoningEfforts: ['high', 'low'] }];
+  let ipcAttempts = 0;
+  adapter.ensureDesktopIpc = async () => { ipcAttempts++; throw Object.assign(Error('connect ENOENT codex-ipc'), { code: 'ENOENT' }); };
+  t.after(() => adapter.close());
+  return { adapter, backend, main, ipcAttempts: () => ipcAttempts };
+}
+
+test('missing Windows codex-ipc sends to the same loaded desktop conversation through its shared writer', async t => {
+  const { adapter, backend, main, ipcAttempts } = fixture(t);
+  const result = await adapter.call('message.send', { threadId: 'desktop-chat', text: '在电脑原对话继续', clientUserMessageId: 'unique-phone-message' });
+  assert.equal(result.turn.id, 'phone-follow-up');
+  assert.equal(ipcAttempts(), 0);
+  assert.deepEqual(backend.calls.map(c => c.method), ['thread/loaded/list', 'thread/resume', 'thread/read', 'turn/start']);
+  assert.equal(backend.calls.at(-1).params.threadId, 'desktop-chat');
+  assert.equal(backend.calls.at(-1).params.clientUserMessageId, 'unique-phone-message');
+  assert.deepEqual(main.calls, []);
+  assert.equal(adapter.ownedThreads.size, 0, 'shared writers must never be treated as Pocket-owned processes');
+  assert(adapter.sharedThreads.has('desktop-chat'));
+});
+
+test('an active shared desktop turn receives one steer with its existing turn ID', async t => {
+  const { adapter, backend, main } = fixture(t);
+  backend.thread.status = { type: 'active' };
+  backend.thread.turns = [{ id: 'desktop-active-turn', status: 'inProgress', items: [] }];
+  await adapter.sendMessage({ threadId: 'desktop-chat', text: '补充要求' });
+  const mutation = backend.calls.filter(c => c.method.startsWith('turn/'));
+  assert.equal(mutation.length, 1); assert.equal(mutation[0].method, 'turn/steer');
+  assert.equal(mutation[0].params.expectedTurnId, 'desktop-active-turn');
+  assert.deepEqual(main.calls, []);
+});
+
+test('shared desktop reads and completion events publish actual live data, and stop reaches the original turn', async t => {
+  const { adapter, backend } = fixture(t);
+  backend.thread.status = { type: 'active' };
+  backend.thread.turns = [{ id: 'desktop-active-turn', status: 'inProgress', items: [{ id: 'a', type: 'agentMessage', text: '电脑正在输出' }] }];
+  const read = await adapter.readThread({ threadId: 'desktop-chat' }, { liveOnly: true });
+  assert.equal(read.live, true); assert.equal(read.messages[0].text, '电脑正在输出');
+  await adapter.call('turn.stop', { threadId: 'desktop-chat' });
+  assert.deepEqual(backend.calls.find(c => c.method === 'turn/interrupt').params, { threadId: 'desktop-chat', turnId: 'desktop-active-turn' });
+  const event = once(adapter, 'event');
+  backend.emit('request', { id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: 'desktop-chat', turnId: 'desktop-active-turn' } });
+  backend.emit('notification', { method: 'turn/completed', params: { threadId: 'desktop-chat' } });
+  const [updated] = await event;
+  assert.equal(updated.type, 'thread.updated'); assert.equal(updated.data.live, true);
+  assert.equal(updated.data.thread.activeTurnId, null);
+  assert.equal(await adapter.releaseThread('desktop-chat'), false);
+  assert.equal(adapter.approvals.size, 0); assert.equal(adapter.approvalServers.size, 0);
+  assert.equal(backend.closed, 0, 'completion must not close the shared server or desktop');
+});
+
+test('shared settings are written and read back, then survive a fresh client reading the saved values', async t => {
+  const { adapter, backend } = fixture(t);
+  const root = new URL('../.private/tests/', import.meta.url).pathname;
+  mkdirSync(root, { recursive: true });
+  const directory = mkdtempSync(join(root, 'shared-settings-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
+  backend.settingsFile = join(directory, 'settings.json');
+  const changed = await adapter.updateSettings({ threadId: 'desktop-chat', model: 'next-model', reasoningEffort: 'low' });
+  assert.equal(changed.verified, true); assert.equal(changed.settings.model, 'next-model');
+  const saved = JSON.parse(readFileSync(backend.settingsFile, 'utf8'));
+  assert.equal(saved.model, 'next-model'); assert.equal(saved.reasoningEffort, 'low');
+  adapter.close();
+  const fresh = fixture(t); fresh.backend.settings = saved;
+  const read = await fresh.adapter.readThread({ threadId: 'desktop-chat' });
+  assert.equal(read.thread.settings.model, 'next-model'); assert.equal(read.thread.settings.reasoningEffort, 'low');
+});
+
+test('model and effort selected on an active shared chat are verified before its message is steered', async t => {
+  const { adapter, backend } = fixture(t);
+  backend.thread.status = { type: 'active' }; backend.thread.turns = [{ id: 'running', status: 'inProgress', items: [] }];
+  await adapter.sendMessage({ threadId: 'desktop-chat', text: '继续', model: 'next-model', thinking: 'low' });
+  const methods = backend.calls.map(c => c.method);
+  assert(methods.indexOf('thread/settings/update') < methods.indexOf('turn/steer'));
+  assert.equal(backend.settings.model, 'next-model'); assert.equal(backend.settings.reasoningEffort, 'low');
+  assert.equal(methods.filter(m => m === 'turn/steer').length, 1);
+});
+
+test('shared approval replies return through their original connection and ignore unrelated requests', async t => {
+  const { adapter, backend, main } = fixture(t);
+  await adapter.readThread({ threadId: 'desktop-chat' });
+  backend.emit('request', { id: 42, method: 'item/commandExecution/requestApproval', params: { threadId: 'desktop-chat', turnId: 'turn', itemId: 'command', command: 'test command' } });
+  backend.emit('request', { id: 43, method: 'unsupported/desktopRequest', params: { threadId: 'unrelated-chat' } });
+  await adapter.call('approval.respond', { threadId: 'desktop-chat', requestId: 42, decision: 'accept' });
+  assert.equal(backend.replies.length, 1); assert.equal(backend.replies[0].id, 42);
+  assert.deepEqual(backend.replies[0].result, { decision: 'accept' });
+  assert.equal(adapter.approvals.size, 0); assert.deepEqual(main.calls, []);
+});
+
+test('a daemon holding other conversations cannot receive a resume or a turn for this desktop chat', async t => {
+  const { adapter, backend, main } = fixture(t);
+  backend.loaded = ['unrelated-chat'];
+  await assert.rejects(adapter.sendMessage({ threadId: 'desktop-chat', text: '不能发错对话' }), e => e.code === 'DESKTOP_OWNER_UNAVAILABLE' && e.notSubmitted && !e.uncertain);
+  assert(backend.calls.every(c => c.method === 'thread/loaded/list'));
+  assert(!main.calls.some(c => c.method.startsWith('turn/')));
+});
+
+test('an unavailable proxy retains the existing IPC route instead of failing previously working clients', async t => {
+  const { adapter, backend } = fixture(t);
+  backend.connect = async () => { throw Object.assign(Error('no daemon'), { code: 'ENOENT' }); };
+  let calls = 0;
+  adapter.desktopOwner = async () => 'legacy-desktop';
+  adapter.request = async method => { assert.equal(method, 'thread-follower-start-turn'); calls++; return { result: { sent: true } }; };
+  const proto = Object.getPrototypeOf(StandaloneAdapter.prototype), original = proto.readThread;
+  proto.readThread = async () => ({ source: 'desktop-live', thread: { id: 'desktop-chat', activeTurnId: null } });
+  try { assert.deepEqual(await adapter.sendMessage({ threadId: 'desktop-chat', text: '旧版仍然可用' }), { sent: true }); }
+  finally { proto.readThread = original; }
+  assert.equal(calls, 1); assert(backend.closed > 0);
+});
+
+test('an uncertain shared turn is confirmed by its message ID and is never submitted a second time', async t => {
+  const { adapter, backend, main } = fixture(t);
+  backend.turnError = Object.assign(Error('proxy disconnected after acceptance'), { uncertain: true });
+  const result = await adapter.sendMessage({ threadId: 'desktop-chat', text: '只发送一次', clientUserMessageId: 'once-only' });
+  assert.equal(result.confirmed, true); assert.equal(result.recovered, true);
+  assert.equal(backend.calls.filter(c => c.method === 'turn/start').length, 1);
+  assert.deepEqual(main.calls, []);
+});
+
+test('unconfirmed shared delivery never falls back to another writer', async t => {
+  const { adapter, backend, main } = fixture(t);
+  const request = backend.request.bind(backend);
+  backend.request = async (method, params) => {
+    if (method === 'turn/start') { backend.calls.push({ method, params }); backend.emit('disconnect', Error('proxy closed')); throw Object.assign(Error('delivery unknown'), { uncertain: true }); }
+    return request(method, params);
+  };
+  await assert.rejects(adapter.sendMessage({ threadId: 'desktop-chat', text: '回执未知' }), e => e.uncertain === true);
+  assert.equal(backend.calls.filter(c => c.method === 'turn/start').length, 1);
+  assert(main.calls.every(c => c.method === 'thread/turns/list'));
+});
+
+test('closing during a shared ownership probe cancels the send and cannot resurrect the connection', async t => {
+  const { adapter, backend, main } = fixture(t);
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  backend.pages = async () => { started.resolve(); return finish.promise; };
+  const sending = adapter.sendMessage({ threadId: 'desktop-chat', text: '取消连接' });
+  await started.promise; adapter.close(); finish.resolve(['desktop-chat']);
+  await assert.rejects(sending, e => e.notSubmitted === true);
+  assert.equal(adapter.sharedDesktop, null); assert.equal(adapter.sharedThreads.size, 0);
+  assert.deepEqual(backend.calls, []); assert.deepEqual(main.calls, []);
+});
+
+test('Windows shared transport launches only the installed official proxy with the selected Codex home', async t => {
+  const { adapter } = fixture(t, { createSharedClient: undefined, binary: 'C:\\Codex\\codex.exe', codexHome: 'C:\\Users\\test\\.codex', env: { CODEX_THREAD_ID: 'private', CODEX_APP_TOOLS_PIPE_PATH: 'private' } });
+  const client = adapter.sharedDesktopClient(); t.after(() => client.close());
+  assert.equal(client.proxy, true); assert.equal(client.controlSocket, undefined);
+  assert.equal(client.env.CODEX_HOME, 'C:\\Users\\test\\.codex');
+  assert.equal(client.binary, 'C:\\Codex\\codex.exe');
+});
+
+test('phone creation without private IPC uses the shared backend and its original writer is kept alive', async t => {
+  const { adapter, backend, main, ipcAttempts } = fixture(t);
+  adapter.listProjects = async () => ({ projects: [{ projectId: 'test', path: '/test-project' }] });
+  const created = await adapter.createThread({ projectId: 'test', text: '手机新建对话', clientUserMessageId: 'phone-create-once' });
+  assert.equal(created.threadId, 'phone-created-chat'); assert.equal(ipcAttempts(), 0);
+  assert.equal(backend.calls.filter(c => c.method === 'thread/start').length, 1);
+  assert.equal(backend.calls.filter(c => c.method === 'turn/start').length, 1);
+  assert(adapter.sharedThreads.has(created.threadId)); assert.equal(adapter.ownedThreads.size, 0);
+  adapter.close(); assert.equal(backend.thread.turns.length, 1); assert.deepEqual(main.calls, []);
+});
+
+test('actual proxy subprocess exchanges JSON-RPC with an existing backend and closing it leaves that backend alive', async t => {
+  const sockets = new Set(), requests = [], launchArgs = [];
+  const daemon = net.createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    let text = '';
+    socket.on('data', chunk => {
+      text += chunk;
+      for (;;) {
+        const index = text.indexOf('\n'); if (index < 0) break;
+        const line = text.slice(0, index); text = text.slice(index + 1);
+        const value = JSON.parse(line); requests.push(value);
+        if (value.id == null) continue;
+        const result = value.method === 'thread/loaded/list' ? { data: ['desktop-chat'], nextCursor: null } : { userAgent: 'isolated-shared-backend' };
+        socket.write(JSON.stringify({ id: value.id, result }) + '\n');
+      }
+    });
+  });
+  daemon.listen(0, '127.0.0.1'); await once(daemon, 'listening');
+  t.after(async () => { for (const socket of sockets) socket.destroy(); await new Promise(resolve => daemon.close(resolve)); });
+  const client = new AppServerClient({ binary: process.execPath, proxy: true, timeoutMs: 2000,
+    spawnProcess(binary, args, options) {
+      launchArgs.push(args);
+      return spawn(binary, ['test/support/app-server-proxy-fixture.mjs', String(daemon.address().port)], options);
+    } });
+  t.after(() => client.close());
+  await client.connect(); assert.deepEqual(await client.pages('thread/loaded/list'), ['desktop-chat']);
+  assert.deepEqual(launchArgs, [['app-server', 'proxy']]);
+  assert.deepEqual(requests.map(r => r.method), ['initialize', 'initialized', 'thread/loaded/list']);
+  await client.closeAndWait(); assert.equal(daemon.listening, true);
+  const second = net.createConnection({ host: '127.0.0.1', port: daemon.address().port });
+  await once(second, 'connect'); second.destroy();
+});
+
+test('encrypted phone requests reach the existing writer through a real proxy process and duplicate requests are not resent', async t => {
+  const relay = await relayFixture();
+  const { config, paths } = await relay.enroll('windows-shared-proxy');
+  const backend = new SharedBackend(), sockets = new Set();
+  const stateFile = resolve(relay.directory, 'shared-writer-state.json');
+  const daemon = net.createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    let buffer = '';
+    socket.on('data', chunk => {
+      buffer += chunk;
+      for (;;) {
+        const index = buffer.indexOf('\n'); if (index < 0) break;
+        const value = JSON.parse(buffer.slice(0, index)); buffer = buffer.slice(index + 1);
+        if (value.id == null) continue;
+        void (async () => {
+          let response;
+          try {
+            const result = value.method === 'initialize' ? { userAgent: 'isolated-daemon' } : value.method === 'thread/loaded/list' ? { data: await backend.pages(value.method), nextCursor: null } : await backend.request(value.method, value.params);
+            writeFileSync(stateFile, JSON.stringify(backend.thread));
+            response = { id: value.id, result };
+          } catch (error) { response = { id: value.id, error: { code: -32603, message: error.message } }; }
+          if (!socket.destroyed) socket.write(JSON.stringify(response) + '\n');
+        })();
+      }
+    });
+  });
+  daemon.listen(0, '127.0.0.1'); await once(daemon, 'listening');
+  const { adapter, main } = fixture(t, { backend, createSharedClient: () => new AppServerClient({ binary: process.execPath, proxy: true, timeoutMs: 2000,
+    spawnProcess: (binary, args, options) => {
+      assert.deepEqual(args, ['app-server', 'proxy']);
+      return spawn(binary, ['test/support/app-server-proxy-fixture.mjs', String(daemon.address().port)], options);
+    } }) });
+  const app = await startCompanion(config, { adapter, port: 0, statePath: resolve(paths.state, 'commands.sqlite'), configPath: paths.config });
+  relay.apps.push(app);
+  t.after(async () => { await relay.close(); for (const socket of sockets) socket.destroy(); await new Promise(resolve => daemon.close(resolve)); });
+  const token = secret();
+  await relay.call('/api/pair', { hostId: config.hostId, pairCode: config.pairCode, mobileToken: token });
+  await relay.call('/api/pair/decision', { hostId: config.hostId, fingerprint: digest(token).slice(0, 12), accept: true }, config.desktopToken);
+  const codec = new CipherChannel(config.key, config.hostId, 'mobile'), channel = randomUUID(), messages = [];
+  const phone = new WebSocket(relay.defaults.relay.replace('https:', 'wss:') + '/relay', { ca: relay.defaults.caCert, headers: { Authorization: `Bearer ${token}`, 'X-Pocket-Host': config.hostId, 'X-Pocket-Role': 'mobile' } });
+  relay.sockets.push(phone);
+  const send = value => phone.send(JSON.stringify(codec.encrypt({ ...value, channel })));
+  phone.on('message', data => {
+    const frame = JSON.parse(data);
+    if (frame.type === 'status') { if (frame.peerOnline) send({ type: 'hello', sentAt: Date.now() }); }
+    else messages.push(codec.decrypt(frame));
+  });
+  const until = async condition => {
+    const deadline = Date.now() + 5000;
+    while (!condition()) { assert(Date.now() < deadline, 'isolated phone request timed out'); await new Promise(resolve => setTimeout(resolve, 10)); }
+  };
+  await until(() => messages.some(m => m.type === 'hello' && m.desktopReady));
+  const request = { type: 'request', id: randomUUID(), action: 'message.send', args: { threadId: 'desktop-chat', text: '从手机继续电脑原对话' }, sentAt: Date.now() };
+  send(request); await until(() => messages.some(m => m.type === 'response' && m.id === request.id));
+  const response = messages.find(m => m.type === 'response' && m.id === request.id);
+  assert.equal(response.error, undefined); assert.equal(response.result.turn.id, 'phone-follow-up');
+  send(request); await until(() => messages.filter(m => m.type === 'response' && m.id === request.id).length === 2);
+  assert.equal(backend.calls.filter(c => c.method === 'turn/start').length, 1);
+  const saved = JSON.parse(readFileSync(stateFile, 'utf8'));
+  assert.equal(saved.id, 'desktop-chat'); assert.equal(saved.turns[0].items[0].clientUserMessageId, request.id);
+  assert.equal(saved.turns[0].items[0].content[0].text, '从手机继续电脑原对话');
+  adapter.disconnectSharedDesktop(adapter.sharedDesktop);
+  const readId = randomUUID(); send({ type: 'request', id: readId, action: 'thread.read', args: { threadId: 'desktop-chat' }, sentAt: Date.now() });
+  await until(() => messages.some(m => m.type === 'response' && m.id === readId));
+  const reread = messages.find(m => m.type === 'response' && m.id === readId);
+  assert.equal(reread.error, undefined); assert.equal(reread.result.live, true);
+  assert(reread.result.messages.some(m => m.text === '从手机继续电脑原对话'));
+  assert.equal(daemon.listening, true); assert.equal(backend.calls.filter(c => c.method === 'turn/start').length, 1);
+  assert.deepEqual(main.calls, []);
+});
+
+test('an actual proxy exit after turn submission reports uncertain delivery; a closed transport rejects before submission', async t => {
+  const sockets = new Set();
+  const daemon = net.createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    let buffer = '';
+    socket.on('data', chunk => {
+      buffer += chunk;
+      for (;;) {
+        const index = buffer.indexOf('\n'); if (index < 0) break;
+        const value = JSON.parse(buffer.slice(0, index)); buffer = buffer.slice(index + 1);
+        if (value.method === 'turn/start') { socket.end(); continue; }
+        if (value.id != null) socket.write(JSON.stringify({ id: value.id, result: {} }) + '\n');
+      }
+    });
+  });
+  daemon.listen(0, '127.0.0.1'); await once(daemon, 'listening');
+  t.after(async () => { for (const socket of sockets) socket.destroy(); await new Promise(resolve => daemon.close(resolve)); });
+  const client = new AppServerClient({ binary: process.execPath, proxy: true, timeoutMs: 2000,
+    spawnProcess: (binary, args, options) => spawn(binary, ['test/support/app-server-proxy-fixture.mjs', String(daemon.address().port)], options) });
+  t.after(() => client.close());
+  await client.connect();
+  await assert.rejects(client.request('turn/start', { threadId: 'desktop-chat', input: [] }), e => e.uncertain === true && !e.notSubmitted);
+  await assert.rejects(client.request('turn/start', { threadId: 'desktop-chat', input: [] }), e => e.notSubmitted === true && !e.uncertain);
+  assert.equal(daemon.listening, true);
+});
