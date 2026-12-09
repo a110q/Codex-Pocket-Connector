@@ -46,13 +46,13 @@
 
 ## 下载安装
 
-**Android、Windows、macOS 统一为 0.9.22（构建号 69）。** 电脑和手机采用液态玻璃界面，改进浅深色、窄屏、大字键盘布局和中文证书选择。请同时更新电脑连接器和手机 APK，原配对信息保留。[界面与验证说明](docs/ui-0.9.22.md)列出本轮变化及未验证平台。[上一版状态修复说明](docs/patch-0.9.21.1.md)中的等待审批细分限制仍适用。校验值见同版 `SHA256SUMS.txt`。
+**Android、Windows、macOS 统一为 0.9.22.2（构建号 71）。** 本版为 Windows 增加共享服务连接路径，尝试恢复旧桌面 IPC 不可用时的原对话操作，并补充对应诊断与断线发送回执处理。客户 Windows 原场景仍待实机验证，共享服务必须确实持有目标对话，不能把受控测试当作实机已修复。详见[修复与验证记录](docs/patch-0.9.22.2.md)及[连接诊断](docs/connection-diagnostics.md)。保留液态玻璃界面，校验值见同版 `SHA256SUMS.txt`。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-0.9.22.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-Connector-0.9.22-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-Connector-0.9.22-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22/Codex-Pocket-Connector-0.9.22-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-0.9.22.2.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-Connector-0.9.22.2-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-Connector-0.9.22.2-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-Connector-0.9.22.2-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 

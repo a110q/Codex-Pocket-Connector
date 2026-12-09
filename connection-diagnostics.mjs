@@ -10,6 +10,8 @@ export const CLIENT_DIAGNOSTIC_EVENTS = new Set([
   'desktop.ipc.unavailable', 'appserver.discovery.failed', 'appserver.spawn', 'appserver.spawn.failed',
   'appserver.exit', 'appserver.stdin.error', 'appserver.protocol.error', 'appserver.socket.error',
   'appserver.initialize.start', 'appserver.initialize.ready', 'appserver.request.failed',
+  'desktop.shared.connect.start', 'desktop.shared.ready', 'desktop.shared.unavailable',
+  'desktop.shared.thread.attached', 'desktop.shared.thread.unavailable', 'desktop.shared.disconnected',
 ]);
 const events = new Set([
   ...CLIENT_DIAGNOSTIC_EVENTS, ...[...CLIENT_DIAGNOSTIC_EVENTS].map(event => `client.${event}`),
@@ -32,8 +34,8 @@ const codes = new Set([
 const enums = {
   role: ['desktop', 'mobile'], platform: ['win32', 'darwin', 'linux', 'freebsd', 'openbsd', 'aix', 'sunos'],
   arch: ['x64', 'arm64', 'ia32', 'arm', 'ppc64', 's390x', 'riscv64', 'loong64'],
-  stage: ['discovery', 'spawn', 'initialize', 'catalog', 'desktop-ipc', 'stdio', 'shared-socket', 'protocol', 'connect'],
-  transport: ['stdio', 'shared-socket'], mode: ['cloud', 'lan', 'selfhost'],
+  stage: ['discovery', 'spawn', 'initialize', 'catalog', 'desktop-ipc', 'stdio', 'shared-socket', 'shared-proxy', 'protocol', 'connect'],
+  transport: ['stdio', 'shared-socket', 'shared-proxy'], mode: ['cloud', 'lan', 'selfhost'],
   method: ['initialize', 'model/list', 'thread/list', 'project/list'],
   reason: ['replaced', 'authorization-failed', 'heartbeat-timeout', 'transport-error', 'transport-closed',
     'server-stop', 'invalid-frame', 'invalid-json', 'binary-frame', 'backpressure', 'invalid-diagnostic', 'rate-limit'],
@@ -46,6 +48,7 @@ const booleans = new Set(['desktopReady', 'online', 'peerOnline', 'live', 'recov
 const repeatedEvents = new Set(['desktop.connect.start', 'desktop.connect.failed', 'appserver.spawn',
   'appserver.initialize.start', 'appserver.request.failed', 'desktop.ipc.unavailable',
   'appserver.spawn.failed', 'appserver.discovery.failed', 'runtime.unavailable', 'runtime.updated', 'ping.replied']);
+for (const event of ['desktop.shared.connect.start', 'desktop.shared.unavailable', 'desktop.shared.thread.unavailable']) repeatedEvents.add(event);
 export const hostReference = hostId => createHash('sha256').update(hostId).digest('hex').slice(0, 12);
 
 export function safeDiagnosticDetails(details = {}) {
