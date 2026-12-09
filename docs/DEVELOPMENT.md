@@ -60,6 +60,8 @@ npm run package:windows -- --config .private/client-defaults.json
 
 PowerShell 使用 `$env:POCKET_ZIG = 'C:\Tools\zig\zig.exe'`。输出带版本号的单文件 EXE 和便携 ZIP，运行依赖官方 Codex 和 WebView2 Runtime。
 
+`0.9.22.2` 本地测试包通过所选官方 CLI 的 `app-server proxy` 尝试连接同一 `CODEX_HOME` 下已运行的共享服务。只有 `thread/loaded/list` 包含原对话，且加入后返回同一对话 ID，才通过它发送、停止或修改设置；旧版桌面 IPC 仍作为兼容路径。连接器不为此启动共享服务，也不重启桌面。共享对话与连接器独立创建的对话分开记录，关闭代理客户端不会关闭桌面的服务。Windows 原生连接与客户原场景仍待验收，见 [修复与验证记录](patch-0.9.22.2.md)。
+
 ## 测试
 
 ```sh
@@ -95,7 +97,7 @@ macOS 连接器第二步提供「打开 Codex（跨端同步）」。入口使�
 - 连接器返回 `verified: true`；原生读取找不到目标，普通与归档列表均无目标，其他对话不受影响。
 - 归档时桌面收到 `thread/archived`，目标仅出现在归档列表；电脑端发起的归档也同步到安卓列表。
 
-`SharedDesktopManagementTest` 通过 `isolatedSharedDesktop` 仪器参数接收一次性隔离对话及配对资料，通过 `adb reverse` 连接本机中继。只有隔离夹具才能运行此删除测试。默认的私有 stdio 连接不会自动切换；Windows 不使用此 Unix 套接字路径，也不应据此宣称已修复占用时的删除。
+`SharedDesktopManagementTest` 通过 `isolatedSharedDesktop` 仪器参数接收一次性隔离对话及配对资料，通过 `adb reverse` 连接本机中继。只有隔离夹具才能运行此删除测试。默认的私有 stdio 连接不会自动切换；Windows 不直接使用此 Unix 套接字路径，`0.9.22.2` 为管理请求增加了官方 CLI 代理入口，但尚未用真实 Windows 验证占用时的删除，不应据此宣称该场景已修复。
 
 ## 目录
 
