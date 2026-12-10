@@ -13,11 +13,12 @@ import { CodexInstallation } from './codex-installation.mjs';
 import { DesktopSharing } from './desktop-sharing.mjs';
 import { RelayProfiles } from './relay-profiles.mjs';
 import { ConnectorRuntime } from './connector-runtime.mjs';
-import { UpdateManager, loadUpdateConfig } from './updates.mjs';
+import { UpdateManager, loadUpdateConfig, revealUpdate } from './updates.mjs';
+import { collectConnectionDiagnostics, saveConnectionDiagnostics, safeDiagnosticDetails } from './connection-diagnostics.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const hashScript = html => createHash('sha256').update(html.match(/<script>([\s\S]*?)<\/script>/)[1]).digest('base64');
-export async function startConnector({ paths = connectorPaths(), defaults, port = 43786, managerPort = 43787, root = ROOT, request, status = companionStatus, runtime = new ConnectorRuntime(), installation = new CodexInstallation(paths.state), desktopSharing = new DesktopSharing(installation), updates = new UpdateManager({ config:loadUpdateConfig(root), directory:resolve(paths.state,'updates') }), onShutdown } = {}) {
+export async function startConnector({ paths = connectorPaths(), defaults, port = 43786, managerPort = 43787, root = ROOT, request, status = companionStatus, runtime = new ConnectorRuntime(), installation = new CodexInstallation(paths.state), desktopSharing = new DesktopSharing(installation), updates = new UpdateManager({ config:loadUpdateConfig(root), directory:resolve(paths.state,'updates') }), revealDiagnostics = revealUpdate, onShutdown } = {}) {
   const profiles = new RelayProfiles(paths, defaults);
   const enrollments=new Map(), accounts=new Map();
   const enrollment = () => { const key=profiles.paths().state; if(!enrollments.has(key))enrollments.set(key,new Enrollment({ paths:profiles.paths(), defaults:profiles.defaults(), pairingOnly:!profiles.info().builtin, ...(request ? { request } : {}) }));return enrollments.get(key); };
@@ -31,6 +32,12 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
   const token = secret();
   const mode=()=>existsSync(paths.setup)&&readJson(paths.setup).mode==='lan'?'lan':'cloud';
   const activePaths=()=>mode()==='lan'?connectorPaths(resolve(paths.state,'lan')):profiles.paths();
+  const diagnosticReport = async (directory = activePaths().state) => {
+    const report = await collectConnectionDiagnostics(directory), detected = installation.state();
+    report.installation = { detected: !!detected.detected, verified: !!detected.verified,
+      startupIssue: detected.startupIssue ? safeDiagnosticDetails(detected.startupIssue) : null };
+    return report;
+  };
   const currentPort = config => runtime.port(config) ?? managerPort;
   const currentStatus = config => status(config, currentPort(config));
   const managerRequest = async (path, body) => {
@@ -69,6 +76,9 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         return res.end(JSON.stringify(await managerRequest('/api/pairing')));
       }
       if (req.method === 'GET' && url.pathname === '/api/diagnostics') return res.end(JSON.stringify(await diagnose({ paths:activePaths(), defaults: profiles.defaults(), managerPort, status:currentStatus, ...(request ? { request } : {}) })));
+      if (req.method === 'GET' && url.pathname === '/api/diagnostics/export') {
+        return res.end(JSON.stringify(await diagnosticReport()));
+      }
       if (req.method === 'GET' && url.pathname === '/api/bindings') {
         if(mode()==='lan')return res.end(JSON.stringify({mode:'lan',accounts:[]}));
         return res.end(JSON.stringify({mode:'cloud',service:profiles.info().builtin?'默认公网服务':profiles.info().relay,...await enrollment().bindings()}));
@@ -78,6 +88,12 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       let text = ''; for await (const part of req) { text += part; if (Buffer.byteLength(text) > 32768) throw new Error('输入内容过长'); }
       const body = JSON.parse(text || '{}');
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('输入内容无效');
+      if (url.pathname === '/api/diagnostics/save') {
+        const directory = activePaths().state, report = await diagnosticReport(directory);
+        const path = await saveConnectionDiagnostics(directory, report);
+        let revealed = false; try { await revealDiagnostics(path); revealed = true; } catch {}
+        return res.end(JSON.stringify({ path, revealed, entries: report.entries.length, readIssues: report.readIssues.length }));
+      }
       if (url.pathname === '/api/updates/automatic') return res.end(JSON.stringify(await updates.checkAutomatically()));
       if (url.pathname === '/api/updates/decision') { if(typeof body.accept!=='boolean')throw Error('请选择是否更新'); return res.end(JSON.stringify(updates.decide(body.accept))); }
       if (url.pathname === '/api/updates/check') return res.end(JSON.stringify(await updates.check()));
@@ -101,7 +117,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       if (url.pathname === '/api/connect') {
         if (mode() === 'cloud') await prepareCloud();
         else { const prepared=prepareLan(paths.state); if(prepared.pairingChanged){lanPairingChanged=true;await runtime.stop();} }
-        return res.end(JSON.stringify(await runtime.connect(activePaths(), {binary:installation.binary()})));
+        return res.end(JSON.stringify(await runtime.connect(activePaths(), installation.launchOptions?.() ?? {binary:installation.binary()})));
       }
       if (url.pathname === '/api/codex/open-shared') return res.end(JSON.stringify(await desktopSharing.open()));
       if(url.pathname === '/api/codex/pick') return res.end(JSON.stringify(await installation.pick()));

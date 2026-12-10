@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { createHash } from 'node:crypto';
+import { lstat, open, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { PRODUCT_VERSION, BUILD_NUMBER } from './version.mjs';
 
 // This is intentionally a closed vocabulary. Error messages, stderr, paths,
@@ -22,7 +23,7 @@ const events = new Set([
   'ping.replied', 'frame.rejected', 'chat.snapshot',
 ]);
 const codes = new Set([
-  'UNKNOWN', 'ENOENT', 'EACCES', 'EPERM', 'ENOEXEC', 'EINVAL', 'EIO', 'EMFILE', 'ENFILE', 'ENOMEM',
+  'UNKNOWN', 'ENOENT', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM', 'ENOEXEC', 'EINVAL', 'EIO', 'EMFILE', 'ENFILE', 'ENOMEM',
   'EPIPE', 'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT',
   'EHOSTUNREACH', 'ENETUNREACH', 'ENETDOWN', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END',
   'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'DEPTH_ZERO_SELF_SIGNED_CERT',
@@ -73,6 +74,67 @@ export function diagnosticError(error) {
 }
 export function clientDiagnosticInfo() {
   return { clientVersion: PRODUCT_VERSION, clientBuild: BUILD_NUMBER, platform: process.platform, arch: process.arch, nodeMajor: Number(process.versions.node.split('.')[0]) };
+}
+
+function exportEntry(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row) || !events.has(row.event)) return null;
+  if (typeof row.at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(row.at)
+    || !Number.isFinite(Date.parse(row.at)) || new Date(row.at).toISOString() !== row.at) return null;
+  const safe = { at: row.at, event: row.event, ...safeDiagnosticDetails(row) };
+  if (['desktop', 'relay', 'connector'].includes(row.component)) safe.component = row.component;
+  if (safeDiagnosticDetails({ clientVersion: row.version }).clientVersion) safe.version = row.version;
+  if (Number.isSafeInteger(row.build) && row.build >= 0) safe.build = row.build;
+  if (typeof row.hostRef === 'string' && /^[a-f0-9]{12}$/.test(row.hostRef)) safe.hostRef = row.hostRef;
+  return safe;
+}
+
+// Export only the two bounded diagnostic logs. Reapply the vocabulary even to
+// locally edited files; never include raw lines, error messages or config files.
+export async function collectConnectionDiagnostics(directory) {
+  const entries = [], readIssues = [], limit = 256 * 1024;
+  for (const [file, suffix] of [['previous', '.previous'], ['current', '']]) {
+    let handle;
+    try {
+      const path = resolve(directory, 'connection-diagnostics.jsonl' + suffix);
+      if (!(await lstat(path)).isFile()) { readIssues.push({ file, code: 'EINVAL' }); continue; }
+      handle = await open(path, 'r');
+      const info = await handle.stat();
+      if (!info.isFile()) { readIssues.push({ file, code: 'EINVAL' }); continue; }
+      const offset = Math.max(0, info.size - limit), buffer = Buffer.alloc(Math.min(info.size, limit));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+      let content = buffer.toString('utf8', 0, bytesRead);
+      if (offset) {
+        const firstNewline = content.indexOf('\n');
+        content = firstNewline < 0 ? '' : content.slice(firstNewline + 1);
+        readIssues.push({ file, code: 'TRUNCATED' });
+      }
+      let invalid = 0;
+      for (const line of content.split('\n')) {
+        if (!line.trim()) continue;
+        let row;
+        try { row = exportEntry(JSON.parse(line)); } catch {}
+        if (row) entries.push(row); else invalid++;
+      }
+      if (invalid) readIssues.push({ file, code: 'INVALID_RECORD', count: invalid });
+    } catch (error) {
+      if (error.code !== 'ENOENT') readIssues.push({ file, ...diagnosticError(error) });
+    } finally { await handle?.close().catch(() => {}); }
+  }
+  entries.sort((a, b) => a.at.localeCompare(b.at));
+  return { format: 'codex-pocket-connection-diagnostics', schemaVersion: 1,
+    exportedAt: new Date().toISOString(), client: clientDiagnosticInfo(), entries, readIssues };
+}
+
+export async function saveConnectionDiagnostics(directory, report) {
+  const target = resolve(directory, 'diagnostics');
+  const file = resolve(target, `connection-diagnostics-${PRODUCT_VERSION}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
+  const content = JSON.stringify(report, null, 2) + '\n';
+  try {
+    await mkdir(target, { recursive: true, mode: 0o700 });
+    await writeFile(file, content, { mode: 0o600, flag: 'wx' });
+    if (await readFile(file, 'utf8') !== content) throw new Error('诊断文件读取校验失败');
+    return file;
+  } catch { throw new Error('无法保存连接诊断，请检查连接器状态目录是否可写，或在浏览器中打开连接器后下载诊断。'); }
 }
 
 export function parseClientDiagnostic(frame, bytes) {

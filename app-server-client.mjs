@@ -2,19 +2,21 @@ import { PRODUCT_VERSION } from './version.mjs';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import net from 'node:net';
+import { existsSync } from 'node:fs';
 import WebSocket from 'ws';
 import { diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
 
 export { resolveCodexCLI as findCodexCLI } from './codex-installation.mjs';
-import { resolveCodexCLI as findCodexCLI } from './codex-installation.mjs';
+import { codexCandidates, validateCodexCLI, codexLaunchError, preferredLaunchError } from './codex-installation.mjs';
 const startupMethods = new Set(['initialize', 'model/list', 'thread/list', 'project/list']);
 const mutatingRequest = method => /^(turn\/|review\/start|thread\/(start|archive|unarchive|delete|name\/set|settings\/update)|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method);
 
 // JSON-RPC over a private process, the official stdio proxy, or a local socket.
 export class AppServerClient extends EventEmitter {
-  constructor({ binary, env = process.env, cwd = process.cwd(), timeoutMs = 20000, spawnProcess = spawn, controlSocket, proxy = false } = {}) {
-    super(); Object.assign(this, { binary, env, cwd, timeoutMs, spawnProcess, controlSocket, proxy });
+  constructor({ binary, binaryCandidates, checkBinary, onBinaryReady, onBinaryFailure, platform = process.platform, env = process.env, cwd = process.cwd(), timeoutMs = 20000, spawnProcess = spawn, controlSocket, proxy = false } = {}) {
+    super(); Object.assign(this, { binary, binaryCandidates, checkBinary, onBinaryReady, onBinaryFailure, platform, env, cwd, timeoutMs, spawnProcess, controlSocket, proxy });
     this.pending = new Map(); this.serial = 0; this.child = null; this.socket = null; this.connecting = null; this.closing = null;
+    this.generation = 0;
   }
   diagnostic(event, details = {}) { this.emit('diagnostic', { event, details: safeDiagnosticDetails(details) }); }
   async connect() {
@@ -26,16 +28,53 @@ export class AppServerClient extends EventEmitter {
     if (this.controlSocket) return this.startSocket();
     if (this.child) return;
     if (this.closing) await this.closeAndWait();
+    const generation = this.generation;
+    const current = () => { if (generation !== this.generation) throw new Error('Codex 连接已取消。'); };
     const env = { ...this.env };
     for (const key of ['CODEX_THREAD_ID', 'CODEX_DESKTOP_CONTEXT_THREAD_ID', 'CODEX_APP_TOOLS_PIPE_PATH']) delete env[key];
-    let binary, child;
-    try { binary = this.binary ?? findCodexCLI({env:this.env}); }
+    let candidates;
+    try {
+      candidates = this.binaryCandidates ? (typeof this.binaryCandidates === 'function' ? this.binaryCandidates() : this.binaryCandidates)
+        : this.binary ? [this.binary] : codexCandidates({ env:this.env, platform:this.platform }).filter(existsSync);
+    }
     catch (error) { this.diagnostic('appserver.discovery.failed', { ...diagnosticError(error), stage: 'discovery' }); throw error; }
+    const failures = [];
+    const check = this.checkBinary ?? ((!this.binary || this.binaryCandidates) ? validateCodexCLI : null);
+    for (const [index, binary] of [...new Set(candidates)].entries()) {
+      current();
+      if (check) {
+        try { await check(binary, { env, cwd:this.cwd, timeoutMs:Math.min(this.timeoutMs, 5000) }); }
+        catch (error) {
+          current();
+          failures.push(codexLaunchError(error, this.platform));
+          this.diagnostic('appserver.discovery.failed', { ...diagnosticError(failures.at(-1)), attempt:index+1 });
+          continue;
+        }
+        current();
+      }
+      try {
+        await this.startProcess(binary, env, index+1); current();
+        this.onBinaryReady?.(binary); return;
+      } catch (error) {
+        // Only a child that never started may be replaced. Initialization,
+        // business requests, and existing conversation writers are not retried.
+        if (error.stage !== 'spawn') throw error;
+        current();
+        if (this.child || this.closing) throw error;
+        failures.push(error);
+      }
+    }
+    const error = preferredLaunchError(failures, this.platform);
+    if (!failures.length) this.diagnostic('appserver.discovery.failed', diagnosticError(error));
+    this.onBinaryFailure?.(error); throw error;
+  }
+  async startProcess(binary, env, attempt) {
+    let child;
     const transport = this.proxy ? 'shared-proxy' : 'stdio';
-    this.diagnostic('appserver.spawn', { stage: 'spawn', transport });
+    this.diagnostic('appserver.spawn', { stage: 'spawn', transport, attempt });
     // Proxy only attaches to an existing daemon. It never starts or restarts it.
     try { child = this.spawnProcess(binary, this.proxy ? ['app-server', 'proxy'] : ['app-server'], { env, cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
-    catch (error) { this.diagnostic('appserver.spawn.failed', { ...diagnosticError(error), stage: 'spawn' }); throw error; }
+    catch (error) { this.diagnostic('appserver.spawn.failed', { ...diagnosticError(error), stage: 'spawn', attempt }); throw codexLaunchError(error, this.platform, 'spawn'); }
     this.child = child; let fragments = [], bufferedBytes = 0;
     const ended = (message, event, details) => {
       if (this.child !== child) return;
@@ -43,9 +82,12 @@ export class AppServerClient extends EventEmitter {
       this.child = null;
       const error = Object.assign(new Error(message), safeDiagnosticDetails(details));
       for (const waiter of this.pending.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error(message), { ...safeDiagnosticDetails(details), uncertain: mutatingRequest(waiter.method) })); }
-      this.pending.clear(); this.emit('disconnect', error);
+      this.pending.clear();
+      // A failed candidate never established a connection. Its replacement is
+      // still part of this startup attempt, including for the shared proxy.
+      if (details.stage !== 'spawn') this.emit('disconnect', error);
     };
-    child.on('error', error => ended('Codex 运行程序启动失败，请检查安装。', 'appserver.spawn.failed', { ...diagnosticError(error), stage: 'spawn' }));
+    child.on('error', error => ended(codexLaunchError(error, this.platform).message, 'appserver.spawn.failed', { ...diagnosticError(error), stage: child.pid ? 'stdio' : 'spawn', attempt }));
     child.on('exit', (exitCode, signal) => ended('Codex 服务已退出，点击重新连接。', 'appserver.exit', { code: 'PROCESS_EXIT', exitCode, signal, stage: 'stdio' }));
     child.stdin.on('error', error => ended('Codex 服务连接已关闭。', 'appserver.stdin.error', { ...diagnosticError(error), stage: 'stdio' }));
     // stderr can contain provider configuration; never forward it to the UI.
@@ -69,7 +111,7 @@ export class AppServerClient extends EventEmitter {
         } catch { ended('Codex 返回了无效的数据。', 'appserver.protocol.error', { code: 'INVALID_JSON', stage: 'protocol' }); child.kill(); return; }
       }
     });
-    try { await this.initialize(); } catch (error) { this.close(); throw error; }
+    try { await this.initialize(); } catch (error) { if (this.child === child) this.close(); throw error; }
   }
   async startSocket() {
     if (this.socket?.readyState === WebSocket.OPEN) return;
@@ -159,6 +201,7 @@ export class AppServerClient extends EventEmitter {
     } finally { clearTimeout(timer); clearTimeout(hardTimer); }
   }
   close() {
+    this.generation++;
     const socket = this.socket; this.socket = null; socket?.terminate();
     const child = this.child; if (!child && !socket) return;
     this.child = null;
