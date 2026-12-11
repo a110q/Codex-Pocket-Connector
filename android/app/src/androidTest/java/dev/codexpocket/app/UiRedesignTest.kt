@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
@@ -42,17 +43,20 @@ class UiRedesignTest {
     private lateinit var peer:UiPeer
     private lateinit var model:PocketModel
     private var testFontScale by mutableFloatStateOf(1f)
+    private var testAccount by mutableStateOf<AccountModel?>(null)
     @Before fun setup(){
         backup=SecureStore(context).load();peer=UiPeer()
         SecureStore(context).save(JSONObject().put("profile",peer.profile).put("appearance","light"))
         compose.runOnUiThread{
             compose.activity.enableEdgeToEdge()
+            // Match MainActivity's manifest so Compose receives keyboard insets, not a panned test window.
+            compose.activity.window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             model=PocketModel(context);model.start()
         }
         compose.setContent{
             val density=androidx.compose.ui.platform.LocalDensity.current
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density,testFontScale)){
-                PocketTheme(model.appearance){PocketApp(model,{},null,{})}
+                PocketTheme(model.appearance){PocketApp(model,{},null,{},account=testAccount)}
             }
         }
         until{model.connected&&model.projects.size==3}
@@ -60,6 +64,16 @@ class UiRedesignTest {
     @After fun cleanup(){try{compose.runOnUiThread{model.stop()}}finally{try{peer.close()}finally{SecureStore(context).save(backup)}}}
     private fun until(timeout:Long=10000,condition:()->Boolean){compose.waitUntil(timeout){var result=false;compose.runOnUiThread{result=condition()};result}}
     private fun chat(){compose.runOnUiThread{model.openThread(peer.threads.getJSONObject(0))};until{!model.loadingThread&&model.selected!=null};compose.waitForIdle()}
+    private fun assertTextFullyAboveKeyboard(text:String,viewportBottom:Int){
+        val coordinates=compose.onNodeWithText(text,useUnmergedTree=true).assertIsDisplayed().fetchSemanticsNode().layoutInfo.coordinates
+        // boundsInWindow alone is clipped by the scrolling viewport, so a partly hidden
+        // second line can appear to pass. Compare the full measured height as well.
+        val top=coordinates.localToWindow(Offset.Zero).y
+        val bottom=coordinates.localToWindow(Offset(0f,coordinates.size.height.toFloat())).y
+        val visible=coordinates.boundsInWindow()
+        Assert.assertTrue("Entire text must remain readable: $text, full=$top..$bottom, visible=$visible, keyboard=$viewportBottom",
+            top>=visible.top-.5f&&bottom<=visible.bottom+.5f&&bottom<=viewportBottom)
+    }
     private fun shot(name:String){
         compose.waitForIdle();Thread.sleep(400)
         val values=ContentValues().apply{put(MediaStore.Images.Media.DISPLAY_NAME,"$name-${System.currentTimeMillis()}.png");put(MediaStore.Images.Media.MIME_TYPE,"image/png");put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/CodexPocket-${BuildConfig.VERSION_NAME}");put(MediaStore.Images.Media.IS_PENDING,1)}
@@ -133,12 +147,96 @@ class UiRedesignTest {
         compose.onNodeWithContentDescription("展开搜索").performClick()
         compose.onNodeWithContentDescription("搜索项目或对话").performTextInput("没有匹配")
         compose.onNodeWithText("没有找到相关对话").assertIsDisplayed()
+        compose.onNodeWithText("换个关键词或筛选试试。").assertIsDisplayed()
+        shot("search-empty-keyboard")
+        val ime=ViewCompat.getRootWindowInsets(compose.activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        Assert.assertTrue("Search keyboard should be visible",ime>0)
+        val viewportBottom=compose.activity.window.decorView.height-ime
+        assertTextFullyAboveKeyboard("没有找到相关对话",viewportBottom)
+        assertTextFullyAboveKeyboard("换个关键词或筛选试试。",viewportBottom)
         compose.onNodeWithContentDescription("清空搜索").performClick()
         compose.onNodeWithContentDescription("收起搜索").performClick()
         compose.onNodeWithContentDescription("筛选全部对话").performClick()
         compose.onNodeWithText("图片预览优化").assertIsDisplayed()
         compose.runOnUiThread{model.updateAppearance("dark")}
         shot("redesign-workspace-dark")
+    }
+    @Test fun largeTextSearchKeepsFeedbackAndFiltersAboveTheKeyboard(){
+        compose.runOnUiThread{testFontScale=1.5f}
+        compose.onNodeWithContentDescription("展开搜索").performClick()
+        compose.onNodeWithContentDescription("搜索项目或对话").performTextInput("没有匹配")
+        compose.onNodeWithText("没有找到相关对话").assertIsDisplayed()
+        compose.onNodeWithText("换个关键词或筛选试试。").assertIsDisplayed()
+        // The system IME animation finishes independently of Compose idleness.
+        // Keep the real-keyboard assertions below; wait for its actual insets.
+        until{ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom?.let{it>0}==true}
+        val ime=ViewCompat.getRootWindowInsets(compose.activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        Assert.assertTrue("Search keyboard must be visible",ime>0)
+        val viewportBottom=compose.activity.window.decorView.height-ime
+        shot("large-text-search-keyboard")
+        for(label in listOf("筛选全部对话","筛选运行中对话","筛选待我处理对话")){
+            val bounds=compose.onNodeWithContentDescription(label).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow()
+            Assert.assertTrue("Filter must remain tappable above IME: $label $bounds",bounds.height>=48*context.resources.displayMetrics.density&&bounds.bottom<=viewportBottom)
+        }
+        for(label in listOf("全部","运行中","待我处理")){
+            compose.onNodeWithText(label,useUnmergedTree=true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult){action->
+                val layouts=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                Assert.assertTrue(action(layouts))
+                Assert.assertEquals("Filter label should fit at 1.5x font: $label",1,layouts.single().lineCount)
+                val layout=layouts.single()
+                Assert.assertFalse("Filter label must not overflow: $label, size=${layout.size}, text=${layout.multiParagraph.width}x${layout.multiParagraph.height}, widthOverflow=${layout.didOverflowWidth}, heightOverflow=${layout.didOverflowHeight}",layout.hasVisualOverflow)
+            }
+        }
+        assertTextFullyAboveKeyboard("没有找到相关对话",viewportBottom)
+        assertTextFullyAboveKeyboard("换个关键词或筛选试试。",viewportBottom)
+        compose.onNodeWithContentDescription("收起搜索").performClick()
+        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+    }
+    @Test fun projectNameSearchFindsTheSameTasksInWorkspaceAndActivity(){
+        peer.projects.getJSONObject(0).put("title","商城")
+        peer.threads.getJSONObject(0).put("title","修复支付")
+        peer.threads.getJSONObject(1).put("title","等待核对账单").put("status","waitingForApproval")
+        peer.threads.getJSONObject(2).put("projectId",JSONObject.NULL).put("title","商城独立任务").put("status","waitingForUserInput")
+        compose.runOnUiThread{model.refresh()}
+        until{model.projects.first().label()=="商城"&&model.threads.first().label()=="修复支付"}
+        compose.onNodeWithContentDescription("展开搜索").performClick()
+        compose.onNodeWithContentDescription("搜索项目或对话").performTextInput(" 商城 ")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("修复支付").assertIsDisplayed()
+        compose.onNodeWithContentDescription("筛选运行中对话").assertTextContains("1").performClick()
+        compose.onNodeWithText("修复支付").assertIsDisplayed()
+        compose.onNodeWithContentDescription("筛选待我处理对话").assertTextContains("2").performClick()
+        compose.onNodeWithText("等待核对账单").assertIsDisplayed()
+        compose.onNodeWithTag("workspace-list-PENDING").performScrollToNode(hasText("商城独立任务"))
+        compose.onNodeWithText("商城独立任务").assertIsDisplayed()
+        compose.onNodeWithContentDescription("工作空间选项").performClick()
+        compose.onNodeWithText("任务动态",substring=false).performClick()
+        compose.onNodeWithContentDescription("展开搜索").performClick()
+        compose.onNodeWithContentDescription("搜索项目或对话").performTextInput("商城")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("修复支付").assertIsDisplayed()
+        compose.onNodeWithText("等待核对账单").assertIsDisplayed()
+        compose.onNodeWithText("商城独立任务").assertIsDisplayed()
+        compose.onNodeWithContentDescription("筛选运行中对话").assertTextContains("1").performClick()
+        compose.onNodeWithText("修复支付").assertIsDisplayed()
+        compose.onNodeWithText("等待核对账单").assertDoesNotExist()
+        compose.onNodeWithContentDescription("筛选待我处理对话").assertTextContains("2").performClick()
+        compose.onNodeWithText("等待核对账单").assertIsDisplayed()
+        compose.onNodeWithText("商城独立任务").assertIsDisplayed()
+        shot("project-search-task-activity")
+        compose.onNodeWithContentDescription("搜索项目或对话").performTextReplacement("没有匹配")
+        compose.onNodeWithText("没有找到相关对话").assertIsDisplayed()
+        compose.onNodeWithContentDescription("筛选待我处理对话").assertTextContains("0")
+        Assert.assertNull(model.selected)
+        Assert.assertFalse(peer.calls.any{it.optString("action")=="message.send"})
+    }
+    @Test fun projectSearchNeverMatchesAnUnrelatedHostOrStandaloneThreadByProject(){
+        val project=JSONObject().put("projectId","legacy").put("canonicalProjectId","current").put("hostId","local").put("title","商城")
+        val thread=JSONObject().put("projectId","current").put("hostId","local").put("title","修复支付")
+        Assert.assertTrue(matchesWorkspaceSearch(thread,listOf(project)," 商城 "))
+        Assert.assertFalse(matchesWorkspaceSearch(JSONObject(thread.toString()).put("hostId","remote"),listOf(project),"商城"))
+        Assert.assertFalse(matchesWorkspaceSearch(JSONObject(thread.toString()).put("projectId",JSONObject.NULL),listOf(project),"商城"))
+        Assert.assertTrue(matchesWorkspaceSearch(JSONObject(thread.toString()).put("projectId",JSONObject.NULL),listOf(project),"支付"))
     }
     @Test fun pendingWorkspaceLocatesMatchingLiveRequestAndKeepsTheFilterOnBack(){
         fun approval(id:String,command:String)=JSONObject().put("id",id).put("method","item/commandExecution/requestApproval")
@@ -203,6 +301,7 @@ class UiRedesignTest {
         compose.onNodeWithText("交付与修改").assertIsDisplayed()
         compose.onNodeWithText("最近一轮 · 修改 1 个文件").assertDoesNotExist()
         compose.onNodeWithContentDescription("展开交付与修改").performClick()
+        shot("expanded-deliverables-before-check")
         compose.onNodeWithText("最近一轮 · 修改 1 个文件").assertIsDisplayed()
         compose.onNodeWithText("app/login.kt").assertIsDisplayed()
         compose.onNodeWithText("+2").assertIsDisplayed();compose.onNodeWithText("−1").assertIsDisplayed()
@@ -230,6 +329,52 @@ class UiRedesignTest {
         peer.publish();compose.waitForIdle()
         compose.onNodeWithContentDescription("收起交付与修改").performClick()
         compose.onNodeWithContentDescription("预览文件 验收说明.md").assertDoesNotExist()
+    }
+    @Test fun codeReadingChoicesAndPositionSurviveLiveChatUpdates(){
+        peer.reference=true;peer.active=true
+        while(peer.messages.length()>0)peer.messages.remove(0)
+        val code=(1..32).joinToString("\n",postfix="\n"){"    val item$it = \"第 $it 行\""}
+        val reply=JSONObject().put("id","code-reply").put("turnId","ui-turn").put("key","ui-turn:code-reply").put("role","assistant").put("text","下面是连接状态的处理代码。\n\n```kotlin\n$code").put("textComplete",true)
+        peer.messages.put(reply)
+        chat()
+        val list=compose.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(0)
+        shot("code-collapsed-light")
+        list.performScrollToNode(hasTestTag("code-expand-0"))
+        compose.onNodeWithTag("code-expand-0").performClick()
+        list.performScrollToNode(hasTestTag("code-wrap-0"))
+        compose.onNodeWithTag("code-wrap-0").performClick()
+        val before=compose.onNodeWithTag("code-block-0").fetchSemanticsNode().layoutInfo.coordinates.localToWindow(Offset.Zero).y
+        reply.put("text",reply.getString("text")+"    val appended = 33\n```\n\n末尾新增内容")
+        peer.publish()
+        until{model.snapshot!!.getJSONArray("messages").getJSONObject(0).getString("text").contains("末尾新增内容")}
+        compose.waitForIdle()
+        compose.onNodeWithTag("code-content-0").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"已展开"))
+        compose.onNodeWithTag("code-wrap-0").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"横向滚动"))
+        val after=compose.onNodeWithTag("code-block-0").fetchSemanticsNode().layoutInfo.coordinates.localToWindow(Offset.Zero).y
+        Assert.assertTrue("正在阅读代码时，流式回复不能拉走页面: $before -> $after",kotlin.math.abs(before-after)<2f)
+        shot("code-stream-reading-light")
+        compose.runOnUiThread{model.updateAppearance("dark")};shot("code-stream-reading-dark")
+        // A different conversation starts with its own code-reading choices.
+        compose.runOnUiThread{model.openThread(peer.threads.getJSONObject(1))}
+        until{!model.loadingThread&&model.snapshot!!.getJSONObject("thread").getString("id")=="ui-1"}
+        list.performScrollToNode(hasTestTag("code-wrap-0"))
+        compose.onNodeWithTag("code-wrap-0").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"自动换行"))
+        compose.onNodeWithTag("code-content-0").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"已收起"))
+    }
+    @Test fun downloadedMarkdownUsesTheSameCodeReadingActions(){
+        val document="# 文件里的代码\n\n```kotlin\n  val value = 42\n\n  println(value)\n```\n"
+        peer.updateMarkdownFile(document)
+        chat()
+        compose.onNodeWithContentDescription("展开交付与修改").performClick()
+        compose.onNodeWithContentDescription("预览文件 验收说明.md").performClick()
+        until{model.previewFile!=null&&!model.previewLoading}
+        Assert.assertEquals(document,model.previewFile!!.readText())
+        compose.onNodeWithTag("code-copy-0").assertIsDisplayed()
+        compose.onNodeWithTag("code-wrap-0").performClick()
+        compose.onNodeWithTag("code-wrap-0").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"横向滚动"))
+        compose.onNodeWithContentDescription("关闭预览").performClick()
+        compose.onNodeWithContentDescription("预览文件 验收说明.md").assertIsDisplayed()
     }
     @Test fun projectRemovalAndRenameAppearWithoutReenteringOrManualRefresh(){
         peer.projects.remove(2);peer.projects.getJSONObject(1).put("title","网站已改名")
@@ -303,6 +448,80 @@ class UiRedesignTest {
         compose.onNodeWithText("复制诊断").assertIsEnabled().performClick()
         compose.onNodeWithText("知道了").performClick()
         Assert.assertFalse(peer.calls.any{it.optString("action")=="message.send"})
+    }
+    @Test fun revokedDeviceOpensTheRealPairingEntryWithoutRetrying(){
+        chat();compose.runOnUiThread{model.draft="配对前保留的草稿"}
+        peer.closeLatest(4001)
+        until{model.connectionState==ConnectionState.REVOKED&&!model.connected}
+        compose.onNodeWithText("重新配对",substring=false).assertIsDisplayed().performClick()
+        compose.onNodeWithText("粘贴配对内容",substring=false).performScrollTo().performClick()
+        compose.onNodeWithText("连接你的电脑",substring=false).assertIsDisplayed()
+        compose.onNodeWithText("取消",substring=false).performClick()
+        Assert.assertEquals(1,peer.server.requestCount)
+        Assert.assertFalse(peer.calls.any{it.optString("action")=="message.send"})
+        compose.runOnUiThread{model.stop()}
+        val drafts=SecureStore(context).load().getJSONObject("drafts")
+        Assert.assertTrue(drafts.keys().asSequence().any{drafts.getString(it)=="配对前保留的草稿"})
+    }
+    @Test fun localAccessDenialShowsPairingHelpWithoutRequestingAPublicAccount(){
+        chat();peer.closeLatest(4003)
+        until{model.connectionState==ConnectionState.ACCESS_DENIED}
+        compose.onNodeWithText("检查登录").assertDoesNotExist()
+        compose.onNodeWithText("详情",substring=false).performClick()
+        compose.onNodeWithText("局域网和自建中继无需公网账号",substring=true).assertIsDisplayed()
+        compose.onNode(hasText("重新配对") and hasAnyAncestor(isDialog())).assertIsEnabled()
+        shot("recovery-device-authorization")
+    }
+    @Test fun publicAccountDenialRechecksTheAccountAndOpensSettings(){
+        val name="pocket-account${AccountApi.suffix(context,peer.profile)}.enc"
+        val store=SecureStore(context,name);val saved=store.load()
+        try{
+            store.save(JSONObject().put("token","isolated-ui-account-session").put("user",peer.accountUser))
+            compose.runOnUiThread{testAccount=AccountModel(context,AccountApi(peer.profile))}
+            chat();peer.closeLatest(4003)
+            until{model.connectionState==ConnectionState.ACCESS_DENIED}
+            compose.onNodeWithText("检查登录",substring=false).assertIsDisplayed().performClick()
+            until{peer.accountChecks>0&&testAccount?.verified==true}
+            compose.onNodeWithText("账号：隔离测试账号",substring=false).assertIsDisplayed()
+            Assert.assertEquals(0,peer.calls.count{it.optString("action")=="message.send"})
+        }finally{
+            compose.runOnUiThread{testAccount?.close();testAccount=null}
+            store.save(saved)
+        }
+    }
+    @Test fun incompatibleDesktopShowsUpdateHelpAndCanBeCheckedAgain(){
+        chat();peer.desktopEvent("desktop.incompatible")
+        until{model.connectionState==ConnectionState.INCOMPATIBLE}
+        compose.onNodeWithText("更新说明",substring=false).assertIsDisplayed().performClick()
+        compose.onNodeWithText("在电脑安装适合当前系统的新版 Codex Pocket 连接器",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("复制诊断").assertIsEnabled()
+        shot("recovery-desktop-update")
+        compose.onNodeWithText("重新检查",substring=false).performClick()
+        until{model.connected&&!model.loadingThread}
+        Assert.assertEquals(ConnectionState.READY,model.connectionState)
+        Assert.assertFalse(peer.calls.any{it.optString("action")=="message.send"})
+    }
+    @Test fun clockMismatchOpensSystemTimeSettingsAndPreservesTheDraft(){
+        chat();peer.clockSkew=true
+        compose.runOnUiThread{model.draft="校时后继续编辑";model.reconnectNow()}
+        until{model.connectionState==ConnectionState.CLOCK_SKEW}
+        compose.onNodeWithText("设置时间",substring=false).assertIsDisplayed().performClick()
+        compose.waitUntil(5000){instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()=="com.android.settings"}
+        // Open the actual settings screen without changing the user's clock preferences.
+        Assert.assertTrue(instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        compose.waitUntil(5000){instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()==context.packageName}
+        peer.clockSkew=false
+        compose.runOnUiThread{model.reconnectNow()};until{model.connected&&!model.loadingThread}
+        Assert.assertEquals("校时后继续编辑",model.draft)
+        Assert.assertFalse(peer.calls.any{it.optString("action")=="message.send"})
+    }
+    @Test fun workspaceOffersRecoveryBeforeOpeningAConversation(){
+        peer.offline();until{model.connectionState==ConnectionState.COMPUTER_OFFLINE}
+        compose.onNodeWithText("检查电脑",substring=false).assertIsDisplayed().performClick()
+        compose.onNodeWithText("检查电脑是否开机、联网",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("重新检查",substring=false).performClick()
+        until{model.connected}
+        Assert.assertNull(model.selected)
     }
     @Test fun projectsSearchCollapseAndCreateReachTheAuthenticatedPeer(){
         shot("01-workspace")
@@ -456,6 +675,7 @@ class UiRedesignTest {
         compose.onNodeWithContentDescription("关闭对话设置").performClick()
         compose.onNodeWithContentDescription("聊天输入框").performClick().performTextInput("大字号消息")
         compose.onNodeWithContentDescription("发送").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithContentDescription("打开模型与权限设置面板").assertIsDisplayed().assertIsEnabled()
         shot("large-text-keyboard")
         assertTitleClearsStatusBar("after closing settings and opening the keyboard")
         val decor=compose.activity.window.decorView
@@ -633,6 +853,10 @@ class UiRedesignTest {
         val textBounds=input.fetchSemanticsNode().boundsInRoot
         val imeBottom=ViewCompat.getRootWindowInsets(compose.activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.ime()).bottom
         Assert.assertTrue("The software keyboard must be visible",imeBottom>0)
+        val history=compose.onNodeWithTag("chat-history").fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow()
+        Assert.assertTrue("Keyboard mode must retain at least 120 dp of conversation: $history",history.height>=120*density-1)
+        compose.onNodeWithText("连接未就绪 · 操作待确认").assertIsDisplayed()
+
         Assert.assertTrue("Composer must retain a full touch row: $composer",composer.height>=48*density-1)
         // BasicTextField semantics exclude its 13 dp top and bottom padding.
         Assert.assertTrue("Input must retain a readable text line: $textBounds",textBounds.height>=22*density-1)
@@ -646,6 +870,12 @@ class UiRedesignTest {
         Assert.assertNotNull(model.pendingOperation)
         Assert.assertEquals("断线时仍可编辑草稿",model.draft)
         Assert.assertEquals(1,peer.calls.count{it.optString("action")=="message.send"})
+        val operationId=model.pendingOperation!!.getString("id")
+        compose.runOnUiThread{model.stop()}
+        val saved=SecureStore(context).load()
+        Assert.assertEquals(operationId,saved.getJSONObject("pending").getString("id"))
+        val drafts=saved.getJSONObject("drafts")
+        Assert.assertTrue(drafts.keys().asSequence().any{drafts.getString(it)=="断线时仍可编辑草稿"})
     }
     @Test fun webPreviewUsesTheRealTunnelAndCanCollapse(){
         chat();compose.runOnUiThread{model.openBrowser(peer.website.url("/").toString())}
@@ -716,6 +946,11 @@ class UiRedesignTest {
         private val sockets=CopyOnWriteArrayList<WebSocket>()
         private val channels=ConcurrentHashMap<WebSocket,String>()
         var ignoreMessages=false;var active=false
+        @Volatile var clockSkew=false
+        @Volatile var accountChecks=0
+        val accountUser=JSONObject().put("id","isolated-ui-user").put("username","隔离测试账号").put("role","user").put("accessState","active").put("expiresAt",1893456000000L)
+        fun closeLatest(code:Int){sockets.last().close(code,"Isolated recovery test")}
+        fun desktopEvent(type:String){sockets.forEach{socket->channels[socket]?.let{channel->send(socket,JSONObject().put("type","event").put("channel",channel).put("event",JSONObject().put("type",type)))}}}
         fun offline(){sockets.last().send(JSONObject().put("type","status").put("peerOnline",false).toString())}
         private val tcp=ConcurrentHashMap<String,Socket>()
         private val workers=Executors.newCachedThreadPool()
@@ -749,12 +984,12 @@ class UiRedesignTest {
             website.start()
             val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
             server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),false)
-            server.dispatcher=object:okhttp3.mockwebserver.Dispatcher(){override fun dispatch(request:RecordedRequest)=MockResponse().withWebSocketUpgrade(object:WebSocketListener(){
+            server.dispatcher=object:okhttp3.mockwebserver.Dispatcher(){override fun dispatch(request:RecordedRequest)=if(request.path=="/api/account/me"){accountChecks++;MockResponse().setBody(JSONObject().put("user",accountUser).put("hosts",JSONArray()).toString())}else MockResponse().withWebSocketUpgrade(object:WebSocketListener(){
                 override fun onOpen(webSocket:WebSocket,response:Response){sockets.add(webSocket);webSocket.send(JSONObject().put("type","status").put("peerOnline",true).toString())}
                 override fun onMessage(webSocket:WebSocket,text:String){
                     val payload=codec.decode(text);val channel=payload.getString("channel")
                     channels[webSocket]=channel
-                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("desktopReady",true));return}
+                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("desktopReady",!clockSkew).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL));return}
                     calls.add(payload)
                     if(ignoreMessages&&payload.optString("action")=="message.send")return
                     workers.execute{
@@ -773,6 +1008,10 @@ class UiRedesignTest {
                 val event=JSONObject().put("type","thread.updated").put("data",snapshot(id))
                 send(socket,JSONObject().put("type","event").put("channel",channel).put("event",event))
             }}
+        }
+        fun updateMarkdownFile(text:String){
+            val id="b".repeat(32);files[id]=text.toByteArray()
+            artifacts.objects().first{it.optString("id")==id}.put("size",files[id]!!.size)
         }
         private fun snapshot(id:String):JSONObject{
             val thread=JSONObject((threads.objects().firstOrNull{it.optString("id")==id}?:threads.getJSONObject(0)).toString()).put("id",id).put("settings",JSONObject(settings.toString())).put("cwd","/workspace/codex_android")

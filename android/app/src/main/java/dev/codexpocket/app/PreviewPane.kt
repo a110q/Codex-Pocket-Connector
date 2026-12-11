@@ -222,7 +222,7 @@ import org.json.JSONObject
         catch(e:Exception) { text="文件读取失败：${e.message}" }
     }
     Box(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)) {
-        if (name.endsWith(".md", true)) MarkdownText(text, onLink = onLink)
+        if (name.endsWith(".md", true)) key(file){MarkdownText(text, onLink = onLink)}
         else SelectionContainer { Text(text, Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 19.sp) }
     }
 }

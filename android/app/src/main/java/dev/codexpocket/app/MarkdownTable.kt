@@ -23,10 +23,13 @@ import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.Table
 import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.node.Document
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.IndentedCodeBlock
 
 sealed interface MarkdownPart {
     data class Prose(val content:Spanned):MarkdownPart
     data class Grid(val table:Table):MarkdownPart
+    data class Code(val text:String,val language:String):MarkdownPart
 }
 internal fun markdownParts(markwon:Markwon,text:String):List<MarkdownPart> = buildList {
     val document=markwon.parse(text)
@@ -35,8 +38,12 @@ internal fun markdownParts(markwon:Markwon,text:String):List<MarkdownPart> = bui
     var node=document.firstChild
     while(node!=null){
         val next=node.next
-        if(node is TableBlock){flush();Table.parse(markwon,node)?.let{add(MarkdownPart.Grid(it))}}
-        else{node.unlink();prose.appendChild(node)}
+        when(node){
+            is TableBlock->{flush();Table.parse(markwon,node)?.let{add(MarkdownPart.Grid(it))}}
+            is FencedCodeBlock->{flush();add(MarkdownPart.Code(node.literal,node.info.orEmpty().trim().takeWhile{!it.isWhitespace()}))}
+            is IndentedCodeBlock->{flush();add(MarkdownPart.Code(node.literal,""))}
+            else->{node.unlink();prose.appendChild(node)}
+        }
         node=next
     }
     flush()

@@ -39,7 +39,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
     }
 }
 
-@Composable fun MessageCard(message:JSONObject,onLink:(String)->Unit,onDetail:(String)->Unit={},onRelated:(JSONObject)->Unit={},imageSupport:MarkdownImageSupport?=null,images:@Composable ()->Unit={}){
+@Composable fun MessageCard(message:JSONObject,onLink:(String)->Unit,onDetail:(String)->Unit={},onRelated:(JSONObject)->Unit={},imageSupport:MarkdownImageSupport?=null,onCodeInteraction:()->Unit={},images:@Composable ()->Unit={}){
     val role=message.optString("role");val text=message.optString("text")
     val replies=remember(message){questionReplies(message)}
     val clipboard=LocalClipboard.current;val scope=rememberCoroutineScope()
@@ -90,7 +90,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
                     CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("复制",Modifier.size(14.dp))}
                 }
             }
-            MarkdownText(text,Modifier.fillMaxWidth(),imageSupport,onLink)
+            MarkdownText(text,Modifier.fillMaxWidth(),imageSupport,onCodeInteraction,onLink)
             if(!message.optBoolean("textComplete",true))TextButton(onClick={onDetail("text")}){Text("查看完整内容（${message.optInt("textLength")} 字符）",fontSize=12.sp)}
         }
     }

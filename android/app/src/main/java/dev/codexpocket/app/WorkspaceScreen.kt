@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -25,6 +27,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,9 +36,10 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun ConnectionBadge(model:PocketModel,compact:Boolean=false,onClick:()->Unit){
+@Composable fun ConnectionBadge(model:PocketModel,compact:Boolean=false,iconOnly:Boolean=false,onClick:()->Unit){
     var expanded by remember{mutableStateOf(false)}
-    Box(Modifier.heightIn(min=48.dp).clickable{expanded=true}.semantics{contentDescription="快速切换电脑";stateDescription=if(model.connected)"已连接"else model.status},contentAlignment=Alignment.Center){
+    if(iconOnly)PocketAction("电脑","快速切换电脑"){expanded=true}
+    else Box(Modifier.heightIn(min=48.dp).clickable{expanded=true}.semantics{contentDescription="快速切换电脑";stateDescription=if(model.connected)"已连接"else model.status},contentAlignment=Alignment.Center){
         Row(Modifier.widthIn(max=if(compact)148.dp else 260.dp).heightIn(min=48.dp).padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){
             Box(Modifier.size(6.dp).background(if(model.connected)pocketSuccess() else PocketPalette.muted,RoundedCornerShape(50)))
             Spacer(Modifier.width(7.dp))
@@ -93,20 +97,33 @@ private enum class WorkspaceFilter(val label:String){
     }
 }
 
+internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,query:String):Boolean {
+    val term=query.trim()
+    return term.isEmpty()||thread.label().contains(term,true)||projects.any{
+        it.label().contains(term,true)&&threadBelongsToProject(thread,it)
+    }
+}
+
 @Composable fun ThreadList(model:PocketModel,onNew:()->Unit,onProjectNew:(String)->Unit,activeOnly:Boolean=false,onCreate:()->Unit={},onOpenPending:(JSONObject)->Unit={model.openThread(it)}){
     val search=if(activeOnly)model.taskSearch else model.projectSearch
+    val query=search.trim()
+    val focus=LocalFocusManager.current
     fun updateSearch(v:String){if(activeOnly)model.taskSearch=v else model.projectSearch=v}
     var searching by rememberSaveable(activeOnly){mutableStateOf(search.isNotBlank())}
     val pager=key(model.showArchived){rememberPagerState(pageCount={WorkspaceFilter.entries.size})}
     val pagerScope=rememberCoroutineScope()
     val filter=WorkspaceFilter.entries[pager.currentPage]
     var menu by remember{mutableStateOf(false)}
+    val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
+    val compactSearch=keyboardOpen&&searching
+    val largeText=LocalDensity.current.fontScale>1.2f
+    fun closeSearch(){focus.clearFocus();searching=false;updateSearch("")}
     val allThreads=model.threads.filter{it.optBoolean("archived")==model.showArchived}.filter{!activeOnly||threadActivity(it).actionable}
-    fun matches(t:JSONObject)=t.label().contains(search,true)
+    fun matches(t:JSONObject)=matchesWorkspaceSearch(t,model.projects,query)
     Column(Modifier.fillMaxSize()){
-        Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
+        if(!compactSearch)Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
             Text(if(activeOnly)"运行、等待处理与出错的对话"else"${model.projects.size} 个项目 · ${allThreads.size} 个对话",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            PocketAction("搜索",if(searching)"收起搜索"else"展开搜索"){searching=!searching;if(!searching)updateSearch("")}
+            PocketAction("搜索",if(searching)"收起搜索"else"展开搜索"){if(searching)closeSearch()else searching=true}
             FilledTonalButton(onClick=onCreate,enabled=model.connected&&!model.busy&&model.pendingOperation==null,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=12.dp),modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="新建对话"}){
                 PocketIcon("新增",Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("新建",style=MaterialTheme.typography.labelLarge)
             }
@@ -121,43 +138,47 @@ private enum class WorkspaceFilter(val label:String){
         }
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp).pocketGlass(26.dp).padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
             WorkspaceFilter.entries.forEach{option->
-                val count=allThreads.count{option.matches(threadActivity(it))}
+                val count=allThreads.count{option.matches(threadActivity(it))&&matches(it)}
+                val countLabel=if(option!=WorkspaceFilter.ALL&&count==0&&!model.runtimeStatusAvailable)"—"else"$count"
                 val selection by animateColorAsState(if(filter==option)MaterialTheme.colorScheme.surface.copy(alpha=.92f)else Color.Transparent,animationSpec=spring(stiffness=500f),label="筛选玻璃选中态")
-                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(option.ordinal)}},color=selection,contentColor=if(filter==option)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,shape=RoundedCornerShape(22.dp),modifier=Modifier.weight(1f).heightIn(min=48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
-                    Column(horizontalAlignment=Alignment.CenterHorizontally){
+                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(option.ordinal)}},color=selection,contentColor=if(filter==option)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,shape=RoundedCornerShape(22.dp),modifier=Modifier.weight(if(largeText)option.label.length.toFloat()else 1f).heightIn(min=if(largeText)72.dp else 48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
+                    if(largeText)Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                        Text(option.label,Modifier.fillMaxWidth(),textAlign=TextAlign.Center,style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
+                        Text(countLabel,style=MaterialTheme.typography.bodySmall)
+                    }else Column(horizontalAlignment=Alignment.CenterHorizontally){
                         Row(Modifier.padding(horizontal=6.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            Text(option.label,style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
-                            Text(if(option!=WorkspaceFilter.ALL&&count==0&&!model.runtimeStatusAvailable)"—"else"$count",style=MaterialTheme.typography.bodySmall)
+                            Text(option.label,Modifier.weight(1f,false),style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
+                            Text(countLabel,style=MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
         }
         model.runtimeStatusNotice?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp).testTag("runtime-status-notice"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-        if(searching)TextField(search,::updateSearch,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=8.dp).heightIn(min=52.dp).semantics{contentDescription="搜索项目或对话"},placeholder={Text("搜索项目或对话",fontSize=14.sp)},leadingIcon={PocketIcon("搜索",Modifier.size(20.dp))},trailingIcon={if(search.isNotBlank())PocketAction("关闭","清空搜索"){updateSearch("")}},singleLine=true,shape=RoundedCornerShape(26.dp),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.80f),unfocusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.65f),focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
+        if(searching)TextField(search,::updateSearch,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=8.dp).heightIn(min=52.dp).semantics{contentDescription="搜索项目或对话"},placeholder={Text("搜索项目或对话",fontSize=14.sp)},leadingIcon={if(compactSearch)PocketAction("返回","收起搜索",onClick=::closeSearch)else PocketIcon("搜索",Modifier.size(20.dp))},trailingIcon={if(search.isNotBlank())PocketAction("关闭","清空搜索"){updateSearch("")}},singleLine=true,shape=RoundedCornerShape(26.dp),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.80f),unfocusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.65f),focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
         HorizontalPager(pager,modifier=Modifier.weight(1f).fillMaxWidth().testTag("workspace-pages"),verticalAlignment=Alignment.Top,key={WorkspaceFilter.entries[it].name}){page->
             val pageFilter=WorkspaceFilter.entries[page]
             val threads=allThreads.filter{pageFilter.matches(threadActivity(it))}
             val openThread:(JSONObject)->Unit=if(pageFilter==WorkspaceFilter.PENDING)onOpenPending else model::openThread
             val visible=model.projects.filter{p->
                 val children=threads.filter{threadBelongsToProject(it,p)}
-                (pageFilter==WorkspaceFilter.ALL||children.isNotEmpty())&&(search.isBlank()||p.label().contains(search,true)||children.any(::matches))
+                (pageFilter==WorkspaceFilter.ALL||children.isNotEmpty())&&(query.isEmpty()||p.label().contains(query,true)||children.any(::matches))
             }
             val standalone=threads.filter{thread->model.projects.none{threadBelongsToProject(thread,it)}}.filter(::matches)
             LazyColumn(Modifier.fillMaxSize().then(if(page==pager.currentPage)Modifier else Modifier.clearAndSetSemantics{}).testTag("workspace-list-${pageFilter.name}").navigationBarsPadding(),contentPadding=PaddingValues(start=12.dp,end=12.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 if(activeOnly){
                     val shown=threads.filter(::matches)
-                    if(shown.isEmpty())item{WorkspaceEmpty(pageFilter,search,true,model.runtimeStatusAvailable)}
+                    if(shown.isEmpty())item{WorkspaceEmpty(pageFilter,search,true,model.runtimeStatusAvailable,keyboardOpen)}
                     items(shown,key={it.optString("hostId")+it.optString("id")}){WorkspaceThread(it,model,false){openThread(it)}}
                 }else{
                     visible.forEach{project->
-                        val id=project.optString("projectId");val children=threads.filter{threadBelongsToProject(it,project)}
+                        val id=project.optString("projectId");val children=threads.filter{threadBelongsToProject(it,project)&&matches(it)}
                         val open=id !in model.collapsedProjects||search.isNotBlank()||pageFilter!=WorkspaceFilter.ALL
                         item(key="project:$id"){
                             ProjectHeading(project,children.size,children.count{threadActivity(it)==ThreadActivity.RUNNING},children.count{threadActivity(it).waiting},children.count(model::hasUnseenCompletion),open,model.connected,onToggle={model.collapsedProjects=if(id in model.collapsedProjects)model.collapsedProjects-id else model.collapsedProjects+id},onNew={onProjectNew(id)})
                         }
                         if(open){
-                            val shown=children.filter{project.label().contains(search,true)||matches(it)}
+                            val shown=children
                             if(shown.isEmpty())item{Text("暂无对话，从项目菜单新建",Modifier.padding(start=51.dp,top=8.dp,bottom=18.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                             items(shown,key={"project-chat:"+it.optString("hostId")+it.optString("id")}){WorkspaceThread(it,model,true){openThread(it)}}
                         }
@@ -167,20 +188,20 @@ private enum class WorkspaceFilter(val label:String){
                         item{Text("独立对话",Modifier.padding(horizontal=8.dp,vertical=8.dp),fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                         items(standalone,key={"independent:"+it.optString("hostId")+it.optString("id")}){WorkspaceThread(it,model,false){openThread(it)}}
                     }
-                    if(visible.isEmpty()&&standalone.isEmpty())item{WorkspaceEmpty(pageFilter,search,false,model.runtimeStatusAvailable)}
+                    if(visible.isEmpty()&&standalone.isEmpty())item{WorkspaceEmpty(pageFilter,search,false,model.runtimeStatusAvailable,keyboardOpen)}
                 }
             }
         }
     }
 }
 
-@Composable private fun WorkspaceEmpty(filter:WorkspaceFilter,search:String,activeOnly:Boolean,runtimeAvailable:Boolean){
+@Composable private fun WorkspaceEmpty(filter:WorkspaceFilter,search:String,activeOnly:Boolean,runtimeAvailable:Boolean,keyboardOpen:Boolean){
     if(search.isBlank()&&!runtimeAvailable&&(activeOnly||filter!=WorkspaceFilter.ALL)){
-        EmptyState("正在确认对话状态","状态同步后，运行中和等待处理的对话会显示在这里。")
+        EmptyState("正在确认对话状态","状态同步后，运行中和等待处理的对话会显示在这里。",compact=keyboardOpen)
         return
     }
     val title=when{search.isNotBlank()->"没有找到相关对话";filter==WorkspaceFilter.RUNNING->"暂无运行中的对话";filter==WorkspaceFilter.PENDING->"暂无需要你处理的对话";activeOnly->"暂无待处理任务";else->"你的工作空间"}
-    EmptyState(title,if(search.isNotBlank())"试试其他关键词，或切换筛选。"else if(filter==WorkspaceFilter.PENDING)"需要审批或回答的对话会自动显示在这里。"else if(filter!=WorkspaceFilter.ALL)"状态变化后会自动显示在这里。"else"连接电脑后，项目与对话会同步到这里。")
+    EmptyState(title,if(search.isNotBlank())"换个关键词或筛选试试。"else if(filter==WorkspaceFilter.PENDING)"需要审批或回答的对话会自动显示在这里。"else if(filter!=WorkspaceFilter.ALL)"状态变化后会自动显示在这里。"else"连接电脑后，项目与对话会同步到这里。",compact=keyboardOpen||search.isNotBlank())
 }
 
 @Composable private fun ProjectHeading(project:JSONObject,count:Int,running:Int,waiting:Int,completed:Int,open:Boolean,connected:Boolean,onToggle:()->Unit,onNew:()->Unit){

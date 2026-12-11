@@ -42,6 +42,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var pendingScannedPair=saved.optString("pendingScan").takeIf{it.isNotBlank()&&it!="null"}
     var status by mutableStateOf(if (profile == null) "尚未连接电脑" else "等待连接"); private set
     var connected by mutableStateOf(false); private set
+    var connectionState by mutableStateOf<ConnectionState?>(null); private set
     var runtimeAvailability by mutableStateOf("pending"); private set
     val runtimeStatusAvailable get() = connected && runtimeAvailability == "available"
     val runtimeStatusNotice get() = when {
@@ -182,11 +183,21 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     var historyError by mutableStateOf<String?>(null); private set
     private var historyRequest: Any? = null
     private fun resetHistoryRequest() { historyRequest=null;loadingHistory=false;historyError=null }
+    var supportsConversationSearch by mutableStateOf(false); private set
+    var chatSearch by mutableStateOf(ConversationSearchState()); private set
+    var locatedSearchResult by mutableStateOf<JSONObject?>(null); private set
+    var locatedSearchQuery by mutableStateOf(""); private set
+    var searchLocationRequest by mutableIntStateOf(0); private set
+    fun clearSearchLocation(){locatedSearchResult=null;locatedSearchQuery=""}
+    private fun resetChatSearch(){chatSearch.cancel();chatSearch=ConversationSearchState();clearSearchLocation()}
     var detailMessage by mutableStateOf<JSONObject?>(null); private set
     var detailChunks by mutableStateOf<List<String>>(emptyList()); private set
     var detailLoading by mutableStateOf(false); private set
     var detailDone by mutableStateOf(false); private set
     var detailError by mutableStateOf<String?>(null); private set
+    var detailSearchQuery by mutableStateOf(""); private set
+    var detailStartOffset by mutableIntStateOf(0); private set
+    var detailLocal by mutableStateOf(false); private set
     private var detailOffset = 0
     private var detailMode = "text"
     private var detailGeneration = 0
@@ -295,6 +306,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     fun stop() {
         closePreview();resetHistoryRequest()
+        chatSearch.cancel()
+        connectionState=null
         foreground = false; chatSyncRequest=null; reconnect?.let(handler::removeCallbacks); reconnect = null
         cacheWrite?.let(handler::removeCallbacks);cacheWrite=null
         receiptPolling?.cancel();receiptPolling=null
@@ -304,13 +317,14 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     private fun connect() {
         val p = profile ?: return
+        connectionState=ConnectionState.CONNECTING;status=ConnectionState.CONNECTING.label;connected=false
         reconnect?.let(handler::removeCallbacks);reconnect=null
         resetSummaryConnection()
         connection?.close()
         lateinit var candidate: PocketConnection
         candidate = PocketConnection(p, { state -> handler.post {
             if (connection !== candidate || !foreground) return@post
-            status = state.label; connected = state.ready
+            connectionState=state;status = state.label; connected = state.ready
             if(!connected){receiptPolling?.cancel();receiptPolling=null}
             reconnect?.let(handler::removeCallbacks);reconnect=null
             if (state.retry) {
@@ -319,7 +333,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         } }, { event -> handler.post {
             if (connection !== candidate || !foreground) return@post
             when (event.optString("type")) {
-                "hello" -> { resetSummaryConnection();resetHistoryRequest();event.optJSONObject("threadStatuses")?.let(::applyRuntimeStatuses);supportsFileLinks=event.optJSONObject("capabilities")?.optBoolean("file.resolve")==true;supportsHtmlPreview=event.optJSONObject("capabilities")?.optBoolean("preview.file.open")==true;if(event.has("capabilities")){supportsFiles=event.optJSONObject("capabilities")?.optBoolean("file.upload")==true;supportsReceipts=event.optJSONObject("capabilities")?.optBoolean("command.status")==true};previewRevision++; error = event.optString("error").takeIf { it.isNotBlank() }; if(connected){refresh(); selected?.let { openThread(it) };watchPendingReceipt(0)} }
+                "hello" -> { resetSummaryConnection();resetHistoryRequest();supportsConversationSearch=event.optJSONObject("capabilities")?.optBoolean("thread.search")==true;event.optJSONObject("threadStatuses")?.let(::applyRuntimeStatuses);supportsFileLinks=event.optJSONObject("capabilities")?.optBoolean("file.resolve")==true;supportsHtmlPreview=event.optJSONObject("capabilities")?.optBoolean("preview.file.open")==true;if(event.has("capabilities")){supportsFiles=event.optJSONObject("capabilities")?.optBoolean("file.upload")==true;supportsReceipts=event.optJSONObject("capabilities")?.optBoolean("command.status")==true};previewRevision++; error = event.optString("error").takeIf { it.isNotBlank() }; if(connected){refresh(); selected?.let { openThread(it) };watchPendingReceipt(0)} }
                 "event" -> {
                     val change = event.optJSONObject("event") ?: return@post
                     if(change.optString("type")=="threads.status")applyRuntimeStatuses(change)
@@ -343,6 +357,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     fun reconnectNow() { if (profile?.optBoolean("approved") == true) connect() else if (profile != null) waitForApproval() }
     private fun activateComputer(next:JSONObject?) {
+        resetChatSearch();supportsConversationSearch=false
         val resume=foreground;stop();scope.cancel();pairingRequest=null;scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
         computerGeneration++;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingStatus="";pendingCompletion=null
         profile=next?.let{JSONObject(it.toString())};account?.let{profile?.put("accountToken",it.token)}
@@ -414,7 +429,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             next.put("approved", false)
             persist();cacheWrite?.let(handler::removeCallbacks);cacheWrite=null;pairingJob?.cancel();pairingJob=null;reconnect?.let(handler::removeCallbacks);reconnect=null;connection?.close(); connection = null; connected = false;scope.cancel();pairingRequest=null;taskPolling=null;scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
             closePreview(); closeMessage(); threadBackStack.clear(); threads = emptyList(); projects = emptyList(); models = emptyList(); snapshot = null; selected = null; completedChats=emptySet(); drafts = DraftBook(); outgoing=emptyMap()
-            computerGeneration++;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;receiptPolling?.cancel();receiptPolling=null
+            computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;receiptPolling?.cancel();receiptPolling=null
             profile = next;messageImages=MessageImageLoader(context,next.getString("hostId")); pairing = true; error = null; persist()
             TaskMonitorService.releaseUi(context,this)
             status = "配对中，等待电脑确认"
@@ -626,12 +641,11 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     fun openThread(value: JSONObject) {
         val thread=normalizeLocalThreadHost(value)
-        if(selected?.optString("id")!=thread.optString("id")){closeMessage();resetHistoryRequest();chatSyncRequest=null;chatSyncIssue=null;lastChatSnapshotAt=0L}
-        if (selected?.optString("id") != thread.optString("id")) closePreview()
-        if (selected?.optString("id") != thread.optString("id")) error = null
+        val changed=selected?.let(::threadIdentity)!=threadIdentity(thread)
+        if(changed){resetChatSearch();closeMessage();resetHistoryRequest();chatSyncRequest=null;chatSyncIssue=null;lastChatSnapshotAt=0L;closePreview();error=null}
         selected = thread
         completedChats=completedChats-threadIdentity(thread);persistSoon()
-        if (snapshot?.optJSONObject("thread")?.optString("id") != thread.optString("id")) snapshot = null
+        if (snapshot?.optJSONObject("thread")?.let(::threadIdentity) != threadIdentity(thread)) snapshot = null
         if (!connected) return
         loadingThread = true
         val version=summaryVersion;val computer=computerGeneration
@@ -677,25 +691,43 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             if(!threadActivity(metadata).inFlight)it.put("requests",JSONArray())
         }
     }
-    private fun acceptSnapshot(next: JSONObject, olderPage: Boolean = false) {
+    private fun acceptSnapshot(next: JSONObject, olderPage: Boolean = false, replaceWindow:Boolean=false) {
         val current = snapshot
-        val same = current?.optJSONObject("history") != null && current.optJSONObject("thread")?.optString("id") == next.optJSONObject("thread")?.optString("id")
+        val same = current?.optJSONObject("history") != null && current.optJSONObject("thread")?.let(::threadIdentity) == next.optJSONObject("thread")?.let(::threadIdentity)
         val sameSource = same && current?.optString("source") == next.optString("source") && current.optString("streamId") == next.optString("streamId")
         fun entries(value: JSONObject?) = value?.optJSONArray("messages").objects().mapIndexed { index, message -> TimelineEntry(message.optString("key", message.optString("turnId")+":"+message.optString("id")), message.optInt("order",index), message) }
         val stale = sameSource && !next.isNull("revision") && current?.isNull("revision") == false && (current.optLong("revision") > next.optLong("revision") || (current.optLong("revision") == next.optLong("revision") && current.optLong("queueRevision") > next.optLong("queueRevision")))
-        if (stale && !olderPage) return
+        if (stale && !olderPage && !replaceWindow) return
         if (olderPage && same && !sameSource) { selected?.let { openThread(it) }; return }
         // Queue entries are transient. A fresh tail may start after a removed
         // queue entry when more than forty messages are loaded; never retain
         // such entries as older conversation history.
         val previous = if (sameSource) entries(current).filter { olderPage || it.value.optString("type") != "queuedUserMessage" } else emptyList()
         val incoming = entries(next).filter { !olderPage || !stale || it.value.optString("type") != "queuedUserMessage" }
-        val merged = if (olderPage && sameSource) mergeTimeline(incoming, previous)
-            else replaceTimelineTail(previous, incoming, next.optJSONObject("history")?.optBoolean("hasEarlier") == true)
-        val accepted = if (olderPage && sameSource && current != null) JSONObject(current.toString()) else next
+        val readingWindow = sameSource && current?.optJSONObject("history")?.optBoolean("hasLater") == true
+        val merged = when {
+            replaceWindow -> incoming
+            olderPage && sameSource -> mergeTimeline(incoming, previous)
+            readingWindow && incoming.firstOrNull()?.order?.let{it>(previous.lastOrNull()?.order?:-1)+1}==true -> {
+                // A distant live tail must not leave a hidden hole in the
+                // middle of a search window or displace its reading position.
+                val updates=incoming.associateBy{it.key};previous.map{updates[it.key]?:it}
+            }
+            else -> replaceTimelineTail(previous, incoming, next.optJSONObject("history")?.optBoolean("hasEarlier") == true)
+        }
+        val accepted = if (olderPage && sameSource) JSONObject(current.toString()).also{value->
+            // A page can discover newer records before the next live event.
+            // Keep the live thread state but use the fresh history boundaries.
+            if(!stale){value.put("history",next.optJSONObject("history"));value.put("historyComplete",next.optBoolean("historyComplete"))}
+        } else next
         accepted.optJSONObject("thread")?.let{accepted.put("thread",normalizeLocalThreadHost(it))}
         accepted.put("messages", JSONArray(merged.map { it.value }))
-        accepted.optJSONObject("history")?.apply { put("before", merged.firstOrNull()?.key ?: JSONObject.NULL); put("hasEarlier", (merged.firstOrNull()?.order ?: 0) > 0) }
+        accepted.optJSONObject("history")?.apply {
+            put("before", merged.firstOrNull()?.key ?: JSONObject.NULL);put("after",merged.lastOrNull()?.key?:JSONObject.NULL)
+            put("hasEarlier", (merged.firstOrNull()?.order ?: 0) > 0)
+            put("hasLater", merged.isNotEmpty()&&(merged.last().order+1<optInt("total",merged.last().order+1)))
+        }
+        if(!sameSource&&!replaceWindow)clearSearchLocation()
         snapshot = accepted
         if(!olderPage){
             lastChatSnapshotAt=System.currentTimeMillis()
@@ -704,22 +736,116 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         if(!olderPage)updateThreadSummary(accepted)
         if(!olderPage)profile?.let{TaskNotifications.observe(context,it,accepted,false)}
     }
-    fun loadEarlier() {
+    fun loadEarlier() = loadHistoryPage(true)
+    fun loadLater() = loadHistoryPage(false)
+    private fun loadHistoryPage(earlier:Boolean) {
         val thread = selected ?: return
         val history = snapshot?.optJSONObject("history") ?: return
-        if (loadingHistory || !connected || !history.optBoolean("hasEarlier")) return
+        if (loadingHistory || !connected || !history.optBoolean(if(earlier)"hasEarlier"else"hasLater")) return
         val token=Any();val computer=computerGeneration
         historyRequest=token;loadingHistory=true;historyError=null
-        request("thread.history", JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local")).put("before",history.getString("before"))) { r,e ->
-            if(historyRequest!==token||computerGeneration!=computer||selected?.optString("id")!=thread.optString("id"))return@request
+        val position=if(earlier)"before"else"after"
+        request("thread.history", JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local")).put(position,history.getString(position))) { r,e ->
+            if(historyRequest!==token||computerGeneration!=computer||selected?.let(::threadIdentity)!=threadIdentity(thread))return@request
             historyRequest=null;loadingHistory=false
             if(e!=null)historyError=e else { r?.let{acceptSnapshot(it,olderPage=true)};persistSoon() }
         }
     }
+    fun loadLatest() {
+        val thread=selected?:return
+        if(!connected||loadingHistory)return
+        val token=Any();historyRequest=token;loadingHistory=true;historyError=null
+        request("thread.history",JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local"))){r,e->
+            if(historyRequest!==token||selected?.let(::threadIdentity)!=threadIdentity(thread))return@request
+            resetHistoryRequest()
+            if(e!=null)historyError=e else if(r!=null){clearSearchLocation();acceptSnapshot(r,replaceWindow=true);scrollRequest++;persistSoon()}
+        }
+    }
+    fun openChatSearch(){chatSearch.open=true;chatSearch.error=null}
+    fun closeChatSearch(){chatSearch.cancel();chatSearch.open=false}
+    fun searchConversation(more:Boolean=false) {
+        val thread=selected?:return;val state=chatSearch;val query=state.query.trim()
+        if(state.loading||state.locating)return
+        if(query.isBlank()||query.length>256){state.error="请输入 1–256 个字符的搜索词";return}
+        if(more&&(!state.hasMore||state.local||state.searchedQuery!=query))return
+        val token=Any();state.token=token;state.loading=true;state.error=null
+        val computer=computerGeneration;val identity=threadIdentity(thread)
+        fun current()=chatSearch===state&&state.token===token&&computer==computerGeneration&&selected?.let(::threadIdentity)==identity
+        if(!more){state.results=emptyList();state.searchedQuery="";state.total=0;state.hasMore=false;state.cursor=null;state.complete=false;state.local=!connected||!supportsConversationSearch}
+        if(!connected||!supportsConversationSearch){
+            if(more){state.loading=false;state.error="连接已变化，请重新搜索手机已加载的内容";return}
+            val messages=snapshot?.optJSONArray("messages").objects()
+            scope.launch{
+                val results=withContext(Dispatchers.Default){searchLoadedMessages(messages,query)}
+                if(!current())return@launch
+                state.results=results;state.total=results.size;state.searchedQuery=query;state.searchedRecords=messages.size
+                state.local=true;state.complete=false;state.loading=false
+            }
+            return
+        }
+        val args=JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local")).put("query",query)
+        if(more)args.put("cursor",state.cursor)
+        request("thread.search",args){r,e->
+            if(!current())return@request
+            state.loading=false
+            if(e!=null){state.error=e;return@request}
+            if(r!=null){
+                state.results=(if(more)state.results else emptyList())+r.optJSONArray("results").objects()
+                state.total=r.optInt("total");state.searchedRecords=r.optInt("searchedRecords");state.complete=r.optBoolean("complete")
+                state.local=false;state.searchedQuery=query;state.cursor=r.optJSONObject("nextCursor");state.hasMore=state.cursor!=null
+            }
+        }
+    }
+    fun locateSearchResult(hit:JSONObject){
+        val thread=selected?:return;val state=chatSearch
+        if(state.locating)return
+        val token=Any();state.token=token;state.loading=false;state.locating=true;state.error=null
+        val computer=computerGeneration;val identity=threadIdentity(thread)
+        fun current()=chatSearch===state&&state.token===token&&computer==computerGeneration&&selected?.let(::threadIdentity)==identity
+        fun locate(value:JSONObject){
+            if(!current())return
+            val message=value.optJSONArray("messages").objects().find{messageKey(it)==hit.optString("key")}
+            val version=message?.optString(if(hit.optString("mode")=="detail")"detailVersion"else"contentVersion")
+            state.locating=false
+            if(message==null){state.error="这条记录尚未加载，请连接电脑后重新搜索";return}
+            if(hit.optString("version").isNotBlank()&&version!=hit.optString("version")){state.error="这条记录已更新，请重新搜索后查看";return}
+            if(!connected&&(hit.optString("mode")=="detail"||hit.optInt("offset")+state.searchedQuery.length>message.optString("text").length)){
+                state.error="这处原文尚未加载到手机，请连接电脑后查看";return
+            }
+            resetHistoryRequest();acceptSnapshot(value,replaceWindow=true)
+            closeMessage();state.open=false
+            locatedSearchResult=hit;locatedSearchQuery=state.searchedQuery;searchLocationRequest++;persistSoon()
+        }
+        if(state.local||!connected){snapshot?.let(::locate)?:run{state.locating=false;state.error="请先连接电脑读取这条记录"};return}
+        request("thread.history",JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local")).put("around",hit.getString("key"))){r,e->
+            if(!current())return@request
+            if(e!=null){state.locating=false;state.error=e}else if(r!=null)locate(r)
+        }
+    }
+    fun showSearchOriginal(){
+        val hit=locatedSearchResult?:return
+        val message=snapshot?.optJSONArray("messages").objects().find{messageKey(it)==hit.optString("key")}?:return
+        val version=message.optString(if(hit.optString("mode")=="detail")"detailVersion"else"contentVersion")
+        if(hit.optString("version").isNotBlank()&&version!=hit.optString("version")){openChatSearch();chatSearch.error="这条记录已更新，请重新搜索后查看";return}
+        closeMessage();detailMessage=message;detailMode=hit.optString("mode","text");detailSearchQuery=locatedSearchQuery
+        detailStartOffset=hit.optInt("contextOffset",hit.optInt("offset")).coerceAtLeast(0);detailOffset=detailStartOffset
+        if(!connected||!supportsConversationSearch){
+            detailLocal=true
+            val text=message.optString("text")
+            if(detailMode!="text"||hit.optInt("offset")+locatedSearchQuery.length>text.length){detailError="这处原文尚未加载到手机，请连接电脑后查看";return}
+            if(detailStartOffset>0&&text[detailStartOffset].isLowSurrogate())detailStartOffset--
+            detailOffset=detailStartOffset;detailChunks=listOf(text.substring(detailStartOffset));detailDone=true
+        }else loadMoreMessage()
+    }
+    fun readMessageFromStart(){
+        val message=detailMessage?:return
+        if(detailLocal&&detailDone){detailStartOffset=0;detailChunks=listOf(message.optString("text"));return}
+        val mode=detailMode;val query=detailSearchQuery;showMessage(message,mode);detailSearchQuery=query
+    }
     fun showMessage(message: JSONObject, mode: String = "text") {
         closeMessage(); detailMessage=message; detailMode=mode; loadMoreMessage()
     }
-    fun closeMessage() { detailGeneration++;detailMessage=null;detailChunks=emptyList();detailOffset=0;detailLoading=false;detailDone=false;detailError=null }
+    fun closeMessage() { detailGeneration++;detailMessage=null;detailChunks=emptyList();detailOffset=0;detailLoading=false;detailDone=false;detailError=null;detailSearchQuery="";detailStartOffset=0;detailLocal=false }
     fun loadMoreMessage() {
         val message=detailMessage ?: return
         val thread=selected ?: return
@@ -728,11 +854,12 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         request("message.read",JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local")).put("messageKey",message.getString("key")).put("mode",detailMode).put("version",message.optString(if(detailMode=="detail")"detailVersion" else "contentVersion")).put("offset",detailOffset)) { r,e ->
             if(generation!=detailGeneration)return@request
             detailLoading=false
-            if(e!=null)detailError=e else if(r!=null){detailChunks=detailChunks+r.optString("text");detailOffset=r.optInt("nextOffset");detailDone=r.optBoolean("done")}
+            if(e!=null)detailError=e else if(r!=null){if(detailChunks.isEmpty())detailStartOffset=r.optInt("offset",detailStartOffset);detailLocal=false;detailChunks=detailChunks+r.optString("text");detailOffset=r.optInt("nextOffset");detailDone=r.optBoolean("done")}
         }
     }
     fun openAgentThread(thread:JSONObject) { selected?.let { threadBackStack.add(it to snapshot) };openThread(thread) }
     fun back() {
+        resetChatSearch()
         closeMessage();closePreview();resetHistoryRequest()
         if(threadBackStack.isNotEmpty()){val previous=threadBackStack.removeAt(threadBackStack.lastIndex);selected=previous.first;snapshot=previous.second;openThread(previous.first)}
         else{selected=null;refresh()}
@@ -985,7 +1112,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     private fun forgetAll() {
         pairingRequest?.cancel();pairingRequest=null
-        computerGeneration++;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
+        computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
         scope.cancel();scope=CoroutineScope(SupervisorJob()+Dispatchers.Main);busy=false
         stop(); threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject(); persist()
         computers=emptyList();computerStates=JSONObject();pendingScannedPair=null;persist()

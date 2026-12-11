@@ -40,11 +40,11 @@ internal fun recentChanges(snapshot:JSONObject?):RecentChanges?{
     return RecentChanges(files,records.size.coerceAtLeast(structured.size),records.all{it.optBoolean("textComplete",true)&&!it.optBoolean("sourceTruncated")})
 }
 
-@Composable internal fun ChatDeliverables(artifacts:List<JSONObject>,changes:RecentChanges?,connected:Boolean,onPreview:(JSONObject)->Unit,onAll:()->Unit){
+@Composable internal fun ChatDeliverables(artifacts:List<JSONObject>,changes:RecentChanges?,connected:Boolean,onPreview:(JSONObject)->Unit,onAll:()->Unit,onExpanded:()->Unit={}){
     var expanded by rememberSaveable{mutableStateOf(false)}
     Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
         Column(Modifier.padding(horizontal=14.dp,vertical=4.dp)){
-            Surface(onClick={expanded=!expanded},color=androidx.compose.ui.graphics.Color.Transparent,modifier=Modifier.fillMaxWidth().semantics{
+            Surface(onClick={expanded=!expanded;if(expanded)onExpanded()},color=androidx.compose.ui.graphics.Color.Transparent,modifier=Modifier.fillMaxWidth().semantics{
                 contentDescription=if(expanded)"收起交付与修改"else"展开交付与修改"
                 stateDescription=if(expanded)"已展开"else"已折叠"
             }){Row(Modifier.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){

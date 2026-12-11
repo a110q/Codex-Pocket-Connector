@@ -86,6 +86,30 @@ class HistoryPagingTest {
         until{!model.loadingThread&&model.snapshot?.getJSONObject("thread")?.getString("id")=="other"}
         compose.waitForIdle();Assert.assertEquals(40,model.snapshot!!.getJSONArray("messages").length());Assert.assertFalse(model.loadingHistory);Assert.assertNull(model.historyError)
     }
+    @Test fun forwardPagesUseFreshTotalsWhenDesktopHistoryGrowsBeforeALiveEvent(){
+        total=164
+        fun page(start:Int,end:Int,revision:Int)=data(start,end,"growing",revision).also{
+            it.getJSONObject("history").put("hasLater",end<total).put("after","t:m${end-1}")
+        }
+        peer.extra={action,args->when(action){
+            "thread.read"->page(0,40,1)
+            "thread.history"->{val start=args.getString("after").substringAfter("t:m").toInt()+1;page(start,(start+40).coerceAtMost(total),2)}
+            else->null
+        }}
+        compose.runOnUiThread{model.openThread(thread("growing"))}
+        until{!model.loadingThread&&model.snapshot?.getJSONObject("thread")?.getString("id")=="growing"}
+        total=229 // The desktop page sees new records before the phone receives any live event.
+        var pages=0
+        while(model.snapshot!!.getJSONObject("history").getBoolean("hasLater")){
+            val count=model.snapshot!!.getJSONArray("messages").length()
+            compose.onNodeWithTag("chat-history").performScrollToNode(hasText("继续加载后面的记录"))
+            compose.onNodeWithText("继续加载后面的记录").performClick()
+            until{!model.loadingHistory&&model.snapshot!!.getJSONArray("messages").length()>count}
+            Assert.assertTrue(++pages<7)
+        }
+        Assert.assertEquals((0 until total).toList(),model.snapshot!!.getJSONArray("messages").objects().map{it.getInt("order")})
+        Assert.assertEquals(total,model.snapshot!!.getJSONObject("history").getInt("total"))
+    }
     @Test fun failedAutoPageHasInlineRetryAndDoesNotRequestForever(){
         peer.requestError={action,_->if(action=="thread.history")"测试网络暂时中断"else null}
         compose.onNodeWithTag("chat-history").performScrollToIndex(1)
