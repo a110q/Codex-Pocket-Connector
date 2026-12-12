@@ -2,12 +2,15 @@ package dev.codexpocket.app
 
 import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.provider.MediaStore
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.allViews
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -237,6 +240,130 @@ class ThreadStatusTest {
         Assert.assertEquals(1, peer.actions.count { it == "thread.delete" })
     }
 
+    private fun stoppedSnapshot(revision:Int=2) = data("idle","notLoaded",revision)
+        .put("source","codex-app-server").put("live",false)
+        .put("stoppedTurn",JSONObject().put("id","T1").put("durationMs",19123))
+        .put("messages",JSONArray().put(JSONObject().put("role","assistant").put("id","partial").put("turnId","T1").put("text","中断前的回复")))
+        .also{it.getJSONObject("thread").put("lastTurnId","T1").put("lastTurnStatus","interrupted")}
+
+    @Test fun privateStopExplainsTheNextStepAndProjectErrorsStayOutOfChat(){
+        val original=peer.extra
+        val read=AtomicReference(stoppedSnapshot())
+        peer.extra={action,args->if(action=="thread.read")read.get() else original?.invoke(action,args)}
+        start()
+        peer.requestError={action,_->if(action=="projects.list")"connect ENOENT ipc.sock" else null}
+        compose.runOnUiThread{model.refresh()}
+        until{model.projectListIssue!=null}
+        compose.setContent{PocketTheme("light"){PocketApp(model,{},null,{})}}
+        compose.onNodeWithText("项目列表暂时无法更新，正在重试。").assertIsDisplayed()
+        Assert.assertEquals(2,model.projects.size)
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{stoppedTurnId(model.snapshot)=="T1"&&!model.loadingThread}
+        compose.onNodeWithText("请在电脑的原对话中继续。").assertIsDisplayed()
+        compose.onNodeWithContentDescription("请在电脑上继续").assertIsNotEnabled()
+        compose.onNodeWithText("项目列表暂时无法更新，正在重试。").assertDoesNotExist()
+        compose.onNodeWithContentDescription("继续任务").assertDoesNotExist()
+        compose.runOnUiThread{model.continueTurn("T1")}
+        Assert.assertTrue(peer.messages.isEmpty())
+        Assert.assertNull(model.error)
+        val queued=stoppedSnapshot(3)
+        queued.getJSONArray("messages").put(JSONObject().put("role","user").put("type","queuedUserMessage").put("turnId","queued").put("id","next").put("text","补充说明"))
+        read.set(queued);peer.requestError=null
+        until(12000){model.snapshot?.optInt("revision")==3 && model.projectListIssue==null}
+        compose.onNodeWithText("请在电脑的原对话中启动排队消息。").assertIsDisplayed()
+        compose.onNodeWithContentDescription("请在电脑上继续").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("继续任务").assertDoesNotExist()
+        Assert.assertNull(model.error)
+    }
+
+    @Test fun stoppedChatRechecksAnUnknownQueueAndRecoversWithoutLeavingThePage(){
+        val original=peer.extra
+        val read=AtomicReference(stoppedSnapshot().put("live",true).put("queueUnavailable",true))
+        peer.extra={action,args->if(action=="thread.read")read.get() else original?.invoke(action,args)}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{stoppedTurnId(model.snapshot)=="T1"&&!model.loadingThread}
+        compose.setContent{PocketTheme("light"){ChatScreen(model)}}
+        compose.onNodeWithContentDescription("正在核对排队消息").assertIsNotEnabled()
+        compose.runOnUiThread{model.continueTurn("T1")}
+        read.set(stoppedSnapshot(3).put("live",true))
+        until(14000){model.snapshot?.optInt("revision")==3}
+        compose.onNodeWithContentDescription("继续任务").assertIsEnabled()
+        Assert.assertTrue(peer.messages.isEmpty())
+    }
+
+    @Test fun stoppingOnComputerUpdatesTheOpenChatAndContinueSubmitsOnlyOnce(){
+        val original=peer.extra
+        val read=AtomicReference(data("idle","active").put("live",false).put("source","codex-app-server").also{
+            it.getJSONObject("thread").put("activeTurnId","T1").put("lastTurnId","T1").put("lastTurnStatus","inProgress")
+        })
+        peer.extra={action,args->when(action){
+            "thread.read"->read.get()
+            "message.send"->JSONObject().put("submitted",true)
+            else->original?.invoke(action,args)
+        }}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.snapshot!=null&&!model.loadingThread}
+        compose.setContent{PocketTheme("light"){ChatScreen(model)}}
+        compose.onNodeWithText("任务运行中").assertIsDisplayed()
+        compose.onNodeWithContentDescription("停止").assertDoesNotExist()
+        read.set(stoppedSnapshot().put("live",true))
+        until(12000){stoppedTurnId(model.snapshot)=="T1"}
+        compose.onNodeWithText("任务已停止，已用时 19 秒").assertIsDisplayed()
+        // Markdown replies are Android TextViews, outside the Compose text tree.
+        until {
+            compose.activity.window.decorView.allViews.filterIsInstance<TextView>().any {
+                it.isShown && it.getGlobalVisibleRect(Rect()) && it.text.toString().trim() == "中断前的回复"
+            }
+        }
+        compose.onNodeWithText("这条对话暂未更新").assertDoesNotExist()
+        compose.onNodeWithContentDescription("聊天输入框").performTextInput("补充说明")
+        compose.onNodeWithContentDescription("发送").assertIsEnabled()
+        compose.onNodeWithContentDescription("聊天输入框").performTextClearance()
+        compose.onNodeWithContentDescription("继续任务").assertIsEnabled().performClick()
+        until{peer.messages.size==1 && model.pendingOperation==null && !model.loadingThread}
+        compose.runOnUiThread{model.continueTurn("T1")}
+        compose.onNodeWithContentDescription("继续任务").assertDoesNotExist()
+        val sent=peer.messages.single()
+        Assert.assertEquals("idle",sent.getString("threadId"));Assert.assertEquals("继续",sent.getString("text"))
+        Assert.assertEquals("T1",sent.getString("expectedStoppedTurnId"));Assert.assertFalse(sent.has("fileReferences"))
+        val queued=stoppedSnapshot(3)
+        queued.getJSONArray("messages").put(JSONObject().put("role","user").put("type","queuedUserMessage").put("turnId","queued").put("id","next").put("text","继续"))
+        read.set(queued);peer.snapshot(queued)
+        until{model.snapshot?.optInt("revision")==3}
+        compose.onNodeWithText(" · 已排队").assertIsDisplayed()
+        val next=data("idle","active",4).also{it.getJSONObject("thread").put("activeTurnId","T2").put("lastTurnId","T2").put("lastTurnStatus","inProgress")}
+        read.set(next);peer.snapshot(next)
+        until{model.snapshot?.optInt("revision")==4}
+        compose.onNodeWithContentDescription("停止").assertIsEnabled()
+        Assert.assertEquals(1,peer.messages.size)
+    }
+
+    @Test fun continuationRechecksTheTurnAndNeverSubmitsAfterADesktopRestart(){
+        val original=peer.extra
+        val read=AtomicReference(stoppedSnapshot().put("live",true))
+        peer.extra={action,args->if(action=="thread.read")read.get() else original?.invoke(action,args)}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{stoppedTurnId(model.snapshot)=="T1"&&!model.loadingThread}
+        read.set(data("idle","active",3).also{it.getJSONObject("thread").put("lastTurnId","T2").put("activeTurnId","T2")})
+        compose.runOnUiThread{model.continueTurn("T1");model.continueTurn("T1")}
+        until{model.snapshot?.optInt("revision")==3&&!model.checkingContinuation}
+        Assert.assertEquals(ThreadActivity.RUNNING,threadActivity(model.snapshot!!.getJSONObject("thread")))
+        Assert.assertTrue(peer.messages.isEmpty())
+    }
+
+    @Test fun continueStopsIfLiveControlDisappearsDuringRecheck(){
+        val original=peer.extra
+        val read=AtomicReference(stoppedSnapshot().put("live",true))
+        peer.extra={action,args->if(action=="thread.read")read.get() else original?.invoke(action,args)}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{stoppedTurnId(model.snapshot)=="T1"&&!model.loadingThread}
+        read.set(stoppedSnapshot(3))
+        compose.runOnUiThread{model.continueTurn("T1")}
+        until{model.snapshot?.optInt("revision")==3&&!model.checkingContinuation}
+        Assert.assertTrue(peer.messages.isEmpty())
+        Assert.assertNull(model.pendingOperation)
+    }
+
     @Test fun idleHistoryDoesNotPromiseSendingBeforeTheDesktopIsAttached(){
         val original=peer.extra
         val live=java.util.concurrent.atomic.AtomicBoolean(false)
@@ -249,9 +376,10 @@ class ThreadStatusTest {
             else->original?.invoke(action,args)
         }}
         start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
-        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        until{model.snapshot?.optBoolean("live")==false&&!model.loadingThread}
         compose.setContent{PocketTheme("light"){ChatScreen(model)}}
-        compose.onNodeWithText(" · 历史记录").assertIsDisplayed()
+        compose.onNodeWithText(" · 定时更新").assertIsDisplayed()
+        compose.onNodeWithText("这条对话暂未更新").assertDoesNotExist()
         compose.onNodeWithContentDescription("聊天输入框").performTextInput(text)
         compose.onNodeWithContentDescription("发送").performClick()
         until{peer.messages.size==1&&model.pendingOperation==null&&model.draft==text}
@@ -282,7 +410,7 @@ class ThreadStatusTest {
         }
         start()
         compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
-        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        until{model.snapshot?.optBoolean("live")==false&&!model.loadingThread}
         compose.runOnUiThread{model.draft=text;model.send(text)}
         until{model.pendingOperation==null&&model.error!=null&&model.draft==text}
         compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="web"})}
@@ -316,9 +444,10 @@ class ThreadStatusTest {
             else->original?.invoke(action,args)
         }}
         start();compose.runOnUiThread{model.openThread(catalog.first())}
-        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        until{model.snapshot?.optBoolean("live")==false&&!model.loadingThread}
         compose.setContent{PocketTheme("light"){ChatScreen(model)}}
-        compose.onNodeWithText("刷新内容").assertIsDisplayed()
+        compose.onNodeWithText("任务运行中").assertIsDisplayed()
+        compose.onNodeWithText("这条对话暂未更新").assertDoesNotExist()
         compose.onNodeWithContentDescription("聊天输入框").performTextInput(text)
         compose.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
         until{peer.messages.size==1 && model.pendingOperation==null && !model.busy && model.draft==text}
@@ -371,7 +500,7 @@ class ThreadStatusTest {
             else->null
         }}
         start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="run"})}
-        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        until{model.snapshot?.optBoolean("live")==false&&!model.loadingThread}
         restored=true
         until(10000){model.chatSyncIssue==null&&model.snapshot!!.getJSONArray("messages").getJSONObject(0).optString("text")=="新的实时回复已恢复"}
         Assert.assertTrue(peer.actions.count{it=="thread.read"}>=2)

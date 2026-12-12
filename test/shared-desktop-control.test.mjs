@@ -240,6 +240,74 @@ function privateMac(t, options = {}) {
   return { ...f, args, queue, writes: () => main.calls.filter(c => c.method === 'thread/queue/add').length };
 }
 
+test('a private Mac confirms only real stops and never strands a continue action in a paused queue', async t => {
+  const { adapter, backend, args, writes } = privateMac(t);
+  const turn = { id: 'first', status: 'interrupted', durationMs: null, completedAt: null, items: [] };
+  backend.thread.turns.push(turn);
+  const read = () => adapter.readThread({ threadId: args.threadId, refreshLive: true });
+  const resume = () => adapter.sendMessage({ ...args, clientUserMessageId: randomUUID(), expectedStoppedTurnId: turn.id });
+  const running = await read();
+  assert.equal(running.stoppedTurn, undefined);
+  assert.equal(running.thread.lastTurnStatus, 'unknown');
+  await assert.rejects(resume(), e => e.notSubmitted);
+  assert.equal(writes(), 0);
+  turn.durationMs = 19123;
+  assert.deepEqual((await read()).stoppedTurn, { id: 'first', durationMs: 19123 });
+  await assert.rejects(resume(), e => e.notSubmitted && /电脑的原对话/.test(e.message));
+  assert.equal(writes(), 0);
+  assert.equal((await adapter.sendMessage(args)).queued, true);
+  const snapshot = await read();
+  assert.equal(snapshot.live, false);
+  assert.equal(snapshot.messages.at(-1).type, 'queuedUserMessage');
+  assert.equal(writes(), 1);
+});
+
+test('continue requires a verified empty queue and the same stopped turn after queue discovery', async t => {
+  const { adapter, backend } = fixture(t);
+  const args = { threadId: 'desktop-chat', text: '继续', expectedStoppedTurnId: 'stopped' };
+  backend.thread.turns.push({ id: 'stopped', status: 'interrupted', items: [] });
+  const request=backend.request.bind(backend);
+  for (const mode of ['timeout', 'queued', 'restarted']) {
+    backend.request = async (method, params) => {
+      if (method !== 'thread/queue/list') return request(method, params);
+      if (mode === 'timeout') throw new Error('timeout');
+      if (mode === 'queued') return { data: [{ id: 'first' }] };
+      backend.thread.turns.push({ id: 'new', status: 'inProgress', items: [] });
+      backend.thread.status = { type: 'active' };
+      return { data: [] };
+    };
+    await assert.rejects(adapter.sendMessage(args), e => e.notSubmitted);
+  }
+  assert(!backend.calls.some(c => c.method.startsWith('turn/')));
+});
+
+test('continue cannot steer another turn or run twice if the desktop has already continued', async t => {
+  const { adapter, backend } = fixture(t);
+  backend.thread.turns.push({ id: 'stopped', status: 'interrupted', items: [] });
+  const resume = id => adapter.sendMessage({ threadId: 'desktop-chat', text: '继续', expectedStoppedTurnId: id });
+  await assert.rejects(resume('older'), e => e.notSubmitted);
+  await resume('stopped');
+  await assert.rejects(resume('stopped'), e => e.notSubmitted);
+  assert.deepEqual(backend.calls.filter(c => c.method.startsWith('turn/')).map(c => c.method), ['turn/start']);
+});
+
+test('shared reads distinguish queue failure, pending messages and a verified empty queue on stopped threads', async t => {
+  const { adapter, backend } = fixture(t);
+  backend.thread.turns.push({ id: 'stopped', status: 'interrupted', items: [] });
+  const request = backend.request.bind(backend);
+  let queue;
+  backend.request = async (method, params) => method === 'thread/queue/list' ? { data: queue } : request(method, params);
+  const read = () => adapter.readThread({ threadId: 'desktop-chat' });
+  assert.equal((await read()).queueUnavailable, true);
+  queue = [{ id: 'pending', input: [{ type: 'text', text: '补充' }] }];
+  assert.equal((await read()).messages.at(-1).text, '补充');
+  queue = [];
+  const recovered = await read();
+  assert.equal(recovered.queueUnavailable, undefined);
+  assert.equal(recovered.messages.length, 0);
+  assert.equal(recovered.stoppedTurn.id, 'stopped');
+});
+
 test('an already open private Mac queues once in the original chat without interrupting work or claiming live control', async t => {
   for (const busy of [false, true]) {
     const { adapter, backend, main, args, queue, writes } = privateMac(t);

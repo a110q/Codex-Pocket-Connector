@@ -375,6 +375,13 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val settings=snapshot?.optJSONObject("thread")?.optJSONObject("settings")?:JSONObject()
     val history=snapshot?.optJSONObject("history")
     val hasLater=history?.optBoolean("hasLater")==true
+    val stoppedId=stoppedTurnId(snapshot)
+    val queued=messages.any{it.optString("type")=="queuedUserMessage"}
+    val accepted=model.continuationAccepted
+    val continueOnComputer=snapshot?.optBoolean("live",true)==false || queued
+    val queueUnavailable=snapshot?.optBoolean("queueUnavailable")==true
+    val showStopped=stoppedId!=null && (!accepted || queued) && model.connected && model.chatSyncIssue==null
+    val showProgress=activity==ThreadActivity.RUNNING || model.chatSyncIssue!=null || showStopped || (accepted && !queued)
     val historyNotice=history!=null||history?.optBoolean("hasEarlier")==true||(snapshot!=null&&snapshot.optBoolean("historyComplete")!=true)||snapshot?.optString("source")=="desktop-history-summary"
     val lastText=messages.lastOrNull()?.optString("text")?.length?:0
     val rowKeys=buildList<String>{
@@ -388,7 +395,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
         if(!hasLater){
             if(artifacts.isNotEmpty()||changes!=null)add("artifacts")
             requests.forEach{add("approval:"+it.optString("id"))}
-            if(activity==ThreadActivity.RUNNING||model.chatSyncIssue!=null)add("task-progress")
+            if(showProgress)add("task-progress")
             if(taskFailed)add("task-error")
         }
     }
@@ -456,6 +463,17 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
         }
     } }
     val followBottom by remember { derivedStateOf { !list.canScrollForward } }
+    // The keyboard and a growing draft can move the bottom without changing a single message.
+    LaunchedEffect(list,hasLater,previewExpanded,model.previewKind){
+        if(hasLater || (previewExpanded && model.previewKind!=null))return@LaunchedEffect
+        snapshotFlow{list.layoutInfo.viewportSize.height}.collect{height->
+            if(height>0 && initialScroll && followLatest && !pagingPending && !model.loadingHistory &&
+                !list.isScrollInProgress && list.canScrollForward){
+                val last=list.layoutInfo.totalItemsCount-1
+                if(last>=0)list.scrollToItem(last)
+            }
+        }
+    }
     LaunchedEffect(list){
         var wasScrolling=false
         snapshotFlow{Triple(list.isScrollInProgress,!list.canScrollForward,model.loadingHistory)}.collect{(scrolling,bottom,loading)->
@@ -506,9 +524,17 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon("文件夹",Modifier.size(12.dp))}
                     Spacer(Modifier.width(5.dp));Text(project?.label()?:snapshot?.optJSONObject("thread")?.optString("cwd")?.takeIf{it.isNotBlank()&&it!="null"}?.substringAfterLast('/')?:"独立对话",Modifier.weight(1f,false),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(snapshot!=null){
-                        val historyOnly=activity==ThreadActivity.IDLE&&(!snapshot.optBoolean("live",true)||model.chatSyncIssue!=null)
-                        val stateColor=when{!model.connected||historyOnly->PocketPalette.muted;activity.waiting->MaterialTheme.colorScheme.tertiary;activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.primary}
-                        val label=when{historyOnly->"历史记录";!model.connected->"上次："+activity.label;else->activity.label}
+                        val stale=!model.connected || model.chatSyncIssue!=null
+                        val stateColor=when{stale->PocketPalette.muted;activity.waiting->MaterialTheme.colorScheme.tertiary;activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.primary}
+                        val taskLabel=when{
+                            activity.actionable->activity.label
+                            queued->"已排队"
+                            accepted->"已发送"
+                            stoppedId!=null->"已停止"
+                            !snapshot.optBoolean("live",true)->"定时更新"
+                            else->activity.label
+                        }
+                        val label=if(stale)"上次：$taskLabel" else taskLabel
                         Text(" · $label",fontSize=12.sp,color=stateColor,maxLines=1)
                     }
                 }
@@ -592,8 +618,17 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 key(thread.optString("id")){ChatDeliverables(artifacts,changes,model.connected,onPreview={file->focus.clearFocus();model.preview(file)},onAll={focus.clearFocus();showResults=true},onExpanded={followLatest=false;revealDeliverables=true})}
             }
             if(!browserFullscreen&&!hasLater)items(requests,key={"approval:"+it.optString("id")}){ApprovalCard(it,model)}
-            if(!hasLater&&(activity==ThreadActivity.RUNNING||model.chatSyncIssue!=null))item(key="task-progress"){
-                LiveTaskProgress(activity,model.connected,model.chatSyncIssue,messages){model.refreshSelectedSnapshot(force=true)}
+            if(!hasLater&&showProgress)item(key="task-progress"){
+                when {
+                    showStopped -> StoppedTask(snapshot?.optJSONObject("stoppedTurn")?.optLong("durationMs",-1L),when {
+                        queued -> "请在电脑的原对话中启动排队消息。"
+                        continueOnComputer -> "请在电脑的原对话中继续。"
+                        queueUnavailable -> "正在核对排队消息，也可以在电脑上继续。"
+                        else -> null
+                    })
+                    accepted && model.connected && model.chatSyncIssue==null -> Text("已发送“继续”，等待电脑处理。",fontSize=13.sp,color=PocketPalette.muted)
+                    else -> LiveTaskProgress(activity,model.connected,model.chatSyncIssue,messages){model.refreshSelectedSnapshot(force=true)}
+                }
             }
             if(!hasLater&&taskFailed)item(key="task-error"){TaskErrorCard(taskError){message->model.showMessage(message,if(message.optBoolean("hasDetail"))"detail"else"text")}}
 
@@ -629,15 +664,20 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                                 Box{if(model.draft.isEmpty())Text("发送消息，或补充任务要求…",fontSize=15.sp,lineHeight=22.sp,color=PocketPalette.muted,maxLines=2,overflow=TextOverflow.Ellipsis);inner()}
                             })
                         val hasContent=model.draft.isNotBlank()||model.imagesFor(thread.getString("id")).isNotEmpty()||model.filesFor(thread.getString("id")).isNotEmpty()
-                        val stop=active&&!hasContent
-                        val ready=model.connected&&!model.busy&&model.pendingOperation==null
-                        Surface(onClick={if(stop)model.stopTurn()else model.send(model.draft)},enabled=ready&&(hasContent||stop),
-                            modifier=Modifier.size(48.dp).semantics{contentDescription=if(stop)"停止"else"发送"},shape=RoundedCornerShape(24.dp),
-                            color=if(hasContent&&ready)MaterialTheme.colorScheme.primary else PocketPalette.lavender,
-                            contentColor=if(hasContent&&ready)MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary.copy(alpha=if(ready)1f else .45f),
-                            border=if(hasContent&&ready)null else BorderStroke(1.dp,PocketPalette.lavenderBorder)){
+                        val empty=!hasContent && model.referencesFor().isEmpty()
+                        val stop=active && empty && snapshot?.optBoolean("live",true)==true && model.chatSyncIssue==null && !hasLater
+                        val resume=showStopped && empty && !hasLater && !thread.optBoolean("archived") && thread.optString("managementStatus")!="pending"
+                        val ready=model.connected&&!model.busy&&!model.checkingContinuation&&model.pendingOperation==null
+                        val enabled=ready && (hasContent || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
+                        val kind=when{stop->"停止";resume->"继续";else->"发送"}
+                        val actionLabel=when{!resume->kind;continueOnComputer->"请在电脑上继续";queueUnavailable->"正在核对排队消息";else->"继续任务"}
+                        Surface(onClick={when{stop->model.stopTurn();resume->stoppedId?.let(model::continueTurn);else->model.send(model.draft)}},enabled=enabled,
+                            modifier=Modifier.size(48.dp).semantics{contentDescription=actionLabel},shape=RoundedCornerShape(24.dp),
+                            color=when{resume&&enabled->MaterialTheme.colorScheme.onSurface;hasContent&&enabled->MaterialTheme.colorScheme.primary;else->PocketPalette.lavender},
+                            contentColor=when{resume&&enabled->MaterialTheme.colorScheme.surface;hasContent&&enabled->MaterialTheme.colorScheme.onPrimary;else->MaterialTheme.colorScheme.primary.copy(alpha=if(enabled)1f else .45f)},
+                            border=if(enabled&&!stop)null else BorderStroke(1.dp,PocketPalette.lavenderBorder)){
                             Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                                if(model.busy)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=1.5.dp)else PocketIcon(if(stop)"停止"else"发送",Modifier.size(if(stop)17.dp else 20.dp))
+                                if(model.busy||model.checkingContinuation)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=1.5.dp)else PocketIcon(kind,Modifier.size(if(stop)17.dp else 20.dp))
                                 if(stop)Text("停止",fontSize=12.sp,lineHeight=15.sp,fontWeight=FontWeight.Medium)
                             }
                         }

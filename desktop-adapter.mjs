@@ -385,7 +385,29 @@ export function normalizeQueuedMessages(messages) {
   });
 }
 
-export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', revision = null, queuedMessages = [] } = {}) {
+const stoppedStatuses = new Set(['interrupted', 'stopped', 'cancelled']);
+
+// A second app-server can synthesize "interrupted" while the original
+// writer is still working. Only an actual end record proves a stored stop.
+function stoppedTurn(turn, live) {
+  const id = turn?.turnId ?? turn?.id;
+  if (!id || !stoppedStatuses.has(turn.status)) return null;
+  const timed = Number.isSafeInteger(turn.durationMs) && turn.durationMs >= 0;
+  if (!live && !timed && !Number.isFinite(turn.completedAt)) return null;
+  return { id, ...(timed ? { durationMs: turn.durationMs } : {}) };
+}
+
+export function checkContinuation(args, snapshot) {
+  if (args.expectedStoppedTurnId === undefined) return;
+  const { thread, requests, messages } = snapshot;
+  if (!args.expectedStoppedTurnId || snapshot.stoppedTurn?.id !== args.expectedStoppedTurnId ||
+      thread.id !== args.threadId || thread.activeTurnId || !['idle', 'notLoaded', ...stoppedStatuses].includes(thread.status) ||
+      requests.length || messages.some(item => item.type === 'queuedUserMessage')) {
+    throw Object.assign(new Error('任务状态已变化，未重复发送“继续”。请查看最新进度。'), { notSubmitted: true });
+  }
+}
+
+export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', revision = null, queuedMessages = [], live = true } = {}) {
   const turns = orderedTurns(state); const messages = []; const artifacts = []; const diffs = [];
   const userItems = turns.flatMap(turn => turn.items ?? []).filter(item => item.type === 'userMessage');
   const userIds = new Set(userItems.map(item => item.id).filter(Boolean));
@@ -449,12 +471,16 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
   }
   messages.forEach((message, order) => { message.key = `${message.turnId}:${message.id}`; message.order = order; });
   const activeTurn = [...turns].reverse().find(turn => turn.status === 'inProgress');
+  const last = turns.at(-1);
+  const stopped = stoppedTurn(last, live);
+  const unconfirmed = !live && stoppedStatuses.has(last?.status) && !stopped;
   return {
+    ...(stopped ? { stoppedTurn: stopped } : {}),
     thread: { id: state.id, title: state.title || state.fallbackSearchTitle || 'Untitled', cwd: state.cwd, hostId,
       status: state.threadRuntimeStatus?.type ?? state.status ?? (activeTurn ? 'active' : 'idle'),
       ...(state.threadRuntimeStatus ? { threadRuntimeStatus: state.threadRuntimeStatus } : {}),
       model: settings.model, reasoningEffort: settings.reasoningEffort, settings, currentPermissions: state.currentPermissions ?? null, updatedAt: state.updatedAt,
-      lastTurnId: turns.at(-1)?.turnId ?? turns.at(-1)?.id ?? null, lastTurnStatus: turns.at(-1)?.status ?? null, activeTurnId: activeTurn?.turnId ?? activeTurn?.id ?? null },
+      lastTurnId: last?.turnId ?? last?.id ?? null, lastTurnStatus: unconfirmed ? 'unknown' : last?.status ?? null, activeTurnId: activeTurn?.turnId ?? activeTurn?.id ?? null },
     messages, requests: (state.requests ?? []).map(request => ({ id: request.id, method: request.method, params: request.params })),
     tokenUsage: state.latestTokenUsageInfo ?? state.tokenUsage ?? null,
     artifacts, diffs, revision, source: 'desktop-live',
@@ -787,7 +813,7 @@ export class DesktopAdapter extends EventEmitter {
       if (liveOnly) throw error;
       const result = await this.tool('read_thread', { threadId, hostId, turnLimit: Math.min(10, Math.max(1, args.turnLimit ?? 10)), includeOutputs: true, maxOutputCharsPerItem: 20000 });
       const turns = result.page?.order === 'newest_first' ? [...result.turns].reverse() : result.turns;
-      const normalized = normalizeSnapshot({ ...result.thread, turns, requests: [] }, { hostId });
+      const normalized = normalizeSnapshot({ ...result.thread, turns, requests: [] }, { hostId, live: false });
       return { ...normalized, source: 'desktop-history-summary', live: false, liveUnavailable: error.message, page: result.page };
     }
   }
@@ -892,6 +918,7 @@ export class DesktopAdapter extends EventEmitter {
       case 'thread.settings.update': return this.updateSettings(args);
       case 'message.send': {
         const threadId = requireString(args.threadId, 'threadId'); const prompt = requireString(args.text ?? args.prompt, 'text', 100000);
+        if (args.expectedStoppedTurnId !== undefined) checkContinuation(args, await this.readThread(args, { liveOnly: true, refresh: true, loadHistory: false }));
         return this.tool('send_message_to_thread', { threadId, prompt, ...(args.hostId ? { hostId: args.hostId } : {}), ...(args.model ? { model: args.model } : {}), ...(args.thinking ? { thinking: args.thinking } : {}) });
       }
       case 'thread.create': {

@@ -212,6 +212,19 @@ private fun executionState(message:JSONObject):ExecutionState {
     }
 }
 
+@Composable internal fun StoppedTask(durationMs:Long?,nextStep:String?){
+    val elapsed=when {
+        durationMs==null || durationMs<0 -> ""
+        durationMs<1000 -> "，用时不到 1 秒"
+        durationMs<60000 -> "，已用时 ${durationMs/1000} 秒"
+        else -> "，已用时 ${durationMs/60000} 分 ${durationMs/1000%60} 秒"
+    }
+    Column(Modifier.padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Text("任务已停止$elapsed",fontSize=13.sp,color=PocketPalette.muted)
+        nextStep?.let{Text(it,fontSize=13.sp,color=PocketPalette.muted)}
+    }
+}
+
 @Composable internal fun LiveTaskProgress(activity:ThreadActivity,connected:Boolean,syncIssue:String?,messages:List<JSONObject>,onRefresh:()->Unit){
     val running=connected&&activity==ThreadActivity.RUNNING
     val last=messages.lastOrNull{it.optString("role")!="user"&&it.optString("type")!="queuedUserMessage"}

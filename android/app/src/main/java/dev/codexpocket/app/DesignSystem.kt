@@ -107,6 +107,7 @@ object PocketPalette {
             "发送"->{val p=Path().apply{moveTo(.24f*s,.15f*s);lineTo(.88f*s,.5f*s);lineTo(.24f*s,.85f*s);lineTo(.36f*s,.5f*s);close()};drawPath(p,color,style=stroke);line(.39f,.5f,.82f,.5f)}
             "前往"->{line(.16f,.5f,.84f,.5f);line(.56f,.23f,.84f,.5f);line(.84f,.5f,.56f,.77f)}
             "停止"->drawRoundRect(color,Offset(s*.25f,s*.25f),Size(s*.5f,s*.5f),CornerRadius(s*.06f))
+            "继续"->drawPath(Path().apply{moveTo(.26f*s,.18f*s);quadraticTo(.26f*s,.09f*s,.35f*s,.14f*s);lineTo(.84f*s,.44f*s);quadraticTo(.93f*s,.5f*s,.84f*s,.56f*s);lineTo(.35f*s,.86f*s);quadraticTo(.26f*s,.91f*s,.26f*s,.82f*s);close()},color)
             "检查"->{line(.2f,.52f,.4f,.72f);line(.4f,.72f,.8f,.28f)}
             "网页"->{drawCircle(color,s*.38f,style=stroke);drawOval(color,Offset(.33f*s,.12f*s),Size(.34f*s,.76f*s),style=stroke);line(.13f,.5f,.87f,.5f)}
             "局域网"->{drawArc(color,215f,110f,false,Offset(s*.06f,s*.16f),Size(s*.88f,s*.88f),style=stroke);drawArc(color,215f,110f,false,Offset(s*.23f,s*.36f),Size(s*.54f,s*.54f),style=stroke);drawArc(color,215f,110f,false,Offset(s*.4f,s*.56f),Size(s*.2f,s*.2f),style=stroke);drawCircle(color,s*.04f,Offset(s*.5f,s*.86f))}

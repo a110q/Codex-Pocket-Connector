@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeQueuedMessages, orderedTurns, normalizeProjectMembership, normalizeLocalProjectHost } from './desktop-adapter.mjs';
+import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeQueuedMessages, orderedTurns, normalizeProjectMembership, normalizeLocalProjectHost, checkContinuation } from './desktop-adapter.mjs';
 import { AppServerClient } from './app-server-client.mjs';
 import { localCodexHome, localControlSocket } from './desktop-sharing.mjs';
 import { DesktopOwnerBridge } from './desktop-owner-bridge.mjs';
@@ -603,11 +603,14 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     // Read the queue before history. If the writer consumes an item between
     // the two reads, normalizeSnapshot keeps only the canonical message.
-    const queuedMessages = this.canUseDesktopQueue() ? normalizeQueuedMessages(await this.readServerQueuedMessages(threadId, 'local')) : [];
+    const queue = shared || this.ownedThreads.has(threadId) || this.canUseDesktopQueue()
+      ? await this.readServerQueuedMessages(threadId, 'local') : [];
     const state = await this.storedState(threadId);
     const live = this.ownedThreads.has(threadId) || (shared && this.sharedThreads.has(threadId) && !!this.sharedDesktop);
     if (!live && options.liveOnly) throw this.ownerUnavailable(threadId);
-    return { ...normalizeSnapshot(state, { queuedMessages }), tokenUsage:this.extensions.tokens.get(threadId)??null, source: 'codex-app-server', live, ...(!live ? { liveUnavailable: '实时记录暂未同步，正在自动重试' } : {}) };
+    const snapshot = normalizeSnapshot(state, { queuedMessages: normalizeQueuedMessages(queue), live });
+    if (live && snapshot.stoppedTurn && queue === null) snapshot.queueUnavailable = true;
+    return { ...snapshot, tokenUsage:this.extensions.tokens.get(threadId)??null, source: 'codex-app-server', live, ...(!live ? { liveUnavailable: '正在定时读取对话，实时连接会自动重试' } : {}) };
   }
   canUseDesktopQueue() {
     return (this.options.platform ?? process.platform) === 'darwin' && this.options.sharedDesktop !== false &&
@@ -681,6 +684,11 @@ export class StandaloneAdapter extends DesktopAdapter {
   }
   async queueForDesktop(args, input, conflict) {
     const { threadId, clientUserMessageId } = args;
+    // An interrupt pauses automatic queue processing. Only the original
+    // writer can restart it; a queued receipt would not mean "continue".
+    if (args.expectedStoppedTurnId !== undefined) {
+      throw notSubmitted(new Error('任务已停止，请在电脑的原对话中继续。手机没有重复发送。'));
+    }
     const original = this.states.get(threadId);
     // Only a phone submission refused before turn/start may use the existing
     // writer's queue. Never try to take its lock or start the queued turn.
@@ -763,6 +771,7 @@ export class StandaloneAdapter extends DesktopAdapter {
           catch { throw this.ownerUnavailable(threadId); }
         }
         if (snapshot.source !== 'desktop-live') throw new Error('桌面实时连接尚未恢复，消息尚未发送，请稍后重试。');
+        checkContinuation(args, snapshot);
       } catch (error) { throw notSubmitted(error); }
       const clientUserMessageId = args.clientUserMessageId ?? randomUUID();
       let method, params;
@@ -790,8 +799,14 @@ export class StandaloneAdapter extends DesktopAdapter {
       }
     } catch (error) { throw notSubmitted(error); }
     const server = sharedClient ?? this.serverFor(threadId);
+    if (args.expectedStoppedTurnId !== undefined) {
+      const queue = await this.readServerQueuedMessages(threadId, 'local');
+      if (!queue) throw notSubmitted(new Error('暂时无法确认排队状态，未发送“继续”。请稍后重试。'));
+      if (queue.length) throw notSubmitted(new Error('已有消息排队，未重复发送“继续”。'));
+    }
     try { state = await this.storedState(threadId, server); } catch (error) { throw notSubmitted(error); }
     if (state.id !== threadId || state.canAcceptDirectInput === false) throw this.ownerUnavailable(threadId);
+    if (args.expectedStoppedTurnId !== undefined) checkContinuation(args, normalizeSnapshot(state));
     const active = state.status?.type === 'idle' ? null : state.turns.findLast(t => t.status === 'inProgress');
     if (!this.ready || this.serverFor(threadId) !== server || (!this.ownedThreads.has(threadId) && !this.sharedThreads.has(threadId))) throw notSubmitted(new Error('Codex 共享连接已断开，消息尚未发送。'));
     const clientUserMessageId = args.clientUserMessageId ?? randomUUID();

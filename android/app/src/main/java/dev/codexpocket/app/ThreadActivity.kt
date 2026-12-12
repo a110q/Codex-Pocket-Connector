@@ -54,3 +54,16 @@ internal fun threadActivity(thread: JSONObject, requests: JSONArray? = null): Th
 }
 
 internal fun threadIdentity(thread: JSONObject) = normalizeLocalThreadHost(thread).optString("hostId", "local") + ":" + thread.optString("id")
+
+internal fun JSONObject.turnIdOrNull(field: String) = optString(field).takeIf { it.isNotBlank() && it != "null" }
+
+internal fun stoppedTurnId(snapshot: JSONObject?): String? {
+    val thread = snapshot?.optJSONObject("thread") ?: return null
+    val id = thread.turnIdOrNull("lastTurnId") ?: return null
+    if (thread.optBoolean("runtimeInvalidated") || thread.turnIdOrNull("activeTurnId") != null ||
+        threadActivity(thread, snapshot.optJSONArray("requests")) != ThreadActivity.IDLE ||
+        thread.optString("lastTurnStatus") !in setOf("interrupted", "stopped", "cancelled")) return null
+    // Older stored snapshots can report an unfinished desktop turn as interrupted.
+    val confirmed = snapshot.optJSONObject("stoppedTurn")?.optString("id")
+    return id.takeIf { if (confirmed != null) confirmed == id else snapshot.optBoolean("live", true) }
+}
