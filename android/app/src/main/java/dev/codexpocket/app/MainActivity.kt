@@ -506,8 +506,10 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon("文件夹",Modifier.size(12.dp))}
                     Spacer(Modifier.width(5.dp));Text(project?.label()?:snapshot?.optJSONObject("thread")?.optString("cwd")?.takeIf{it.isNotBlank()&&it!="null"}?.substringAfterLast('/')?:"独立对话",Modifier.weight(1f,false),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(snapshot!=null){
-                        val stateColor=when{!model.connected->PocketPalette.muted;activity.waiting->MaterialTheme.colorScheme.tertiary;activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.primary}
-                        Text(" · "+(if(!model.connected)"上次："else"")+activity.label,fontSize=12.sp,color=stateColor,maxLines=1)
+                        val historyOnly=activity==ThreadActivity.IDLE&&(!snapshot.optBoolean("live",true)||model.chatSyncIssue!=null)
+                        val stateColor=when{!model.connected||historyOnly->PocketPalette.muted;activity.waiting->MaterialTheme.colorScheme.tertiary;activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.primary}
+                        val label=when{historyOnly->"历史记录";!model.connected->"上次："+activity.label;else->activity.label}
+                        Text(" · $label",fontSize=12.sp,color=stateColor,maxLines=1)
                     }
                 }
             }

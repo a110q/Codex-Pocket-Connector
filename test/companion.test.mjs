@@ -24,6 +24,18 @@ test('receipt inspection never executes an unknown operation and can confirm a d
   assert.deepEqual(await ledger.inspect(rejected),{state:'rejected',error:'not sent'});
 });
 
+test('an owner refusal survives reconnect and restart without retrying the draft', async t => {
+  const directory=resolve('.private/tests',randomUUID());mkdirSync(directory,{recursive:true});
+  const file=resolve(directory,'commands.sqlite');
+  const command={id:randomUUID(),action:'message.send',args:{threadId:'original',text:'draft'}};
+  let ledger=new CommandLedger(file);t.after(()=>ledger.close());
+  const code='DESKTOP_OWNER_UNAVAILABLE';
+  await assert.rejects(ledger.run(command,()=>{throw Object.assign(Error('not sent'),{code,notSubmitted:true})}),{code});
+  ledger.close();ledger=new CommandLedger(file);
+  assert.deepEqual(await ledger.inspect(command),{state:'rejected',error:'not sent',errorCode:code});
+  await assert.rejects(ledger.run(command,()=>assert.fail('must not resend')), {code,notSubmitted:true,uncertain:false});
+});
+
 test('mutation retries share one execution and stay deduplicated after restarting the ledger', async () => {
   const directory = resolve('.private/tests', randomUUID()); mkdirSync(directory, { recursive: true });
   const path = `${directory}/commands.sqlite`; let ledger = new CommandLedger(path), count = 0;

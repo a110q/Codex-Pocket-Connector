@@ -123,7 +123,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     for (const id of this.sharedThreads) this.forgetSharedThread(id, client);
     client.close();
   }
-  async connectSharedDesktop({ recover = false } = {}) {
+  async connectSharedDesktop({ recover = false, writerChanged = false } = {}) {
     if (this.options.sharedDesktop === false) return null;
     const localMac = (this.options.platform ?? process.platform) === 'darwin' && !this.options.createSharedClient;
     // The Mac control socket is a fallback for an existing chat only. Do not
@@ -131,14 +131,15 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (localMac && !recover) return null;
     if (this.sharedConnecting) return this.sharedConnecting;
     if (this.sharedDesktop) return this.sharedDesktop;
-    if (!this.ready || Date.now() < this.sharedRetryAt) return null;
+    if (!this.ready || (!writerChanged && Date.now() < this.sharedRetryAt)) return null;
     let client;
     try { client = localMac ? this.desktopManagementClient() : this.sharedDesktopClient(); }
     catch { return null; }
     if (!client) return null;
     this.sharedDesktop = client;
     const generation = this.sharedGeneration;
-    const diagnostic = (event, error) => this.emit('diagnostic', { event, details: { stage: 'shared-proxy', transport: 'shared-proxy', ...(error?.code != null ? { code: error.code } : {}) } });
+    const transport = localMac ? 'shared-socket' : 'shared-proxy';
+    const diagnostic = (event, error) => this.emit('diagnostic', { event, details: { stage: transport, transport, ...(error?.code != null ? { code: error.code } : {}) } });
     client.on('diagnostic', value => this.emit('diagnostic', value));
     client.on('notification', message => { if (this.sharedDesktop === client) this.onServerEvent(message); });
     client.on('request', message => {
@@ -166,12 +167,18 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.sharedConnecting = connecting;
     try { return await connecting; } finally { if (this.sharedConnecting === connecting) this.sharedConnecting = null; }
   }
-  async attachSharedThread(threadId, { recover = false } = {}) {
+  async attachSharedThread(threadId, { recover = false, writerChanged = false } = {}) {
     if (this.ownedThreads.has(threadId)) return false;
-    if (this.sharedAttachments.has(threadId)) return this.sharedAttachments.get(threadId);
+    const pending = this.sharedAttachments.get(threadId);
+    if (pending) {
+      // A history read started before writer discovery is not a fresh check.
+      if (!writerChanged || await pending) return pending;
+      if (this.sharedAttachments.has(threadId)) return this.sharedAttachments.get(threadId);
+    }
     const attaching = (async () => {
-      const client = await this.connectSharedDesktop({ recover: recover || this.sharedThreads.has(threadId) });
+      const client = await this.connectSharedDesktop({ recover: recover || this.sharedThreads.has(threadId), writerChanged });
       if (!client) return false;
+      const stage = client.controlSocket ? 'shared-socket' : 'shared-proxy';
       const current = () => this.ready && this.sharedDesktop === client;
       try {
         // A daemon may belong to an unrelated CLI session. Its existence alone
@@ -180,24 +187,24 @@ export class StandaloneAdapter extends DesktopAdapter {
         if (!current()) return false;
         if (!loaded.includes(threadId)) {
           this.forgetSharedThread(threadId, client);
-          this.emit('diagnostic', { event: 'desktop.shared.thread.unavailable', details: { stage: 'shared-proxy' } });
+          this.emit('diagnostic', { event: 'desktop.shared.thread.unavailable', details: { stage } });
           return false;
         }
-        const attached = this.sharedThreads.has(threadId);
-        this.sharedThreads.add(threadId);
         // Joining an already-loaded thread subscribes this client to the same
         // writer. No second app-server process or new thread is created.
-        if (!attached) {
+        if (!this.sharedThreads.has(threadId)) {
           const response = await client.request('thread/resume', { threadId, excludeTurns: true });
           if (!current()) return false;
           if (response.thread?.id !== threadId) throw new Error('Codex 返回的对话与请求不一致。');
+          this.sharedThreads.add(threadId);
           this.rememberSettings(response);
-          this.emit('diagnostic', { event: 'desktop.shared.thread.attached', details: { stage: 'shared-proxy' } });
+          this.emit('diagnostic', { event: 'desktop.shared.thread.attached', details: { stage } });
         }
+        this.ownerErrors.delete(`local:${threadId}`);
         return true;
       } catch (error) {
-        this.forgetSharedThread(threadId, client);
-        this.emit('diagnostic', { event: 'desktop.shared.thread.unavailable', details: { stage: 'shared-proxy', code: error.code } });
+        if (current()) this.forgetSharedThread(threadId, client);
+        this.emit('diagnostic', { event: 'desktop.shared.thread.unavailable', details: { stage, code: error.code } });
         return false;
       }
     })();
@@ -471,6 +478,9 @@ export class StandaloneAdapter extends DesktopAdapter {
   }
   ownerUnavailable(threadId) {
     const cause = this.ownerErrors.get(`local:${threadId}`);
+    if ((this.options.platform ?? process.platform) === 'darwin' && !this.ipcAvailable && this.options.sharedDesktop !== false) {
+      return notSubmitted(Object.assign(new Error('消息尚未发送，草稿已保留。请在 Mac 连接器的“连接 Codex”中开启“跨端同步”，打开原对话后再发送。'), { code: 'DESKTOP_OWNER_UNAVAILABLE' }));
+    }
     const reason = /timed? ?out|timeout/i.test(cause?.message ?? '') ? '桌面 Codex 响应超时' :
       /ENOENT|ECONNREFUSED|closed|disconnected/i.test(cause?.message ?? '') ? '桌面 Codex 本地连接已断开' : '桌面 Codex 暂未提供这条对话的控制连接';
     return notSubmitted(Object.assign(new Error(`${reason}。消息尚未发送，草稿已保留。请在电脑的 Codex 中打开这条对话，再点手机上的“刷新对话”。`), { code: 'DESKTOP_OWNER_UNAVAILABLE' }));
@@ -552,7 +562,9 @@ export class StandaloneAdapter extends DesktopAdapter {
     const threadId = string(args.threadId, '对话 ID', 200);
     if (args.hostId && args.hostId !== 'local') throw new Error('独立连接暂不支持远程主机上的对话。');
     const recover = args.recoverLive === true;
-    const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId, { recover });
+    const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId, {
+      recover: recover || (args.refreshLive === true && !this.ipcAvailable),
+    });
     if (!this.ownedThreads.has(threadId) && !shared) {
       // The existing desktop remains the owner; never resume its running turn
       // in a second app-server merely to read or send a message.
@@ -644,7 +656,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     const inputText=attachmentText(text,args.files);
     const input = [...(inputText ? [{ type: 'text', text:inputText, text_elements: [] }] : []), ...(args.imagePaths ?? []).map(path => ({ type: 'localImage', path }))];
     const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId);
-    const sharedClient = shared ? this.sharedDesktop : null;
+    let sharedClient = shared ? this.sharedDesktop : null;
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
     let owner = !this.ownedThreads.has(threadId) && !shared ? await this.desktopOwner(threadId) : null;
     if (!owner && !shared) {
@@ -652,11 +664,14 @@ export class StandaloneAdapter extends DesktopAdapter {
       catch (error) {
         // A refused resume has not submitted a turn. The desktop may have
         // opened the chat after discovery, or its IPC may just have reconnected.
-        if (writerConflict(error) || error.desktopOwned) {
-          owner = await this.desktopOwner(threadId, 'local', { recover: true });
-          if (!owner) throw this.ownerUnavailable(threadId);
+        if (!writerConflict(error) && !error.desktopOwned) throw notSubmitted(error);
+        owner = await this.desktopOwner(threadId, 'local', { recover: true });
+        // The desktop may now own the chat on the shared server, even if the
+        // pre-resume list was empty or its old socket was cooling down.
+        if (!owner) {
+          if (!await this.attachSharedThread(threadId, { recover: true, writerChanged: true })) throw this.ownerUnavailable(threadId);
+          sharedClient = this.sharedDesktop;
         }
-        if (!owner) throw notSubmitted(error);
       }
     }
     if (owner) {

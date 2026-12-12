@@ -237,6 +237,66 @@ class ThreadStatusTest {
         Assert.assertEquals(1, peer.actions.count { it == "thread.delete" })
     }
 
+    @Test fun idleHistoryDoesNotPromiseSendingBeforeTheDesktopIsAttached(){
+        val original=peer.extra
+        val live=java.util.concurrent.atomic.AtomicBoolean(false)
+        val text="继续检查刚才的结果"
+        peer.requestErrorCode="DESKTOP_OWNER_UNAVAILABLE"
+        peer.requestError={action,_->if(action=="message.send"&&!live.get())"消息尚未发送，草稿已保留。请在 Mac 连接器的“连接 Codex”中开启“跨端同步”，打开原对话后再发送。" else null}
+        peer.extra={action,args->when(action){
+            "thread.read"->data("idle","idle").put("source","codex-app-server").put("live",live.get())
+            "message.send"->JSONObject().put("submitted",true)
+            else->original?.invoke(action,args)
+        }}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        compose.setContent{PocketTheme("light"){ChatScreen(model)}}
+        compose.onNodeWithText(" · 历史记录").assertIsDisplayed()
+        compose.onNodeWithContentDescription("聊天输入框").performTextInput(text)
+        compose.onNodeWithContentDescription("发送").performClick()
+        until{peer.messages.size==1&&model.pendingOperation==null&&model.draft==text}
+        compose.onNodeWithText(" · 可继续").assertDoesNotExist()
+        Assert.assertTrue(model.error.orEmpty().contains("跨端同步"))
+        Assert.assertEquals(text,SecureStore(context,filename).load().getJSONObject("drafts").getString("5:local:idle"))
+        live.set(true);compose.runOnUiThread{model.refreshSelectedSnapshot(force=true)}
+        until(10000){model.chatSyncIssue==null&&model.snapshot?.optBoolean("live")==true}
+        compose.onNodeWithText(" · 可继续").assertIsDisplayed()
+        Assert.assertNull(model.error)
+        Assert.assertEquals("对话已恢复，草稿未发送。请确认后点发送。",model.notice)
+        Assert.assertEquals(1,peer.messages.size)
+        compose.onNodeWithContentDescription("发送").performClick()
+        until{peer.messages.size==2&&!model.busy&&model.pendingOperation==null&&model.draft.isEmpty()}
+        Assert.assertTrue(peer.messages.all{it.getString("threadId")=="idle"&&it.getString("text")==text})
+    }
+
+    @Test fun rejectedDraftAndRecoveryStayWithTheOriginalChat(){
+        val original=peer.extra
+        val text="仅留在第一条对话的草稿"
+        peer.requestErrorCode="DESKTOP_OWNER_UNAVAILABLE"
+        peer.requestError={action,_->if(action=="message.send")"消息尚未发送，草稿已保留。" else null}
+        peer.extra={action,args->
+            if(action=="thread.read"){
+                val id=args.getString("threadId")
+                data(id,"idle").put("live",id!="idle")
+            }else original?.invoke(action,args)
+        }
+        start()
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        compose.runOnUiThread{model.draft=text;model.send(text)}
+        until{model.pendingOperation==null&&model.error!=null&&model.draft==text}
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="web"})}
+        until{model.snapshot?.optJSONObject("thread")?.optString("id")=="web"&&!model.loadingThread}
+        peer.snapshot(data("idle","idle",2).put("live",true))
+        peer.snapshot(data("web","idle",3).put("live",true))
+        until{model.snapshot?.optInt("revision")==3}
+        Assert.assertEquals("web",model.selected?.optString("id"))
+        Assert.assertNull(model.notice);Assert.assertNull(model.error);Assert.assertTrue(model.draft.isEmpty())
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{!model.loadingThread&&model.draft==text}
+        Assert.assertEquals("idle",peer.messages.single().getString("threadId"))
+    }
+
     @Test fun foregroundChatRecoversOnTheSameConnectionAndResubmitsOnlyOnTap(){
         val original=peer.extra
         val live=java.util.concurrent.atomic.AtomicBoolean(false)

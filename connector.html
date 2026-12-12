@@ -240,7 +240,7 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <section data-panel="2" hidden data-title="连接 Codex" aria-labelledby="page-title">
 <div class="card"><div class="connect-card"><div class="icon-box" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/></svg></div><div><span class="inline-note" id="mode-label"></span><h2 id="codex-title">准备连接</h2><p id="codex-detail">确认 Codex 已安装并登录，然后开始连接。</p></div></div><div class="actions"><button class="primary" id="connect">连接 Codex</button>
 <button class="primary" id="to-pair" hidden disabled>配对手机</button></div>
-<details class="installation" id="shared-desktop" hidden><summary>跨端删除与归档<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary><p id="shared-desktop-status" role="status">从这里打开 Codex，让手机和电脑可以同步删除、归档已打开的对话。已配对的手机不用重新扫码。</p><div class="actions"><button class="secondary" id="open-shared">打开 Codex（跨端同步）</button></div></details>
+<details class="installation" id="shared-desktop" hidden><summary>跨端同步：发送、删除与归档<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary><p id="shared-desktop-status" role="status" hidden></p><div class="actions"><button class="secondary" id="open-shared">打开 Codex（跨端同步）</button></div></details>
 <details class="installation" id="installation"><summary>更改 Codex 安装位置<svg viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg></summary><div class="field"><label for="codex-path">Codex 安装目录或运行程序</label><div class="path-row"><input id="codex-path" placeholder="输入完整路径，或点击选择目录" autocomplete="off" spellcheck="false"><button class="secondary" id="pick-path">选择目录</button></div><div class="path-hint" id="detected-path"></div><div class="actions" style="margin-top:6px"><button class="secondary" id="save-path">保存并重新连接</button></div></div></details>
 <button class="secondary" id="connection-export">导出连接诊断</button></div><div class="bottom-line"><button id="back-mode">← 更换连接方式</button><span>首次连接需用手机扫码，并在电脑上确认。</span></div></section>
 <section data-panel="3" hidden data-title="配对手机" aria-labelledby="page-title">
@@ -667,8 +667,8 @@ $('#update-install-hint').textContent=value.platform==='macos'?'安装包已下�
 async function updateCall(path,body){try{renderUpdate(await api(path,body))}catch(e){$('#update-error').hidden=false;
 $('#update-error').textContent=e.message}}
 $('#open-shared').onclick=()=>run(async()=>{
-  const status=$('#shared-desktop-status');status.textContent='正在检查 Codex 桌面连接…';
-  try{const result=await api('/api/codex/open-shared',{});status.textContent={connected:'已确认桌面连上共享服务。下次启动 Codex 时，也请从这里打开。', 'quit-required':'Codex 已打开，但未确认连接共享服务。请先保存工作并正常退出 Codex（⌘Q），再点击这里。不用退出 Pocket 连接器。',unconfirmed:'已请求打开 Codex，但未确认共享连接。请检查桌面是否已打开，或退出 Codex 后重试。'}[result.status]||'未确认共享连接，请重试。'}catch(e){status.textContent='没有开启跨端同步。';throw e}
+  const status=$('#shared-desktop-status');status.hidden=false;status.textContent='正在检查 Codex 桌面连接…';
+  try{const result=await api('/api/codex/open-shared',{});status.textContent={connected:'桌面已连接共享服务。请打开需要继续的原对话。', 'quit-required':'桌面已打开，未确认跨端同步。请先保存工作，正常退出 Codex 或含 Codex 的 ChatGPT，再从这里打开。保留 Pocket 连接器。',unconfirmed:'已请求打开 Codex，暂未确认跨端同步。'}[result.status]||'未确认共享连接，请重试。'}catch(e){status.textContent='没有开启跨端同步。';throw e}
 });
 $('#updates-nav').onclick=async()=>{step('updates');await updateCall('/api/updates')};
 $('#update-check').onclick=()=>updateCall('/api/updates/check',{});

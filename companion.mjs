@@ -39,6 +39,10 @@ export function relayRequest(config, path, body, token = config.desktopToken) {
   });
 }
 
+// Only this confirmed pre-submit refusal needs a dedicated recovery cue on the phone.
+const ownerRefusal = error => error.notSubmitted && !error.uncertain && error.code === 'DESKTOP_OWNER_UNAVAILABLE'
+  ? { errorCode: error.code } : {};
+
 export class CommandLedger {
   constructor(path) {
     this.db = new DatabaseSync(path); this.pending = new Map();
@@ -62,7 +66,10 @@ export class CommandLedger {
       if (this.pending.has(command.id)) return this.pending.get(command.id);
       if (previous.state === 'done') return JSON.parse(previous.response);
       this.resolveRefusedWriter(previous);
-      if (previous.state === 'rejected') throw Object.assign(new Error(JSON.parse(previous.response).error), { notSubmitted: true, uncertain: false });
+      if (previous.state === 'rejected') {
+        const { error, errorCode } = JSON.parse(previous.response);
+        throw Object.assign(new Error(error), { code: errorCode, notSubmitted: true, uncertain: false });
+      }
       if (reconcile) {
         const receipt = await reconcile();
         if (receipt) {
@@ -84,7 +91,7 @@ export class CommandLedger {
         const confirmed = this.db.prepare('SELECT state,response FROM commands WHERE id=?').get(command.id);
         if (confirmed?.state === 'done') return JSON.parse(confirmed.response);
         if (e.notSubmitted === true && e.uncertain !== true) {
-          this.db.prepare('UPDATE commands SET state=?,response=? WHERE id=?').run('rejected', JSON.stringify({ error: e.message }), command.id);
+          this.db.prepare('UPDATE commands SET state=?,response=? WHERE id=?').run('rejected', JSON.stringify({ error: e.message, ...ownerRefusal(e) }), command.id);
           throw Object.assign(e, { uncertain: false });
         }
         this.db.prepare('UPDATE commands SET state=?,response=? WHERE id=?').run('uncertain', JSON.stringify({ error: e.message }), command.id);
@@ -100,7 +107,7 @@ export class CommandLedger {
     if (previous.action !== command.action || previous.args_hash !== digest(JSON.stringify(command.args))) throw new Error('请求 ID 已被用于不同操作');
     this.resolveRefusedWriter(previous);
     const result = row => row.state === 'done' ? { state: 'done', result: JSON.parse(row.response) }
-      : row.state === 'rejected' ? { state: 'rejected', error: JSON.parse(row.response).error }
+      : row.state === 'rejected' ? { state: 'rejected', ...JSON.parse(row.response) }
       : { state: this.pending.has(command.id) ? 'running' : 'uncertain' };
     if (previous.state === 'done' || previous.state === 'rejected') return result(previous);
     if (reconcile) {
@@ -380,7 +387,12 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
             return result;
           }, payload.action === 'message.send' && adapter.confirmMessage ? () => adapter.confirmMessage({ ...payload.args, clientUserMessageId: payload.id }) : undefined);
           if (link.isCurrent(socket) && channel === requestChannel) send({ type: 'response', id: payload.id, result: result ?? {} });
-        } catch (e) { if (link.isCurrent(socket) && channel === requestChannel) send({ type: 'response', id: payload.id, error: e.message, uncertain: !!e.uncertain }); }
+        } catch (e) {
+          if (link.isCurrent(socket) && channel === requestChannel) {
+            const refusal = ownerRefusal(e);
+            send({ type: 'response', id: payload.id, error: e.message, uncertain: !!e.uncertain, ...(refusal.errorCode ? { result: refusal } : {}) });
+          }
+        }
       } catch { connectionLog('frame.rejected'); /* No payload or credentials are recorded. */ }
     }
   });

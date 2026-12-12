@@ -2,6 +2,7 @@ import { PRODUCT_VERSION } from './version.mjs';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import net from 'node:net';
+import { Duplex } from 'node:stream';
 import { existsSync } from 'node:fs';
 import WebSocket from 'ws';
 import { diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
@@ -80,6 +81,9 @@ export class AppServerClient extends EventEmitter {
       if (this.child !== child) return;
       this.diagnostic(event, { ...details, transport, pendingCount: this.pending.size });
       this.child = null;
+      if (this.proxy) {
+        const socket = this.socket; this.socket = null; socket?.terminate();
+      }
       const error = Object.assign(new Error(message), safeDiagnosticDetails(details));
       for (const waiter of this.pending.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error(message), { ...safeDiagnosticDetails(details), uncertain: mutatingRequest(waiter.method) })); }
       this.pending.clear();
@@ -92,6 +96,16 @@ export class AppServerClient extends EventEmitter {
     child.stdin.on('error', error => ended('Codex 服务连接已关闭。', 'appserver.stdin.error', { ...diagnosticError(error), stage: 'stdio' }));
     // stderr can contain provider configuration; never forward it to the UI.
     child.stderr.on('data', () => {});
+    if (this.proxy) {
+      // `app-server proxy` forwards raw bytes to the daemon. Its /rpc endpoint
+      // expects a WebSocket handshake, not the private server's JSON lines.
+      if (!child.pid) {
+        try { await once(child, 'spawn'); }
+        catch (error) { throw codexLaunchError(error, this.platform, 'spawn'); }
+      }
+      if (this.child !== child) throw new Error('Codex 连接已取消。');
+      return this.startSocket(() => Duplex.from({ readable: child.stdout, writable: child.stdin }));
+    }
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => {
       if (this.child !== child) return;
@@ -113,17 +127,17 @@ export class AppServerClient extends EventEmitter {
     });
     try { await this.initialize(); } catch (error) { if (this.child === child) this.close(); throw error; }
   }
-  async startSocket() {
+  async startSocket(createConnection = () => net.createConnection(this.controlSocket)) {
     if (this.socket?.readyState === WebSocket.OPEN) return;
-    // The URL selects the daemon's HTTP route; the connection is only AF_UNIX.
+    // The URL selects the daemon's HTTP route. Both transports stay local.
     const socket = new WebSocket('ws://localhost/rpc', {
-      createConnection: () => net.createConnection(this.controlSocket),
+      createConnection,
       handshakeTimeout: this.timeoutMs, maxPayload: 64 * 1024 * 1024, perMessageDeflate: false,
     });
     this.socket = socket;
     const ended = (error = {}) => {
       if (this.socket !== socket) return;
-      this.diagnostic('appserver.socket.error', { ...diagnosticError(error), stage: 'shared-socket', pendingCount: this.pending.size });
+      this.diagnostic('appserver.socket.error', { ...diagnosticError(error), stage: this.proxy ? 'shared-proxy' : 'shared-socket', pendingCount: this.pending.size });
       this.socket = null;
       const message = 'Codex 桌面共享服务连接已断开。';
       for (const waiter of this.pending.values()) {
@@ -131,6 +145,7 @@ export class AppServerClient extends EventEmitter {
         waiter.reject(Object.assign(new Error(message), { uncertain: mutatingRequest(waiter.method) }));
       }
       this.pending.clear();
+      if (this.proxy) this.close();
       this.emit('disconnect', new Error(message));
     };
     socket.on('error', ended);
@@ -163,7 +178,7 @@ export class AppServerClient extends EventEmitter {
   }
   send(value) {
     if (this.socket?.readyState === WebSocket.OPEN) { this.socket.send(JSON.stringify(value)); return; }
-    if (!this.child?.stdin.writable) throw new Error('Codex 尚未连接。');
+    if (this.proxy || !this.child?.stdin.writable) throw new Error('Codex 尚未连接。');
     this.child.stdin.write(JSON.stringify(value) + '\n');
   }
   request(method, params = {}, timeoutMs = this.timeoutMs) {

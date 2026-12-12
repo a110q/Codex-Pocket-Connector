@@ -271,6 +271,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         cacheWrite = Runnable { persist() }.also { handler.postDelayed(it, 1000) }
     }
     var chatSyncIssue by mutableStateOf<String?>(null); private set
+    private var ownerRefusal:Pair<String,String>?=null
     private var chatSyncRequest:Any?=null
     private var liveChatUpdates=0L
     private var lastChatSnapshotAt=0L
@@ -753,6 +754,15 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         if(!olderPage){
             lastChatSnapshotAt=android.os.SystemClock.elapsedRealtime()
             val live=accepted.optBoolean("live",true)
+            val refusal=ownerRefusal
+            if(refusal!=null && accepted.optBoolean("live") && !replaceWindow && !stale && pendingOperation==null &&
+                accepted.optJSONObject("thread")?.let(::threadIdentity)==refusal.first){
+                if(error==refusal.second && selected?.let(::threadIdentity)==refusal.first){
+                    error=null
+                    notice="对话已恢复，草稿未发送。请确认后点发送。"
+                }
+                ownerRefusal=null
+            }
             if(live && chatSyncIssue!=null)connectionLog.record("chat.sync.recovered")
             if(!live && chatSyncIssue==null)connectionLog.record("chat.sync.history")
             chatSyncIssue=when{
@@ -899,7 +909,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     private fun deliver(op: JSONObject, onSuccess: (JSONObject) -> Unit = {}) {
         busy = true;pendingStatus="正在等待电脑确认操作…";pendingCompletion=op.getString("id") to onSuccess
-        if(op.optString("action")=="message.send")connectionLog.record("chat.send.request")
+        if(op.optString("action")=="message.send"){ownerRefusal=null;connectionLog.record("chat.send.request")}
         request(op.getString("action"), op.getJSONObject("args"), op.getString("id")) { result, problem ->
             completePending(op,result,problem)
         }
@@ -923,7 +933,10 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 if (message) {
                     val args = op.getJSONObject("args"); val host = args.optString("hostId", "local"); val id = args.optString("threadId")
                     if (drafts.text(host, id).isEmpty()) drafts = drafts.withDraft(host, id, args.optString("text"))
-                    if(selected?.optString("id")==id && selected?.optString("hostId","local")==host)refreshSelectedSnapshot(force=true)
+                    if(selected?.optString("id")==id && selected?.optString("hostId","local")==host){
+                        if(result.optString("errorCode")=="DESKTOP_OWNER_UNAVAILABLE")ownerRefusal=selected?.let{threadIdentity(it) to problem}
+                        refreshSelectedSnapshot(force=true)
+                    }
                 }
                 persist()
             } else {
@@ -952,7 +965,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                         if(pendingOperation?.optString("id")!=op.optString("id"))break
                         when(receipt.optString("state")) {
                             "done"->{completePending(op,(receipt.optJSONObject("result")?:JSONObject()).put("_confirmed",true),null);break}
-                            "rejected"->{completePending(op,JSONObject().put("_confirmed",true),receipt.optString("error","操作未执行，请重试"));break}
+                            "rejected"->{completePending(op,receipt.put("_confirmed",true),receipt.optString("error","操作未执行，请重试"));break}
                             "not_found"->{busy=false;pendingStatus="电脑未找到这次操作的记录，请先检查会话再重发。";break}
                             "running"->{busy=false;pendingStatus="电脑已收到操作，正在确认结果…"}
                             "uncertain"->{busy=false;pendingStatus="正在核对上次操作结果，请勿重复发送。"}

@@ -44,15 +44,15 @@
 
 ## 下载安装
 
-**Android、Windows、macOS 统一为 0.9.25.2（构建号 79）。请同时升级手机和电脑连接器。** 手机停在聊天页、电脑显示在线时，如果对话暂时只能读到历史记录，手机会重新读取实时内容。电脑明确拒收的消息会回到草稿；收件结果不明时可点「重新确认」，不会自动重发。
+**Android、Windows、macOS 统一为 0.9.25.3（构建号 80）。请同时升级手机和电脑连接器。** 电脑在线但原对话只能读取历史记录时，连接器会重新检查能否接入原对话。若电脑明确拒收，手机保留草稿，恢复后请确认再点发送。结果不明时先点「重新确认」，不会自动重发。
 
-本版还调整了手机工作空间、聊天和工具页。电脑用蓝色、青绿色和橙色图标区分三种连接方式。详见[手机界面](docs/verification-0.9.25.md)、[聊天恢复](docs/verification-0.9.25.1.md)、[电脑连接页](docs/verification-0.9.25.2.md)及[下载校验值](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/SHA256SUMS.txt)。
+Mac 上若提示原对话由桌面独占，请按[跨端同步步骤](docs/USER_GUIDE.md#电脑在线但原对话无法发送)重新打开 Codex。详见[原对话发送验收](docs/verification-0.9.25.3.md)和[下载校验值](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/SHA256SUMS.txt)。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-0.9.25.2.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-Connector-0.9.25.2-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-Connector-0.9.25.2-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-Connector-0.9.25.2-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-0.9.25.3.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-Connector-0.9.25.3-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-Connector-0.9.25.3-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-Connector-0.9.25.3-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 

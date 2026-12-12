@@ -285,6 +285,7 @@ class ConnectionRecoveryTest {
     }
     internal class Peer(testHost:String="network-test-host-abcdefghijklmnop",lan:Boolean=false) {
         var requestError:((String,JSONObject)->String?)?=null
+        var requestErrorCode:String?=null
         val server=MockWebServer()
         val opens=AtomicInteger();val hellos=AtomicInteger()
         val actions=CopyOnWriteArrayList<String>();val auth=CopyOnWriteArrayList<String?>()
@@ -353,7 +354,9 @@ class ConnectionRecoveryTest {
                         if(action=="message.send"){messages.add(payload.getJSONObject("args"));if(ignoreMessages)return}
                         val args=payload.getJSONObject("args");commands.add(payload)
                         requestError?.invoke(action,args)?.let{problem->
-                            webSocket.send(codec.encode(JSONObject().put("type","response").put("channel",channel).put("id",payload.getString("id")).put("error",problem)));return
+                            val response=JSONObject().put("type","response").put("channel",channel).put("id",payload.getString("id")).put("error",problem)
+                            requestErrorCode?.let{response.put("result",JSONObject().put("errorCode",it))}
+                            webSocket.send(codec.encode(response));return
                         }
                         val result=extra?.invoke(action,args)?:when(action){
                             "image.upload.start"->JSONObject().put("nextOffset",imageBytes.size())
