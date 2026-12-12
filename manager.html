@@ -1,16 +1,91 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex Pocket · 连接手机</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#1c273b;font:16px/1.65 system-ui,-apple-system,sans-serif}main{max-width:920px;margin:52px auto;padding:0 24px}.brand{padding-left:50px;min-height:40px;display:flex;align-items:center;background:url('/assets/logo.png') no-repeat left center / 38px;font-size:14px;letter-spacing:2px;color:#67758a}h1{font-size:36px;margin:10px 0}p{color:#67758a}.card{background:white;border:1px solid #e1e7f0;border-radius:20px;padding:28px;margin:24px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:28px}img{width:100%;max-width:340px;border-radius:16px}.tag{display:inline-block;padding:4px 12px;background:#edf2ff;border-radius:99px;margin:4px}button{background:#3266e3;border:0;color:white;padding:13px 20px;border-radius:12px;font:inherit;cursor:pointer}button.secondary{background:#edf2ff;color:#315f9b}textarea{width:100%;height:92px;border:1px solid #dce3ee;border-radius:10px;padding:12px;resize:vertical}#error{color:#a33c30}#pending{background:#edf2ff}small{color:#67758a}@media(max-width:620px){.grid{grid-template-columns:1fr}main{margin-top:24px}h1{font-size:28px}}
-button{min-height:46px;transition:background .18s,transform .18s,box-shadow .18s;font-size:14px;font-weight:550}button:hover{background:#2858cc;box-shadow:0 4px 12px #3266e31c}button.secondary{background:white;border:1px solid #e1e7f0;color:#4c5e78}button.secondary:hover{background:#f4f6fa;border-color:#b9caed}button:focus-visible,textarea:focus-visible{outline:3px solid #8cadff;outline-offset:4px}button:active{transform:translateY(1px)}.card{box-shadow:0 6px 24px #24385806;border-radius:22px}h1{letter-spacing:-1px;font-weight:650}h2{font-size:20px}.grid{align-items:center}li{padding:5px 0;color:#4c5e78}textarea{font:12px/1.8 ui-monospace,monospace;background:#fafbfe;margin-bottom:10px}#expires{display:block;font-size:12px}.tag{font-size:12px;color:#45628f;margin-top:12px}#error{font-size:13px}#pending{border-color:#bdcef6}@media(prefers-reduced-motion:reduce){button{transition:none}}
-</style><main><div class="brand">CODEX POCKET</div><h1>把电脑上的工作带到手机</h1><p>用安卓 App 扫码配对，随后在这里确认连接。</p><div id="error" role="alert"></div><div class="card"><b id="name">正在读取电脑状态…</b><div id="status"></div></div><div class="card" id="pending" hidden><b id="pendingName"></b><p id="fingerprint"></p><button id="approve">允许这台手机连接</button> <button id="decline" class="secondary">拒绝</button></div><div class="card grid"><div><img id="qr" alt="手机配对二维码"><small id="expires"></small></div><div><h2>连接你的安卓手机</h2><ol><li>安装 Codex Pocket APK。</li><li>打开 App，点击“扫码连接”。</li><li>扫描左侧二维码，再在电脑上允许连接。</li></ol><p>也可以将下面的配对内容粘贴到 App。</p><textarea id="link" readonly aria-label="配对内容"></textarea><button id="copy" class="secondary">复制配对内容</button></div></div><div class="card"><b>管理设备</b><p>重新生成配对码会撤销之前的手机，并使旧配对信息失效。</p><button id="reset" class="secondary">撤销手机并生成新配对码</button></div><small>电脑需要保持开机、联网，且桌面 Codex 正在运行。配对信息包含连接密钥，请只交给你自己的手机。</small></main>
+:root{color-scheme:light dark;--bg:#f0f3f8;--paper:white;--ink:#1d2530;--muted:#535f70;--line:#d9e1ec;--blue:#005bbd;--on-blue:white;--error:#a93245;--green:#246c4f}
+@media(prefers-color-scheme:dark){:root{--bg:#10141c;--paper:#1d2430;--ink:#edf2f8;--muted:#b3c0d2;--line:#39465a;--blue:#82b9ff;--on-blue:#0d2442;--error:#ffb5c3;--green:#95d6b3}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:864px;margin:32px auto;padding:0 24px;overflow-wrap:anywhere}.brand{padding-left:44px;line-height:36px;background:url('/assets/logo.png') no-repeat left center / 32px;font-size:16px;font-weight:600}
+h1{font-size:26px;margin:20px 0 0}h2{font-size:17px}p,li,small{color:var(--muted)}small{font-size:12px}.card{border-top:1px solid var(--line);padding:18px 0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:24px}img{width:100%;max-width:304px;background:white;padding:8px;border-radius:10px}
+#status{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:8px}.tag{font-size:13px;color:var(--muted)}.online{color:var(--green)}
+button{color:var(--on-blue);background:var(--blue);padding:10px 16px;min-height:46px;border:1px solid transparent;border-radius:10px;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}
+button.secondary{background:var(--paper);color:var(--ink);border-color:var(--line)}button:hover:not(:disabled),button:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+textarea{display:block;width:100%;height:84px;font:13px/1.6 monospace;resize:vertical;border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:12px;margin:12px 0}
+#error,#action-error,#reset{color:var(--error)}#pending{border-color:var(--blue)}#expires{display:block}
+@media(max-width:640px){.grid{grid-template-columns:minmax(0,1fr);gap:4px}main{margin:16px auto;padding:0 16px}h1{font-size:22px}}
+</style><main><div class="brand">Codex Pocket</div><h1>配对手机</h1><div id="error" role="alert"></div><div id="action-error" role="alert"></div><div class="card"><b id="name">正在读取电脑状态…</b><div id="status"></div></div><div class="card" id="pending" hidden><b id="pendingName"></b><p id="fingerprint"></p><button id="approve">允许这台手机连接</button> <button id="decline" class="secondary">拒绝</button></div><div class="card grid"><div><img id="qr" hidden alt="手机配对二维码"><small id="expires"></small></div><div id="instructions" hidden><h2>在 Android 手机上扫码</h2><ol><li>安装 Codex Pocket APK。</li><li>打开 App，点击“扫码连接”。</li><li>扫描配对二维码，再在电脑上允许连接。</li></ol><p>也可以将下面的配对内容粘贴到 App。</p><textarea id="link" readonly aria-label="配对内容"></textarea><button id="copy" disabled class="secondary">复制配对内容</button></div></div><div class="card"><b>管理设备</b><p>重新生成配对码会撤销旧手机的访问权限。</p><button id="reset" class="secondary" disabled>撤销手机并生成新配对码</button></div><small>电脑需要保持开机、联网，且桌面 Codex 正在运行。配对信息包含连接密钥，请只交给你自己的手机。</small></main>
 <script>
 const token=location.hash.slice(1)||sessionStorage.getItem('pocket-manager');if(token)sessionStorage.setItem('pocket-manager',token);history.replaceState(null,'',location.pathname);let pending;
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||'无法读取电脑状态，请使用完整管理链接');return j}
-function fail(e){document.querySelector('#error').textContent=e.message}
-async function status(){try{const s=await api('/api/status');document.querySelector('#error').textContent=s.error||'';document.querySelector('#name').textContent=s.name;document.querySelector('#status').replaceChildren(...[['Codex',s.desktopReady],['中继',s.relayOnline],['手机',s.mobileOnline]].map(([n,v])=>{const el=document.createElement('span');el.className='tag';el.textContent=n+' · '+(v?'已连接':'未连接');return el}));pending=s.pairRequest;document.querySelector('#pending').hidden=!pending;if(pending){document.querySelector('#pendingName').textContent=pending.name+' 请求连接';document.querySelector('#fingerprint').textContent='设备标识：'+pending.fingerprint}}catch(e){fail(e)}}
-async function pairing(){const p=await api('/api/pairing');document.querySelector('#qr').src=p.qr;document.querySelector('#link').value=p.link;document.querySelector('#expires').textContent=p.expiresAt>Date.now()?'二维码有效期至 '+new Date(p.expiresAt).toLocaleTimeString():'二维码已过期。已配对手机可直接使用；新手机需要重新生成配对码。'}
+function fail(e){document.querySelector('#action-error').textContent=/[\u4e00-\u9fff]/.test(e.message)?e.message:'操作未完成，请检查本机服务后重试。'}
+let checking=false,statusKnown=false,resetting=false;
+const reset=document.querySelector('#reset');
+async function status(){
+  if(checking)return;
+  checking=true;
+  try{
+    const s=await api('/api/status');
+    if(!statusKnown)pairing();
+    statusKnown=true;
+    document.querySelector('#error').textContent=s.error||'';
+    document.querySelector('#name').textContent=s.name;
+    document.querySelector('#status').replaceChildren(...[['Codex',s.desktopReady],['中继',s.relayOnline],['手机',s.mobileOnline]].map(([n,v])=>{
+      const el=document.createElement('span');el.className=v?'tag online':'tag';el.textContent=n+' · '+(v?'已连接':'未连接');return el;
+    }));
+    pending=s.pairRequest;
+    document.querySelector('#pending').hidden=!pending;
+    if(pending){
+      document.querySelector('#pendingName').textContent=pending.name+' 请求连接';
+      document.querySelector('#fingerprint').textContent='设备标识：'+pending.fingerprint;
+    }
+  }catch{
+    statusKnown=false;pending=null;
+    clearPairing('配对码暂不可用。');
+    document.querySelector('#name').textContent='电脑状态未知';
+    document.querySelector('#error').textContent='读取状态失败，请重新打开管理页面。';
+    document.querySelector('#status').replaceChildren();document.querySelector('#pending').hidden=true;
+  }finally{checking=false;reset.disabled=!statusKnown||resetting}
+}
+const copy=document.querySelector('#copy'),qr=document.querySelector('#qr'),link=document.querySelector('#link');
+let expiresAt=0,expiryTimer,pairRequest=0;
+function clearPairing(message='二维码已过期。添加新手机时请重新生成配对码。'){
+  clearTimeout(expiryTimer);expiresAt=0;pairRequest++;
+  document.querySelector('#instructions').hidden=true;
+  qr.hidden=true;qr.removeAttribute('src');
+  copy.disabled=true;copy.textContent='复制配对内容';link.value='';
+  document.querySelector('#expires').textContent=message;
+}
+async function pairing(){
+  clearPairing('正在读取配对码…');
+  const request=pairRequest;
+  try{
+    const p=await api('/api/pairing');
+    if(request!==pairRequest)return;
+    if(!p.link||!p.qr||!Number.isFinite(p.expiresAt))throw Error();
+    if(p.expiresAt<=Date.now()){clearPairing();return}
+    expiresAt=p.expiresAt;
+    document.querySelector('#instructions').hidden=false;
+    qr.src=p.qr;link.value=p.link;qr.hidden=false;copy.disabled=false;
+    document.querySelector('#expires').textContent='二维码有效期至 '+new Date(expiresAt).toLocaleTimeString();
+    expiryTimer=setTimeout(clearPairing,expiresAt-Date.now());
+  }catch{
+    if(request===pairRequest)clearPairing('无法读取配对码，请重新打开管理页面。');
+  }
+}
 for(const [id,accept]of[['approve',true],['decline',false]])document.querySelector('#'+id).onclick=async()=>{try{await api('/api/decision',{fingerprint:pending.fingerprint,accept});await status()}catch(e){fail(e)}};
-document.querySelector('#reset').onclick=async()=>{if(!confirm('撤销已连接手机，并生成新配对码？'))return;try{await api('/api/reset',{});await pairing();await status()}catch(e){fail(e)}};
-document.querySelector('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(document.querySelector('#link').value);document.querySelector('#copy').textContent='已复制'}catch(e){fail(e)}};
-pairing().catch(fail);status();setInterval(status,2500);
+reset.onclick=async()=>{
+  if(!statusKnown||resetting||!confirm('撤销已连接手机，并生成新配对码？'))return;
+  resetting=true;reset.disabled=true;
+  try{await api('/api/reset',{});await pairing();await status()}
+  catch(e){fail(e)}finally{resetting=false;reset.disabled=!statusKnown}
+};
+copy.onclick=async()=>{
+  if(!link.value||expiresAt<=Date.now()){clearPairing();return}
+  const request=pairRequest;
+  try{
+    await navigator.clipboard.writeText(link.value);
+    if(request===pairRequest)copy.textContent='已复制';
+  }catch{fail(Error('复制失败，请选中配对内容后手动复制。'))}
+};
+document.addEventListener('click',e=>{if(e.target.closest('button'))document.querySelector('#action-error').textContent=''},true);
+status();setInterval(status,2500);
 </script></html>

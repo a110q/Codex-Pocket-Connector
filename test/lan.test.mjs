@@ -15,10 +15,10 @@ test('LAN certificates use actual IP SANs, an authentic signature and a private 
  const tls=generateLanCertificate(['192.168.1.12']);const cert=new X509Certificate(tls.cert);
  assert(new Date(cert.validTo).getTime()>Date.now());
  assert(cert.verify(cert.publicKey));assert.equal(cert.checkIP('192.168.1.12'),'192.168.1.12');assert.equal(cert.checkIP('8.8.8.8'),undefined);assert.equal(cert.checkHost('localhost'),'localhost');assert(cert.checkPrivateKey((await import('node:crypto')).createPrivateKey(tls.key)));
- assert.throws(()=>generateLanCertificate(['203.0.113.10']),/私有/);
+ assert.throws(()=>generateLanCertificate(['82.157.186.24']),/私有/);
  for(const ip of ['10.0.0.1','172.16.2.3','172.31.0.1','192.168.1.2'])assert(privateIPv4(ip));
  for(const ip of ['127.0.0.1','8.8.8.8','172.32.0.1','192.168.1.300','192.168.1.1.attacker','localhost','::1'])assert(!privateIPv4(ip));
- assert.deepEqual(lanAddresses({test:[{address:'192.168.1.12',family:'IPv4',internal:false},{address:'203.0.113.10',family:'IPv4',internal:false}]}),['192.168.1.12']);
+ assert.deepEqual(lanAddresses({test:[{address:'192.168.1.12',family:'IPv4',internal:false},{address:'82.157.186.24',family:'IPv4',internal:false}]}),['192.168.1.12']);
 });
 
 test('LAN pairing works without an account, requires computer confirmation and survives a local relay restart',async t=>{

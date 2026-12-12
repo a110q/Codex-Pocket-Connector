@@ -206,11 +206,41 @@ class ConnectionRecoveryTest {
         until{!model!!.loadingThread};peer.ignoreMessages=true
         instrumentation.runOnMainSync{model!!.send("QA pending lifecycle")}
         until{peer.actions.count{it=="message.send"}==1&&model!!.busy}
-        instrumentation.runOnMainSync{model!!.stop();model!!.start()}
-        until{model!!.connected&&peer.hellos.get()==2}
-        until{!model!!.busy}
+        val reloading=CountDownLatch(1);val releaseRead=CountDownLatch(1)
+        peer.extra={action,_->
+            if(action=="thread.read"){reloading.countDown();releaseRead.await(10,TimeUnit.SECONDS)}
+            null
+        }
+        try{
+            instrumentation.runOnMainSync{model!!.stop();model!!.start()}
+            Assert.assertTrue(reloading.await(5,TimeUnit.SECONDS))
+            until{model!!.connected&&peer.hellos.get()==2&&!model!!.busy&&model!!.loadingThread}
+            // A legacy connector can only refresh the chat. Reuse the reconnect read while it is in flight.
+            instrumentation.runOnMainSync{model!!.confirmPending()}
+            Assert.assertTrue(model!!.pendingStatus.contains("暂不支持查询"))
+        }finally{releaseRead.countDown()}
+        until{!model!!.loadingThread}
+        Assert.assertNotNull(model!!.pendingOperation)
+        Assert.assertEquals(2,peer.actions.count{it=="thread.read"})
+        instrumentation.runOnMainSync{model!!.confirmPending()}
+        until{peer.commands.any{it.optString("action")=="thread.read"&&it.getJSONObject("args").optBoolean("tailOnly")}}
+        Assert.assertEquals(3,peer.actions.count{it=="thread.read"})
+        Assert.assertFalse(peer.actions.contains("command.status"))
         Assert.assertNotNull(model!!.pendingOperation)
         Assert.assertEquals(1,peer.actions.count{it=="message.send"})
+    }
+    @Test fun manualReceiptCheckBypassesThePollingDelayWithoutRepeatingTheMessage(){
+        peer.capabilities.put("command.status",true);peer.ignoreMessages=true
+        peer.extra={action,_->if(action=="command.status")JSONObject().put("state",if(peer.actions.count{it=="command.status"}==1)"uncertain" else "done")else null}
+        start();until{model!!.connected}
+        instrumentation.runOnMainSync{model!!.openThread(JSONObject().put("id","local-network-test").put("hostId","local"))}
+        until{!model!!.loadingThread}
+        instrumentation.runOnMainSync{model!!.send("QA confirm once")}
+        until(8000){!model!!.busy&&model!!.pendingStatus.contains("核对")}
+        instrumentation.runOnMainSync{model!!.confirmPending()}
+        until(2500){model!!.pendingOperation==null}
+        Assert.assertEquals(1,peer.messages.size)
+        Assert.assertEquals(2,peer.actions.count{it=="command.status"})
     }
     @Test fun lostAcknowledgementIsRecoveredByReadingTheReceiptWithoutResending(){
         peer.capabilities.put("command.status",true);peer.ignoreMessages=true

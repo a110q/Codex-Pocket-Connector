@@ -11,7 +11,7 @@
 </p>
 <p align="center"><a href="#下载安装">下载安装</a> · <a href="#第一次使用">第一次使用</a> · <a href="docs/USER_GUIDE.md">使用手册</a> · <a href="docs/SELF_HOSTING.md">自建中继</a> · <a href="docs/DEVELOPMENT.md">源码构建</a></p>
 
-![液态玻璃界面预览](design/review/0.9.22/ui-preview.png)
+![电脑连接器 0.9.25.2：选择连接方式，鼠标停在自建中继](design/review/0.9.25.2/mac-hover.png)
 
 > 独立社区项目，与 OpenAI 无隶属关系。需要先安装并登录官方 Codex 桌面应用。新版界面截图来自 Mac App 与 Android 模拟器；项目与对话使用隔离测试数据，不包含真实账号、二维码或生产服务地址。
 
@@ -21,7 +21,7 @@
 | --- | --- |
 | 项目与对话 | 查看本地项目及其对话，搜索、新建、继续聊天，长按重命名、归档、恢复或删除 |
 | 完整过程 | 问答、可见思考摘要、命令、文件修改及工具调用；执行过程默认折叠，可展开查看全部记录；历史分页、长内容详情 |
-| [手机界面](docs/ui-0.9.9.md) | 按指定 HTML 风格实现聊天、运行配置、电脑切换与附件面板 |
+| [工作空间](docs/verification-0.9.25.md) | 按“全部、运行中、待我处理”筛选对话，切换电脑，查看任务动态 |
 | [连接与任务状态修复](docs/patch-0.9.9.1.md) | 0.9.9.1 修复首次确认丢失的恢复缺口，列表直接同步桌面运行状态，并保留连接诊断 |
 | [桌面排队任务](docs/patch-0.9.8.2.md) | 支持查看等待自动发送的内容，队列变更同步、发送后去重 |
 | 模型与权限 | 切换可用模型、推理强度、权限模式，处理命令、文件修改、目录/网络权限审批及常见 MCP 表单，停止任务 |
@@ -40,30 +40,28 @@
 | [电脑在线状态](docs/patch-0.9.12.md) | 在线显示绿点，离线灰点，未知空心灰点；前台约 15 秒刷新 |
 | 账号管理 | 一个 APK 按角色展示菜单；管理员审批、停用、续期、[删除账号](docs/account-deletion.md)、管理设备和查看安全提醒 |
 
-![手机连接入口、项目列表与聊天工具记录](design/review/0.9.6/mobile-overview.png)
-
-<p align="center"><img src="docs/images/toolbox-home.png" width="240" alt="工作空间工具目录"> <img src="docs/images/toolbox-skills.png" width="240" alt="紧凑技能卡片与搜索"> <img src="docs/images/toolbox-services.png" width="240" alt="工具服务的真实认证状态"></p>
+<p align="center"><img src="design/review/0.9.25/android-workspace.png" width="240" alt="工作空间与任务筛选"> <img src="design/review/0.9.25/android-chat.png" width="240" alt="对话和执行记录"> <img src="design/review/0.9.25/android-tools.png" width="240" alt="按用途分组的工作空间工具"></p>
 
 ## 下载安装
 
-**Android、Windows、macOS 统一为 0.9.22.2（构建号 71）。** 本版为 Windows 增加共享服务连接路径，尝试恢复旧桌面 IPC 不可用时的原对话操作，并补充对应诊断与断线发送回执处理。客户 Windows 原场景仍待实机验证，共享服务必须确实持有目标对话，不能把受控测试当作实机已修复。详见[修复与验证记录](docs/patch-0.9.22.2.md)及[连接诊断](docs/connection-diagnostics.md)。保留液态玻璃界面，校验值见同版 `SHA256SUMS.txt`。
+**Android、Windows、macOS 统一为 0.9.25.2（构建号 79）。请同时升级手机和电脑连接器。** 手机停在聊天页、电脑显示在线时，如果对话暂时只能读到历史记录，手机会重新读取实时内容。电脑明确拒收的消息会回到草稿；收件结果不明时可点「重新确认」，不会自动重发。
+
+本版还调整了手机工作空间、聊天和工具页。电脑用蓝色、青绿色和橙色图标区分三种连接方式。详见[手机界面](docs/verification-0.9.25.md)、[聊天恢复](docs/verification-0.9.25.1.md)、[电脑连接页](docs/verification-0.9.25.2.md)及[下载校验值](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/SHA256SUMS.txt)。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-0.9.22.2.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-Connector-0.9.22.2-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-Connector-0.9.22.2-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.22.2/Codex-Pocket-Connector-0.9.22.2-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-0.9.25.2.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-Connector-0.9.25.2-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-Connector-0.9.25.2-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.2/Codex-Pocket-Connector-0.9.25.2-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
-
-> 本地电脑连接器测试包 **0.9.17.1** 修复手机创建对话的占用交接和管理，并补充 Windows 启动诊断。未上线，Windows 仍待实机确认。见[验证记录](docs/verification-0.9.17.1.md)。
 
 ## 第一次使用
 
 ![首次连接四步](docs/images/quick-start.png)
 
 1. **准备电脑。** 安装并登录 [官方 Codex](https://chatgpt.com/codex)，再打开 Codex Pocket 电脑连接器。
-2. **连接 Codex。** 选择「局域网」或「公网」，点击连接。自动识别失败时，在第二步手动选择 Codex 安装位置。连接成功后才能进入第三步。
+2. **连接 Codex。** 按网络环境选择「局域网直连」「公网连接」或「自建中继」。自动识别失败时，在第二步手动选择 Codex 安装位置。连接成功后才能进入第三步。
 3. **手机选择连接方式并扫码。** 默认公网先登录已批准账号。局域网与自建中继无需登录，直接扫码。自建中继在手机首页选择「自建中继 → 扫码配置服务」。
 4. **电脑确认。** 在电脑允许这台手机。项目与对话加载后，即可从手机继续工作。
 

@@ -55,7 +55,7 @@ import org.json.JSONObject
 @Composable fun PreviewPane(model:PocketModel,modifier:Modifier,expanded:Boolean,toggleExpand:()->Unit,onAddressFocusChange:(Boolean)->Unit={},minimized:Boolean=false,onMinimize:()->Unit={}) {
     val kind=model.previewKind?:return
     var menu by remember{mutableStateOf(false)}
-    Surface(modifier.padding(horizontal=10.dp,vertical=7.dp),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surface,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+    Surface(modifier.padding(horizontal=10.dp,vertical=7.dp),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start=14.dp,end=2.dp).heightIn(min=54.dp),verticalAlignment=Alignment.CenterVertically){
                 CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon(when(kind){"browser"->"网页";"image"->"图片";else->"文件"},Modifier.size(20.dp))}
@@ -75,13 +75,13 @@ import org.json.JSONObject
             }
             if(!minimized){
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-            model.downloadStatus?.let{Text(it,Modifier.padding(horizontal=14.dp,vertical=4.dp),fontSize=11.sp)}
+            model.downloadStatus?.let{Text(it,Modifier.padding(horizontal=14.dp,vertical=4.dp),fontSize=12.sp)}
             if(kind=="browser")BrowserPreview(model,Modifier.weight(1f),onAddressFocusChange)
             else {
                 val artifact=model.previewArtifact
                 val matching=artifact!=null&&artifact.optString("mime").startsWith("image/")==(kind=="image")
                 if(matching) {
-                    Row(Modifier.fillMaxWidth().padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回文件列表"){model.showArtifactList(kind)};Text(artifact!!.optString("name"),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp,fontWeight=FontWeight.Medium);TextButton(onClick={model.download(artifact)},enabled=model.connected&&model.downloadStatus==null){Text("保存",fontSize=12.sp)}}
+                    Row(Modifier.fillMaxWidth().padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回文件列表"){model.showArtifactList(kind)};Text(artifact!!.optString("name"),Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium);TextButton(onClick={model.download(artifact)},enabled=model.connected&&model.downloadStatus==null){Text("保存",fontSize=12.sp)}}
                     if(model.previewLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.previewError?.let{Column(Modifier.padding(16.dp)){Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.preview(artifact!!)},enabled=model.connected){Text("重新加载")}}}
                     model.previewFile?.let{file->when {
@@ -163,19 +163,19 @@ import org.json.JSONObject
         val localHtml=model.previewArtifact?.takeIf{it.optString("mime").startsWith("text/html")}
         if(localHtml!=null)Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
             PocketIcon("文件",Modifier.size(18.dp));Spacer(Modifier.width(10.dp))
-            Text(localHtml.optString("name"),Modifier.weight(1f),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text("电脑文件",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(localHtml.optString("name"),Modifier.weight(1f),fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text("电脑文件",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             PocketAction("刷新","刷新网页"){model.preview(localHtml)}
         }else{
         Row(Modifier.fillMaxWidth().heightIn(min=68.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
             if(web?.canGoBack()==true)PocketAction("返回","网页后退"){web?.goBack()}
-            TextField(address,{address=it},modifier=Modifier.weight(1f).padding(vertical=6.dp).heightIn(min=56.dp).onFocusChanged{onAddressFocusChange(it.isFocused)}.semantics{contentDescription="网页地址"},shape=RoundedCornerShape(11.dp),singleLine=true,textStyle=LocalTextStyle.current.copy(fontSize=14.sp),placeholder={Text("输入网页地址",fontSize=14.sp)},leadingIcon={PocketIcon("网页",Modifier.size(18.dp))},trailingIcon={if(web!=null)PocketAction("刷新","刷新网页",onClick=::openAddress)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),keyboardActions=KeyboardActions(onGo={openAddress()}),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surfaceVariant,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceVariant,focusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent,unfocusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent))
-            Spacer(Modifier.width(6.dp));FilledIconButton(onClick=::openAddress,shape=RoundedCornerShape(11.dp),modifier=Modifier.size(48.dp).semantics{contentDescription="打开网页"}){PocketIcon("前往")}
+            TextField(address,{address=it},modifier=Modifier.weight(1f).padding(vertical=6.dp).heightIn(min=56.dp).onFocusChanged{onAddressFocusChange(it.isFocused)}.semantics{contentDescription="网页地址"},shape=MaterialTheme.shapes.medium,singleLine=true,textStyle=LocalTextStyle.current.copy(fontSize=14.sp),placeholder={Text("输入网页地址",fontSize=14.sp)},leadingIcon={PocketIcon("网页",Modifier.size(18.dp))},trailingIcon={if(web!=null)PocketAction("刷新","刷新网页",onClick=::openAddress)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),keyboardActions=KeyboardActions(onGo={openAddress()}),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surfaceVariant,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceVariant,focusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent,unfocusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent))
+            Spacer(Modifier.width(6.dp));FilledIconButton(onClick=::openAddress,shape=MaterialTheme.shapes.medium,modifier=Modifier.size(48.dp).semantics{contentDescription="打开网页"}){PocketIcon("前往")}
         }
         }
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(if(receivedBytes==0L)"正在连接电脑上的网页…" else "正在加载网页 · 已接收 ${if(receivedBytes<1024*1024) "${receivedBytes/1024} KB" else String.format(java.util.Locale.ROOT,"%.1f MB",receivedBytes/1048576.0)}",Modifier.padding(horizontal=14.dp,vertical=6.dp),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(receivedBytes==0L)"正在连接电脑上的网页…" else "正在加载网页 · 已接收 ${if(receivedBytes<1024*1024) "${receivedBytes/1024} KB" else String.format(java.util.Locale.ROOT,"%.1f MB",receivedBytes/1048576.0)}",Modifier.padding(horizontal=14.dp,vertical=6.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         problem?.let { message->Column(Modifier.padding(12.dp)){
             Text(message,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
@@ -209,7 +209,7 @@ import org.json.JSONObject
     var zoom by remember(file){mutableFloatStateOf(1f)};var x by remember(file){mutableFloatStateOf(0f)};var y by remember(file){mutableFloatStateOf(0f)};var area by remember{mutableStateOf(IntSize.Zero)}
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(0.dp)).background(MaterialTheme.colorScheme.surfaceVariant).onSizeChanged{area=it},contentAlignment=Alignment.Center) {
         bitmap?.let { Image(it.asImageBitmap(),"图片预览 ${(zoom*100).toInt()}%",Modifier.fillMaxSize().pointerInput(file){detectTapGestures(onDoubleTap={zoom=1f;x=0f;y=0f})}.pointerInput(file){detectTransformGestures{_,pan,scale,_->zoom=(zoom*scale).coerceIn(1f,8f);val maxX=area.width*(zoom-1)/2;val maxY=area.height*(zoom-1)/2;x=(x+pan.x).coerceIn(-maxX,maxX);y=(y+pan.y).coerceIn(-maxY,maxY)}}.graphicsLayer{scaleX=zoom;scaleY=zoom;translationX=x;translationY=y}) }
-        Row(Modifier.align(Alignment.TopEnd).padding(8.dp),verticalAlignment=Alignment.CenterVertically){Surface(color=MaterialTheme.colorScheme.surface.copy(alpha=.95f),shape=RoundedCornerShape(12.dp)){Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={zoom=(zoom/1.5f).coerceAtLeast(1f);x=0f;y=0f}){Text("−",fontSize=18.sp)};Text("${(zoom*100).toInt()}%",fontSize=11.sp);TextButton(onClick={zoom=(zoom*1.5f).coerceAtMost(8f);x=0f;y=0f}){Text("＋",fontSize=18.sp)};TextButton(onClick={zoom=1f;x=0f;y=0f}){Text("重置",fontSize=11.sp)}}}}
+        Row(Modifier.align(Alignment.TopEnd).padding(8.dp),verticalAlignment=Alignment.CenterVertically){Surface(color=MaterialTheme.colorScheme.surface.copy(alpha=.95f),shape=RoundedCornerShape(12.dp)){Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={zoom=(zoom/1.5f).coerceAtLeast(1f);x=0f;y=0f}){Text("−",fontSize=18.sp)};Text("${(zoom*100).toInt()}%",fontSize=12.sp);TextButton(onClick={zoom=(zoom*1.5f).coerceAtMost(8f);x=0f;y=0f}){Text("＋",fontSize=18.sp)};TextButton(onClick={zoom=1f;x=0f;y=0f}){Text("重置",fontSize=12.sp)}}}}
         failure?.let{Text(it,Modifier.padding(14.dp))}
     }
 }

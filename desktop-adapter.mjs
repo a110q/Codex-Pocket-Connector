@@ -729,7 +729,8 @@ export class DesktopAdapter extends EventEmitter {
     try {
       const owner = knownOwner ?? await this.owner(threadId, hostId);
       let sub = this.subscriptions.get(key);
-      if (!sub || sub.owner !== owner) {
+      if (!sub || sub.owner !== owner || sub.snapshotFailed) {
+        clearTimeout(this.streamTimers.get(key)); this.streamTimers.delete(key);
         this.snapshots.delete(key);
         sub = { threadId, hostId, owner, streamId: randomUUID() }; this.subscriptions.set(key, sub);
       } else {
@@ -743,16 +744,29 @@ export class DesktopAdapter extends EventEmitter {
         clearTimeout(this.streamTimers.get(oldKey)); this.streamTimers.delete(oldKey);
       }
       await this.refreshQueuedMessages();
+      if (this.subscriptions.get(key) !== sub) throw new Error('Desktop subscription changed');
       this.watchQueuedMessages();
       let initial = !refresh && !sub.resyncRequestedAt && this.snapshotData(key);
       if (!initial) {
         if (!sub.reading) sub.reading = new Promise((resolve, reject) => {
           const cleanup = () => { clearTimeout(timer); this.off('event', listener); this.off('stream.reset', reset); };
-          const listener = event => { if (event.type === 'thread.updated' && event.threadId === threadId && event.data.thread.hostId === hostId) { cleanup(); resolve(event.data); } };
+          const listener = event => {
+            // Stored history and retired streams can publish updates for the same chat.
+            if (this.subscriptions.get(key) !== sub || event.type !== 'thread.updated' || event.threadId !== threadId ||
+                event.data?.thread?.hostId !== hostId || event.data.source !== 'desktop-live' ||
+                event.data.live === false || event.data.streamId !== sub.streamId) return;
+            cleanup(); resolve(event.data);
+          };
           const reset = () => { cleanup(); reject(new Error('Desktop stream disconnected')); };
-          const timer = setTimeout(() => { cleanup(); reject(new Error('Desktop snapshot timed out')); }, Math.min(this.timeoutMs, 10000));
+          const timer = setTimeout(() => { cleanup(); reject(Object.assign(new Error('Desktop snapshot timed out'), { code: 'DESKTOP_SNAPSHOT_TIMEOUT' })); }, Math.min(this.timeoutMs, 10000));
           this.on('event', listener); this.once('stream.reset', reset);
           try { this.requestSnapshot(key, owner); } catch (error) { cleanup(); reject(error); }
+        }).catch(error => {
+          // A timed-out request must not suppress the next request or allow
+          // an old cached turn to stand in for a new stream from this owner.
+          sub.snapshotFailed = true; sub.resyncRequestedAt = null;
+          if (this.subscriptions.get(key) === sub) this.snapshots.delete(key);
+          throw error;
         }).finally(() => { sub.reading = null; });
         initial = await sub.reading;
       }
@@ -760,7 +774,7 @@ export class DesktopAdapter extends EventEmitter {
       try {
         const loaded = await this.request('thread-follower-load-complete-history', { conversationId: threadId }, { hostId, targetClientId: owner, timeoutMs: 20000 });
         const revision = loaded.result?.revision;
-        const current = () => this.snapshots.get(key);
+        const current = () => this.subscriptions.get(key) === sub && this.snapshots.get(key);
         const matches = () => current() && !sub.resyncRequestedAt && (revision == null || current().revision >= revision) && this.snapshotData(key).historyComplete;
         if (!matches()) await new Promise((resolve, reject) => {
           const listener = () => { if (matches()) { clearTimeout(timer); this.off('event', listener); resolve(); } };

@@ -25,10 +25,17 @@ class QueuedMessagesTest {
         .put("id", id).put("key", (if (queued) "queued:" else "A:") + id).put("turnId", if (queued) "queued" else "A")
         .put("role", "user").put("type", if (queued) "queuedUserMessage" else "userMessage")
         .put("status", if (queued) "queued" else "completed").put("text", text).put("order", order)
-    private fun snapshot(messages: List<JSONObject>, queueRevision: Int = 1, hasEarlier: Boolean = false, stream: String = "queue-stream") = JSONObject()
+    private fun snapshot(
+        messages: List<JSONObject>, queueRevision: Int = 1, stream: String = "queue-stream",
+        total: Int = (messages.maxOfOrNull { it.getInt("order") } ?: -1) + 1
+    ) = JSONObject()
         .put("thread", thread).put("source", "desktop-live").put("streamId", stream).put("revision", 10).put("queueRevision", queueRevision)
         .put("messages", JSONArray(messages)).put("requests", JSONArray()).put("historyComplete", true)
-        .put("history", JSONObject().put("hasEarlier", hasEarlier).put("before", messages.firstOrNull()?.optString("key")).put("total", 140).put("complete", true))
+        .put("history", JSONObject().put("total", total).put("complete", true)
+            .put("hasEarlier", (messages.firstOrNull()?.getInt("order") ?: 0) > 0)
+            .put("hasLater", (messages.lastOrNull()?.getInt("order") ?: -1) + 1 < total)
+            .put("before", messages.firstOrNull()?.getString("key") ?: JSONObject.NULL)
+            .put("after", messages.lastOrNull()?.getString("key") ?: JSONObject.NULL))
     @Before fun setup() {
         backup = SecureStore(context, filename).load()
         peer = ConnectionRecoveryTest.Peer("queued-messages-qa-abcdefghijklmnop")
@@ -83,15 +90,22 @@ class QueuedMessagesTest {
         Assert.assertFalse(peer.actions.contains("message.send"))
     }
     @Test fun removedQueueCannotSurviveOutsideTheNewTailOrReturnFromAnOlderHistoryPage() {
-        current = snapshot(listOf(message("removed", "已经删除的排队项", 0, true)), 1, true)
+        current = snapshot(listOf(message("removed", "已经删除的排队项", 0, true)), 1)
         start(false)
+        Assert.assertFalse(model.snapshot!!.getJSONObject("history").getBoolean("hasLater"))
         val newTail = (100..139).map { message("message-$it", "后续消息 $it", it) }
-        current = snapshot(newTail, 2, true); peer.snapshot(current)
+        current = snapshot(newTail, 2); peer.snapshot(current)
         until { model.snapshot?.optInt("queueRevision") == 2 }
+        Assert.assertTrue(model.snapshot!!.getJSONObject("history").getBoolean("hasEarlier"))
+        Assert.assertEquals(40, messages().size)
         Assert.assertTrue(messages().none { it.optString("id") == "removed" })
-        older = snapshot(listOf(message("old", "更早的正文", 1), message("removed", "已经删除的排队项", 0, true)), 1, true)
+        older = snapshot(listOf(message("removed", "已经删除的排队项", 0, true), message("old", "更早的正文", 1)), 1, total = 140)
         compose.runOnUiThread { model.loadEarlier() }
         until { peer.actions.contains("thread.history") && !model.loadingHistory }
+        val request = peer.commands.single { it.getString("action") == "thread.history" }
+        Assert.assertEquals("A:message-100", request.getJSONObject("args").getString("before"))
+        Assert.assertEquals(41, messages().size)
+        Assert.assertEquals(2, model.snapshot!!.getInt("queueRevision"))
         Assert.assertTrue(messages().any { it.optString("id") == "old" })
         Assert.assertTrue(messages().none { it.optString("id") == "removed" })
     }

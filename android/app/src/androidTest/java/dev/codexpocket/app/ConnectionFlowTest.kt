@@ -40,7 +40,7 @@ class ConnectionFlowTest {
         context.getSharedPreferences("connection-mode",0).edit().putBoolean("lan",previousLan).commit()
     }
     private fun choices(){
-        listOf("公网使用","局域网使用","自建中继").forEach{compose.onNodeWithText(it).assertIsDisplayed().assertHasClickAction()}
+        listOf("公网连接","局域网直连","自建中继").forEach{compose.onNodeWithText(it).assertIsDisplayed().assertHasClickAction()}
         compose.onNodeWithText("登录账号").assertDoesNotExist()
     }
     private fun screenshot(name:String){
@@ -71,13 +71,13 @@ class ConnectionFlowTest {
     @Test fun firstLaunchHasThreeChoicesAndEachOpensItsOwnScreen(){
         choices()
         screenshot("connection-home")
-        compose.onNodeWithText("公网使用").performClick()
+        compose.onNodeWithText("公网连接").performClick()
         compose.onNodeWithText("默认公网服务").assertIsDisplayed()
         compose.onNodeWithText("登录账号").assertIsDisplayed()
         screenshot("connection-account")
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
         choices()
-        compose.onNodeWithText("局域网使用").performClick()
+        compose.onNodeWithText("局域网直连").performClick()
         compose.onNodeWithText("无需登录或账号审批，扫码后由电脑确认。").assertIsDisplayed()
         compose.onNodeWithText("扫码连接电脑").assertIsDisplayed()
         compose.onNodeWithText("登录账号").assertDoesNotExist()
@@ -102,7 +102,7 @@ class ConnectionFlowTest {
         choices()
     }
     @Test fun cancellingLanScannerKeepsModeSelectionWithoutStartingAnAccountLogin(){
-        compose.onNodeWithText("局域网使用").performClick()
+        compose.onNodeWithText("局域网直连").performClick()
         compose.onNodeWithText("扫码连接电脑").performClick()
         closeScanner()
         waitForScanButton("扫码连接电脑")

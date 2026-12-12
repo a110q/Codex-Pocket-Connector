@@ -75,7 +75,7 @@ internal val LocalConnectionRecoveryNavigation=staticCompositionLocalOf{Connecti
             Text(if(model.connected)model.status else guide.title)
             model.error?.let{Text(it)}
             if(!model.connected)ConnectionRecoveryHelp(model,onActionFinished=onDismiss)
-            SelectionContainer{Text(log,fontSize=11.sp)}
+            SelectionContainer{Text(log,fontSize=12.sp)}
         }
     },confirmButton={TextButton(onClick=onDismiss){Text("知道了")}},dismissButton={
         TextButton(onClick={scope.launch{clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("连接诊断",model.status+"\n"+log)))}}){Text("复制诊断")}

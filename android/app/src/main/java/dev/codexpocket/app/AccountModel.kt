@@ -192,9 +192,9 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
         if(newPassword!=null)body.put("password",newPassword).put("days",days)
         operation("/api/admin/users/restore",body){notice="账号已恢复，请重新登录并配对设备";onRestored()}
     }
-    fun resetPassword(id:String,password:String)=operation("/api/admin/password/reset",JSONObject().put("userId",id).put("password",password))
+    fun resetPassword(id:String,password:String,onSaved:()->Unit={})=operation("/api/admin/password/reset",JSONObject().put("userId",id).put("password",password),onSaved)
     fun acknowledge(id:String)=operation("/api/admin/events/ack",JSONObject().put("id",id))
-    fun changePassword(old:String,next:String)=operation("/api/account/password",JSONObject().put("currentPassword",old).put("password",next)){notice="登录密码已修改，其他设备需要重新登录"}
+    fun changePassword(old:String,next:String,onSaved:()->Unit={})=operation("/api/account/password",JSONObject().put("currentPassword",old).put("password",next)){notice="登录密码已修改，其他设备需要重新登录";onSaved()}
     fun logout(){
         val current=token;generation++;token=null;user=null;verified=false;usersVerified=false;deletedUsersVerified=false;recoverySupported=false;viewingDeleted=false;deletedUsers=emptyList();deletedError=null;busy=false;error=null;notice=null;users=emptyList();events=emptyList();pending=0;alerts=0;hostId=null;hosts=emptyList();persist();grant();AccountNotifications.cancel(context)
         if(current!=null)scope.launch{try{withContext(Dispatchers.IO){api.post("/api/account/logout",token=current)}}catch(_:Exception){}}

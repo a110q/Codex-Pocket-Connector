@@ -55,7 +55,7 @@ import java.time.format.DateTimeFormatter
                 val current=computer.optString("hostId")==model.profile?.optString("hostId")
                 Surface(onClick={if(model.switchComputer(computer.getString("hostId")))expanded=false},enabled=current||model.canSwitchComputer,
                     color=if(current)MaterialTheme.colorScheme.primaryContainer.copy(alpha=.5f)else PocketPalette.subtle,
-                    shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,if(current)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)){
+                    shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,if(current)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)){
                     Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f)){
                             Text(computer.computerName(),fontSize=14.sp,fontWeight=if(current)FontWeight.SemiBold else FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -122,8 +122,15 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
     fun matches(t:JSONObject)=matchesWorkspaceSearch(t,model.projects,query)
     Column(Modifier.fillMaxSize()){
         if(!compactSearch)Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
-            Text(if(activeOnly)"运行、等待处理与出错的对话"else"${model.projects.size} 个项目 · ${allThreads.size} 个对话",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            PocketAction("搜索",if(searching)"收起搜索"else"展开搜索"){if(searching)closeSearch()else searching=true}
+            val searchAction=if(searching)"收起搜索"else"展开搜索"
+            Surface(onClick={if(searching)closeSearch()else searching=true},color=Color.Transparent,
+                contentColor=MaterialTheme.colorScheme.onSurfaceVariant,shape=MaterialTheme.shapes.small,
+                modifier=Modifier.weight(1f).heightIn(min=48.dp).semantics{contentDescription=searchAction;role=Role.Button}){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    PocketIcon(if(searching)"返回"else"搜索",Modifier.size(18.dp))
+                    Text(if(searching)"收起"else if(largeText)"搜索"else"搜索项目或对话",style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+            }
             FilledTonalButton(onClick=onCreate,enabled=model.connected&&!model.busy&&model.pendingOperation==null,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=12.dp),modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="新建对话"}){
                 PocketIcon("新增",Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("新建",style=MaterialTheme.typography.labelLarge)
             }
@@ -136,12 +143,12 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp).pocketGlass(26.dp).padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(16.dp).padding(3.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
             WorkspaceFilter.entries.forEach{option->
                 val count=allThreads.count{option.matches(threadActivity(it))&&matches(it)}
                 val countLabel=if(option!=WorkspaceFilter.ALL&&count==0&&!model.runtimeStatusAvailable)"—"else"$count"
                 val selection by animateColorAsState(if(filter==option)MaterialTheme.colorScheme.surface.copy(alpha=.92f)else Color.Transparent,animationSpec=spring(stiffness=500f),label="筛选玻璃选中态")
-                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(option.ordinal)}},color=selection,contentColor=if(filter==option)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,shape=RoundedCornerShape(22.dp),modifier=Modifier.weight(if(largeText)option.label.length.toFloat()else 1f).heightIn(min=if(largeText)72.dp else 48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
+                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(option.ordinal)}},color=selection,contentColor=if(filter==option)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,shape=MaterialTheme.shapes.medium,modifier=Modifier.weight(if(largeText)option.label.length.toFloat()else if(option==WorkspaceFilter.PENDING)1.25f else 1f).heightIn(min=if(largeText)72.dp else 48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
                     if(largeText)Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                         Text(option.label,Modifier.fillMaxWidth(),textAlign=TextAlign.Center,style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
                         Text(countLabel,style=MaterialTheme.typography.bodySmall)
@@ -155,7 +162,7 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
             }
         }
         model.runtimeStatusNotice?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp).testTag("runtime-status-notice"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-        if(searching)TextField(search,::updateSearch,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=8.dp).heightIn(min=52.dp).semantics{contentDescription="搜索项目或对话"},placeholder={Text("搜索项目或对话",fontSize=14.sp)},leadingIcon={if(compactSearch)PocketAction("返回","收起搜索",onClick=::closeSearch)else PocketIcon("搜索",Modifier.size(20.dp))},trailingIcon={if(search.isNotBlank())PocketAction("关闭","清空搜索"){updateSearch("")}},singleLine=true,shape=RoundedCornerShape(26.dp),colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.80f),unfocusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.65f),focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
+        if(searching)TextField(search,::updateSearch,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=8.dp).heightIn(min=52.dp).semantics{contentDescription="搜索项目或对话"},placeholder={Text("搜项目名或对话名",fontSize=14.sp)},leadingIcon={if(compactSearch)PocketAction("返回","收起搜索",onClick=::closeSearch)else PocketIcon("搜索",Modifier.size(20.dp))},trailingIcon={if(search.isNotBlank())PocketAction("关闭","清空搜索"){updateSearch("")}},singleLine=true,shape=MaterialTheme.shapes.medium,colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.80f),unfocusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.65f),focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
         HorizontalPager(pager,modifier=Modifier.weight(1f).fillMaxWidth().testTag("workspace-pages"),verticalAlignment=Alignment.Top,key={WorkspaceFilter.entries[it].name}){page->
             val pageFilter=WorkspaceFilter.entries[page]
             val threads=allThreads.filter{pageFilter.matches(threadActivity(it))}
@@ -206,11 +213,11 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
 
 @Composable private fun ProjectHeading(project:JSONObject,count:Int,running:Int,waiting:Int,completed:Int,open:Boolean,connected:Boolean,onToggle:()->Unit,onNew:()->Unit){
     var menu by remember{mutableStateOf(false)};var path by remember{mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth().pocketGlass(18.dp).padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){
         Row(Modifier.weight(1f).clickable(onClick=onToggle).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
             PocketIcon(if(open)"下拉" else "展开",Modifier.size(14.dp));Spacer(Modifier.width(6.dp))
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant){PocketIcon("项目",Modifier.size(18.dp))}
-            Spacer(Modifier.width(8.dp));Text(project.label(),Modifier.weight(1f,false),fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Spacer(Modifier.width(8.dp));Text(project.label(),Modifier.weight(1f,false),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
             Spacer(Modifier.width(8.dp));Text("$count",style=MaterialTheme.typography.bodySmall,color=PocketPalette.muted)
             if(!open&&running>0){Spacer(Modifier.width(5.dp));ProjectActivityCount("$running 运行",if(connected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,"${project.label()}：$running 个运行中${if(connected)""else"，上次状态"}")}
             if(!open&&waiting>0){Spacer(Modifier.width(5.dp));ProjectActivityCount("$waiting 等待",if(connected)MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,"${project.label()}：$waiting 个等待处理${if(connected)""else"，上次状态"}")}
@@ -233,7 +240,7 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
 
 @Composable private fun ProjectActivityCount(text:String,color:Color,description:String){
     Surface(shape=RoundedCornerShape(6.dp),color=color.copy(alpha=.10f),modifier=Modifier.semantics{contentDescription=description}){
-        Text(text,Modifier.padding(horizontal=5.dp,vertical=2.dp),fontSize=10.sp,fontWeight=FontWeight.Medium,color=color,maxLines=1)
+        Text(text,Modifier.padding(horizontal=5.dp,vertical=2.dp),fontSize=12.sp,fontWeight=FontWeight.Medium,color=color,maxLines=1)
     }
 }
 
@@ -260,13 +267,12 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
     val deleteBlock=model.threadManagementBlock()
     val managementLabel=threadManagementLabel(thread)
     val accent=when{!model.connected->MaterialTheme.colorScheme.onSurfaceVariant;running->MaterialTheme.colorScheme.primary;activity.waiting->MaterialTheme.colorScheme.tertiary;else->MaterialTheme.colorScheme.error}
-    Row(Modifier.fillMaxWidth().heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically){
-        if(nested)Spacer(Modifier.width(24.dp))
+    Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
+        if(nested)Spacer(Modifier.width(20.dp))
         Box(Modifier.weight(1f)){
         Surface(shape=RoundedCornerShape(12.dp),color=Color.Transparent,modifier=Modifier.fillMaxWidth().combinedClickable(onClick=onOpen,onLongClick={menu=true},onLongClickLabel="管理对话").semantics{contentDescription="${thread.label()}，${if(!model.connected&&activity.actionable)"上次状态："else""}${activity.label}"}){
-            Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-                ThreadActivityMarker(activity,model.connected)
-                Spacer(Modifier.width(12.dp))
+            Row(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=8.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+                if(activity.actionable){ThreadActivityMarker(activity,model.connected);Spacer(Modifier.width(8.dp))}
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     Text(thread.label(),style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                     if(managementLabel!=null)Text(managementLabel,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

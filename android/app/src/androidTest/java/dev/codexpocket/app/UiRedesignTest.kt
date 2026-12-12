@@ -602,8 +602,8 @@ class UiRedesignTest {
         Assert.assertEquals("read-only",peer.settings.getString("permissionMode"))
         compose.onNodeWithContentDescription("打开模型与权限设置面板").assertIsEnabled().performClick()
         shot("09-settings-reopen")
-        compose.waitUntil(5000){compose.onAllNodesWithText("运行配置").fetchSemanticsNodes().isNotEmpty()}
-        compose.onNodeWithText("运行配置").assertIsDisplayed()
+        compose.waitUntil(5000){compose.onAllNodesWithText("模型与权限").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("模型与权限").assertIsDisplayed()
         compose.onNodeWithText("完全访问").performScrollTo().performClick()
         compose.onNodeWithText("保存设置").performClick()
         until{!model.busy&&model.snapshot?.optJSONObject("thread")?.optJSONObject("settings")?.optString("permissionMode")=="full-access"}
@@ -627,7 +627,7 @@ class UiRedesignTest {
         compose.onNodeWithText("切换连接的电脑").assertIsDisplayed();shot("reference-hosts")
         instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
         compose.onNodeWithContentDescription("打开模型与权限设置面板").performClick()
-        compose.onNodeWithText("运行配置").assertIsDisplayed();shot("reference-settings")
+        compose.onNodeWithText("模型与权限").assertIsDisplayed();shot("reference-settings")
         compose.onNodeWithText("完成设置").assertIsEnabled().performClick()
         compose.onNodeWithContentDescription("添加附件").performClick()
         compose.onNodeWithText("引用电脑文件").assertIsDisplayed();shot("reference-attachments")
@@ -637,10 +637,20 @@ class UiRedesignTest {
         compose.onNodeWithText("打开网页预览").assertIsDisplayed();shot("reference-more")
         instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
         compose.onNodeWithContentDescription("停止").assertIsDisplayed().assertIsEnabled().performClick()
-        until{peer.calls.any{it.optString("action")=="turn.stop"}&&!model.busy}
+        until{peer.calls.any{it.optString("action")=="turn.stop"}&&!model.busy&&model.pendingOperation==null}
         compose.onNodeWithContentDescription("聊天输入框").performTextInput("补充测试要求")
-        compose.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
-        until{peer.calls.any{it.optString("action")=="message.send"}&&!model.busy}
+        // The system keyboard moves the touch target independently of Compose idleness.
+        val decor=compose.activity.window.decorView
+        val send=compose.onNodeWithContentDescription("发送")
+        compose.waitUntil(10000){
+            val ime=ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom?:0
+            val bounds=send.fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow()
+            ime>0&&bounds.bottom<=decor.height-ime+1&&bounds.height>=48*context.resources.displayMetrics.density-1
+        }
+        send.assertIsDisplayed().assertIsEnabled().performClick()
+        until{peer.calls.any{it.optString("action")=="message.send"}&&!model.busy&&model.pendingOperation==null}
+        val sent=peer.calls.single{it.optString("action")=="message.send"}
+        Assert.assertEquals("补充测试要求",sent.getJSONObject("args").getString("text"))
         androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNodeWithTag("chat-history").performScrollToNode(hasText("允许本次"))
         compose.onNodeWithText("允许本次").performClick()

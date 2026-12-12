@@ -234,24 +234,28 @@ class MainActivity : ComponentActivity() {
     )){
     Scaffold(containerColor=Color.Transparent,contentColor=MaterialTheme.colorScheme.onBackground,snackbarHost={if(model.selected==null)SnackbarHost(snack)},
         topBar={if(model.selected==null){
-            Row(Modifier.statusBarsPadding().padding(horizontal=12.dp,vertical=8.dp).pocketGlass(28.dp).fillMaxWidth().heightIn(min=if(keyboardOpen)56.dp else 76.dp).padding(start=18.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.statusBarsPadding().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(18.dp).fillMaxWidth().heightIn(min=56.dp).padding(start=8.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                 if(tab==0){
-                    Column(Modifier.weight(1f)){
-                        Text(if(model.showArchived)"已归档"else"工作空间",style=MaterialTheme.typography.titleLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        if(model.profile!=null&&!keyboardOpen)ConnectionBadge(model){tab=2}
+                    Row(Modifier.weight(1f).padding(start=6.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text(if(model.showArchived)"已归档"else"工作空间",style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(model.profile!=null){
+                            Spacer(Modifier.width(10.dp))
+                            Box(Modifier.weight(1f)){ConnectionBadge(model,compact=true,iconOnly=keyboardOpen||LocalDensity.current.fontScale>1.2f){tab=2}}
+                        }
                     }
-                    if(model.profile!=null&&keyboardOpen)ConnectionBadge(model,iconOnly=true){tab=2}
                     PocketAction("工具","打开工作空间工具"){showTools=true}
                     PocketAction("设置","打开设置"){tab=3}
                 }else{
                     PocketAction("返回","返回工作空间"){tab=0}
-                    Text(when(tab){1->"任务动态";2->"我的电脑";4->"管理中心";5->"用户中心";else->"设置"},Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                    Text(when(tab){1->"任务动态";2->"我的电脑";4,5->"账号管理";else->"设置"},Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
                     if(tab==1)PocketAction("刷新",enabled=model.connected){model.refresh()}
                 }
             }
         }}
     ){padding->
-        Column(Modifier.fillMaxSize().padding(if(model.selected==null)padding else PaddingValues()).imePadding()){
+        // Scaffold already reserves the navigation bar. Only add the remaining IME inset.
+        val contentPadding=if(model.selected==null)padding else PaddingValues()
+        Column(Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding).imePadding()){
             if(model.selected!=null)key(selectedIdentity){
                 ChatScreen(model,snack,onComputers={model.back();tab=2},
                     focusPendingAction=pendingActionThread!=null&&pendingActionThread==selectedIdentity,
@@ -289,7 +293,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun StatusPill(model:PocketModel) {
-    Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(if(model.connected)pocketSuccess() else MaterialTheme.colorScheme.tertiary));Spacer(Modifier.width(7.dp));Text(model.status,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(if(model.connected)pocketSuccess() else MaterialTheme.colorScheme.tertiary));Spacer(Modifier.width(7.dp));Text(model.status,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
 }
 
 @Composable fun PendingCard(model: PocketModel, compact:Boolean=false, includeConnection:Boolean=false) {
@@ -318,10 +322,6 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
 
 @Composable fun EmptyState(title:String,subtitle:String,compact:Boolean=false) {
     Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=if(compact)12.dp else 32.dp),horizontalAlignment=Alignment.CenterHorizontally){
-        if(!compact){
-            Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(18.dp),modifier=Modifier.size(56.dp)){Box(contentAlignment=Alignment.Center){PocketIcon("会话")}}
-            Spacer(Modifier.height(18.dp))
-        }
         Text(title,fontWeight=FontWeight.SemiBold,fontSize=16.sp,textAlign=TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(subtitle,fontSize=13.sp,lineHeight=21.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=TextAlign.Center)
@@ -332,8 +332,8 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
 
 @Composable fun DropdownPicker(label:String,options:List<Pair<String,String>>,selected:String?,defaultLabel:String,onChange:(String?)->Unit) {
     var expanded by remember{mutableStateOf(false)}
-    Box { Surface(onClick={expanded=true},color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(label,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(6.dp));Text(options.find{it.first==selected}?.second?:selected?:defaultLabel,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Medium)};PocketIcon("下拉",Modifier.size(16.dp))}
+    Box { Surface(onClick={expanded=true},color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(label,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.height(6.dp));Text(options.find{it.first==selected}?.second?:selected?:defaultLabel,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Medium)};PocketIcon("下拉",Modifier.size(16.dp))}
     };DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){DropdownMenuItem(text={Text(defaultLabel)},onClick={onChange(null);expanded=false});options.forEach{(id,name)->DropdownMenuItem(text={Text(name)},onClick={onChange(id);expanded=false})}} }
 }
 
@@ -494,8 +494,8 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         var menu by remember{mutableStateOf(false)}
         var connectionDetails by remember{mutableStateOf(false)}
-        if(!browserFullscreen)BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp).pocketGlass(26.dp)){
-          val separateComputer=maxWidth<480.dp||LocalDensity.current.fontScale>1.2f
+        if(!browserFullscreen)BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).pocketGlass(18.dp)){
+          val separateComputer=maxWidth<370.dp||LocalDensity.current.fontScale>1.2f
           Column{
           Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
             PocketAction("返回","返回项目"){model.back()}
@@ -522,17 +522,19 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
         }
         if(menu)ModalBottomSheet(onDismissRequest={menu=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(topStart=18.dp,topEnd=18.dp)){
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(bottom=16.dp)){
-                Text("会话操作",Modifier.padding(bottom=10.dp),fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+                Text("会话操作",style=MaterialTheme.typography.titleMedium)
                 ChatMenuAction("搜索","搜索对话内容"){menu=false;followLatest=false;model.openChatSearch()}
+                ChatMenuAction("编辑","重命名对话",model.connected){menu=false;rename=true}
+                ChatMenuAction("刷新","刷新对话",model.connected){menu=false;model.openThread(thread)}
+                PocketSection("文件与工具")
+                ChatMenuAction("差异","查看交付文件"){menu=false;showResults=true}
                 ChatMenuAction("文件","打开项目文件",model.connected){menu=false;tools="files"}
                 ChatMenuAction("网页","打开网页预览",model.connected){menu=false;model.showPreviewTab("browser")}
                 ChatMenuAction("工具","工作空间工具",model.connected){menu=false;tools="home"}
-                ChatMenuAction("差异","查看交付文件"){menu=false;showResults=true}
+                PocketSection("运行与连接")
                 ChatMenuAction("运行配置","模型与权限",model.connected&&!model.loadingThread){menu=false;settingsSection="model";showSettings=true}
-                ChatMenuAction("编辑","重命名对话",model.connected){menu=false;rename=true}
-                ChatMenuAction("刷新","刷新对话",model.connected){menu=false;model.openThread(thread)}
                 ChatMenuAction("电脑","管理连接的电脑"){menu=false;onComputers()}
-                ChatMenuAction("电脑","连接诊断"){menu=false;connectionDetails=true}
+                ChatMenuAction("检查","连接诊断"){menu=false;connectionDetails=true}
                 HorizontalDivider(Modifier.padding(vertical=6.dp))
                 ChatMenuAction("删除","删除对话",deleteBlock==null,destructive=true,supportingText=deleteBlock?:threadManagementLabel(thread)){menu=false;deleting=true}
             }
@@ -556,14 +558,14 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     if(history?.optBoolean("hasEarlier")==true){
                         if(model.loadingHistory)Row(verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=2.dp);Spacer(Modifier.width(8.dp));Text("正在加载历史…",fontSize=12.sp)}
                         else TextButton(onClick={loadHistory()},enabled=model.connected){Text(if(model.historyError!=null)"加载失败，点击重试"else"向上滚动加载更早记录",fontSize=12.sp)}
-                        model.historyError?.let{Text(it,fontSize=11.sp,color=MaterialTheme.colorScheme.error)}
-                    }else if(messages.isNotEmpty())Text("已到最早记录",fontSize=11.sp,color=PocketPalette.muted)
-                    if(history?.optBoolean("hasEarlier")==true)Text("已显示 ${messages.size} / ${history?.optInt("total")} 条记录",fontSize=11.sp,color=PocketPalette.muted)
-                    if(snapshot?.optBoolean("historyComplete")!=true)Text("完整历史尚未同步，返回后重新进入可重试。",fontSize=11.sp,color=MaterialTheme.colorScheme.error)
-                    if(snapshot?.optString("source")=="desktop-history-summary")Text("当前仅取得摘要，实时记录暂不可用。",fontSize=11.sp,color=MaterialTheme.colorScheme.error)
+                        model.historyError?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.error)}
+                    }else if(messages.isNotEmpty())Text("已到最早记录",fontSize=12.sp,color=PocketPalette.muted)
+                    if(history?.optBoolean("hasEarlier")==true)Text("已显示 ${messages.size} / ${history?.optInt("total")} 条记录",fontSize=12.sp,color=PocketPalette.muted)
+                    if(snapshot?.optBoolean("historyComplete")!=true)Text("完整历史尚未同步，返回后重新进入可重试。",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
+                    if(snapshot?.optString("source")=="desktop-history-summary")Text("当前仅取得摘要，实时记录暂不可用。",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
                 }
             }
-            if(messages.isEmpty())item(key="empty-chat"){EmptyState(if(model.loadingThread)"正在读取对话" else "工作从这里继续",if(model.connected)"发送指令，交给电脑上的 Codex。" else "连接后会读取最新内容。")}
+            if(messages.isEmpty())item(key="empty-chat"){EmptyState(if(model.loadingThread)"正在读取对话" else "暂无消息",if(model.connected)"发送指令，交给电脑上的 Codex。" else "连接后会读取最新内容。")}
             blocks.forEach{block->
                 if(block.execution)item(key=block.key){ExecutionGroupHeader(block.records,block.key in expandedGroups){
                     followLatest=false
@@ -599,7 +601,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     Text("查看待处理（${requests.size}）")
                 }
             }
-            if(messages.isNotEmpty()&&requests.isEmpty()&&(hasLater||(!followLatest&&!followBottom)))SmallFloatingActionButton(onClick={if(hasLater)model.loadLatest()else{followLatest=true;chatScope.launch{list.animateScrollToItem((list.layoutInfo.totalItemsCount-1).coerceAtLeast(0))}}},modifier=Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp).semantics{contentDescription="跳到最新"},containerColor=PocketPalette.lavender,contentColor=MaterialTheme.colorScheme.primary,shape=RoundedCornerShape(14.dp)){
+            if(messages.isNotEmpty()&&requests.isEmpty()&&(hasLater||(!followLatest&&!followBottom)))SmallFloatingActionButton(onClick={if(hasLater)model.loadLatest()else{followLatest=true;chatScope.launch{list.animateScrollToItem((list.layoutInfo.totalItemsCount-1).coerceAtLeast(0))}}},modifier=Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp).semantics{contentDescription="跳到最新"},containerColor=PocketPalette.lavender,contentColor=MaterialTheme.colorScheme.primary,shape=MaterialTheme.shapes.medium){
                 PocketIcon("下拉",Modifier.size(20.dp))
             }
         }
@@ -610,7 +612,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             FileMentionSuggestions(model){tools="files"}
             OutgoingImageStrip(model,thread.getString("id"))
             OutgoingFileStrip(model,thread.getString("id"))
-            if(model.referencesFor().isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState())){model.referencesFor().forEach{path->InputChip(true,{model.removeReference(path)},label={Text("@$path ×",fontSize=11.sp)})}}
+            if(model.referencesFor().isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState())){model.referencesFor().forEach{path->InputChip(true,{model.removeReference(path)},label={Text("@$path ×",fontSize=12.sp)})}}
             model.imageStatus?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)}
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             Column(Modifier.padding(horizontal=12.dp).padding(top=8.dp,bottom=if(keyboardOpen)4.dp else 12.dp)){
@@ -680,7 +682,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(file.optString("name").ifBlank{file.optString("path").substringAfterLast('/').ifBlank{"未命名文件"}},fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                Text(listOfNotNull(kind,artifactSize(file),if(!file.optBoolean("available",true))"文件不可用"else if(!enabled)"连接电脑后预览"else null).joinToString(" · "),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(listOfNotNull(kind,artifactSize(file),if(!file.optBoolean("available",true))"文件不可用"else if(!enabled)"连接电脑后预览"else null).joinToString(" · "),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp));Text(if(available)"预览"else if(!enabled)"待连接"else"不可用",fontSize=12.sp,color=if(available)MaterialTheme.colorScheme.primary else PocketPalette.muted)
         }
@@ -699,7 +701,7 @@ fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low
     Dialog(onDismissRequest=model::closeMessage,properties=DialogProperties(usePlatformDefaultWidth=false)) {
         CompositionLocalProvider(LocalDensity provides contentDensity){
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.surface){Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","关闭记录详情",onClick=model::closeMessage);Text(model.detailMessage?.optString("title")?.ifBlank{"完整内容"}?:"完整内容",Modifier.weight(1f),fontWeight=FontWeight.SemiBold);Text(if(model.detailLocal)"手机已加载内容"else if(model.detailStartOffset>0)"命中位置"else if(model.detailDone)"已加载完整" else "分段加载",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+            Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","关闭记录详情",onClick=model::closeMessage);Text(model.detailMessage?.optString("title")?.ifBlank{"完整内容"}?:"完整内容",Modifier.weight(1f),fontWeight=FontWeight.SemiBold);Text(if(model.detailLocal)"手机已加载内容"else if(model.detailStartOffset>0)"命中位置"else if(model.detailDone)"已加载完整" else "分段加载",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             if(model.detailStartOffset>0)Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){Text("从命中附近开始，前面的内容未显示",Modifier.weight(1f),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);TextButton(onClick=model::readMessageFromStart,enabled=model.connected||(model.detailLocal&&model.detailDone)){Text("从头查看")}}
             if(model.detailLocal&&(model.detailMessage?.optBoolean("textComplete",true)==false||model.detailMessage?.optBoolean("sourceTruncated")==true))Text("当前只显示手机已加载的部分。",Modifier.padding(horizontal=16.dp,vertical=8.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
@@ -768,35 +770,40 @@ fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low
     val supported=question||method=="item/commandExecution/requestApproval"||method=="item/fileChange/requestApproval"
     var details by remember(request.optString("id")){mutableStateOf(false)}
     val enabled=model.connected&&!model.busy&&model.pendingOperation==null
-    Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(15.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.30f)),modifier=Modifier.fillMaxWidth()){
+    Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.30f)),modifier=Modifier.fillMaxWidth()){
         Column(Modifier.padding(horizontal=14.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            val summary=if(question)params.optJSONArray("questions").objects().firstOrNull()?.optString("question").orEmpty()else params.optString("command").ifBlank{params.optString("reason")}
+            var commandFits by remember(summary){mutableStateOf(false)}
+            var directoryFits by remember(params.optString("cwd")){mutableStateOf(false)}
+            val reviewRequired=method=="item/fileChange/requestApproval"||!commandFits||!directoryFits||
+                params.optString("command").isBlank()||params.isNull("command")||params.has("networkApprovalContext")
+            val offered=params.optJSONArray("availableDecisions")?.let{a->(0 until a.length()).map{a.get(it)}}
+            val quickAccept=!reviewRequired&&(offered==null||"accept" in offered)
             Row(verticalAlignment=Alignment.CenterVertically){
                 Surface(Modifier.size(20.dp),color=MaterialTheme.colorScheme.tertiaryContainer,contentColor=MaterialTheme.colorScheme.tertiary,shape=RoundedCornerShape(6.dp)){
                     Box(contentAlignment=Alignment.Center){PocketIcon("权限",Modifier.size(13.dp))}
                 }
-                Spacer(Modifier.width(8.dp));Text(if(question)"Codex 需要你的回答"else"请求在电脑执行"+if(method=="item/fileChange/requestApproval")"文件修改"else"终端命令",Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=13.5.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                Spacer(Modifier.width(6.dp));Surface(color=MaterialTheme.colorScheme.tertiaryContainer,contentColor=MaterialTheme.colorScheme.onTertiaryContainer,shape=RoundedCornerShape(8.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.tertiary.copy(alpha=.25f))){Text(if(question)"待回答"else"待审批",Modifier.padding(horizontal=8.dp,vertical=3.dp),fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold)}
+                Spacer(Modifier.width(8.dp));Text(if(question)"Codex 需要你的回答"else"请求在电脑执行"+if(method=="item/fileChange/requestApproval")"文件修改"else"终端命令",Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(!supported||quickAccept)TextButton(onClick={details=true},modifier=Modifier.heightIn(min=48.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text("查看详情",fontSize=12.sp)}
+                else Surface(color=MaterialTheme.colorScheme.tertiaryContainer,contentColor=MaterialTheme.colorScheme.onTertiaryContainer,shape=RoundedCornerShape(8.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.tertiary.copy(alpha=.25f))){Text(if(question)"待回答"else"待审批",Modifier.padding(horizontal=8.dp,vertical=3.dp),fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold)}
             }
-            val summary=if(question)params.optJSONArray("questions").objects().firstOrNull()?.optString("question").orEmpty()else params.optString("command").ifBlank{params.optString("reason")}
             if(summary.isNotBlank())Surface(color=PocketPalette.subtle,shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-                SelectionContainer{Text(summary,Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),fontSize=12.5.sp,lineHeight=18.sp,maxLines=3,overflow=TextOverflow.Ellipsis,fontFamily=if(question)FontFamily.SansSerif else FontFamily.Monospace)}
+                SelectionContainer{Text(summary,Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),fontSize=13.sp,lineHeight=18.sp,maxLines=3,overflow=TextOverflow.Ellipsis,onTextLayout={commandFits=!it.hasVisualOverflow},fontFamily=if(question)FontFamily.SansSerif else FontFamily.Monospace)}
             }
             Row(verticalAlignment=Alignment.CenterVertically){
                 val cwd=params.optString("cwd").takeIf{it.isNotBlank()&&it!="null"}
-                Text(cwd?.let{"目录：$it"}?:"${model.profile?.computerName()?:"电脑"} · 等待你的决定",Modifier.weight(1f),fontSize=12.sp,lineHeight=16.sp,color=PocketPalette.muted,maxLines=1,overflow=TextOverflow.Ellipsis)
-                TextButton(onClick={details=true},modifier=Modifier.height(24.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text("查看详情",fontSize=12.sp)}
+                Text(cwd?.let{"目录：$it"}?:"${model.profile?.computerName()?:"电脑"} · 等待你的决定",Modifier.weight(1f),fontSize=12.sp,lineHeight=16.sp,color=PocketPalette.muted,maxLines=2,overflow=TextOverflow.Ellipsis,onTextLayout={directoryFits=cwd==null||!it.hasVisualOverflow})
             }
             if(!supported)Text("此类授权请在电脑处理。",fontSize=12.sp)
             else if(question)Button(onClick={details=true},enabled=enabled,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("回答问题")}
             else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                val offered=params.optJSONArray("availableDecisions")?.let{a->(0 until a.length()).map{a.get(it)}}
                 if(offered==null||"decline" in offered)OutlinedButton(onClick={model.approve(request,"decline")},enabled=enabled,shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.outlinedButtonColors(containerColor=PocketPalette.subtle,contentColor=MaterialTheme.colorScheme.onSurfaceVariant),border=BorderStroke(1.dp,PocketPalette.inputBorder),modifier=Modifier.weight(1f).heightIn(min=48.dp)){
-                    PocketIcon("关闭",Modifier.size(15.dp));Spacer(Modifier.width(6.dp));Text("拒绝执行",fontSize=13.5.sp)
+                    PocketIcon("关闭",Modifier.size(15.dp));Spacer(Modifier.width(6.dp));Text("拒绝执行",fontSize=14.sp)
                 }
-                if(offered==null||"accept" in offered)Button(onClick={model.approve(request,"accept")},enabled=enabled,shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f).heightIn(min=48.dp)){
-                    PocketIcon("检查",Modifier.size(15.dp));Spacer(Modifier.width(6.dp));Text("允许本次",fontSize=13.5.sp)
+                if(quickAccept)Button(onClick={model.approve(request,"accept")},enabled=enabled,shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                    PocketIcon("检查",Modifier.size(15.dp));Spacer(Modifier.width(6.dp));Text("允许本次",fontSize=14.sp)
                 }
-                if(offered!=null&&"accept" !in offered)Button(onClick={details=true},enabled=enabled,shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text("查看并审批")}
+                if(!quickAccept)Button(onClick={details=true},shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(if(!enabled||offered!=null&&"accept" !in offered)"查看详情"else"查看并审批")}
             }
         }
     }
@@ -808,21 +815,24 @@ fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low
                 Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding().padding(20.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically){Text(if(question)"回答 Codex" else "审批详情",fontSize=22.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));PocketAction("关闭"){details=false}}
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical=18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                        if(!question)ApprovalDecisionList(request,model){details=false}
                         if(question)params.optJSONArray("questions").objects().forEach{q->
                             val id=q.getString("id");Text(q.optString("question"),fontWeight=FontWeight.Medium)
-                            q.optJSONArray("options").objects().forEach{o->FilterChip(selected=answers[id]==o.optString("label"),onClick={answers=answers+(id to o.optString("label"))},label={Column{Text(o.optString("label"));val d=o.optString("description");if(d.isNotBlank())Text(d,fontSize=11.sp)}})}
+                            q.optJSONArray("options").objects().forEach{o->FilterChip(selected=answers[id]==o.optString("label"),onClick={answers=answers+(id to o.optString("label"))},label={Column{Text(o.optString("label"));val d=o.optString("description");if(d.isNotBlank())Text(d,fontSize=12.sp)}})}
                             OutlinedTextField(answers[id].orEmpty(),{answers=answers+(id to it)},label={Text("回答")},modifier=Modifier.fillMaxWidth(),visualTransformation=if(q.optBoolean("isSecret"))PasswordVisualTransformation()else VisualTransformation.None)
                         }else {
-                            val command=params.optString("command");if(command.isNotBlank()){Text("命令",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);SelectionContainer{Text(command,fontFamily=FontFamily.Monospace,fontSize=13.sp,lineHeight=21.sp)}}
+                            val command=params.optString("command");if(command.isNotBlank()&&!params.isNull("command")){Text("命令",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);SelectionContainer{Text(command,fontFamily=FontFamily.Monospace,fontSize=13.sp,lineHeight=21.sp)}}
                             val reason=params.optString("reason");if(reason.isNotBlank()&&reason!="null")Text(reason,fontSize=14.sp)
                             if(!params.isNull("cwd")){Text("工作目录",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);SelectionContainer{Text(params.optString("cwd"),fontSize=12.sp)}}
-                            if(method=="item/fileChange/requestApproval")SelectionContainer{Text(params.toString(2),fontFamily=FontFamily.Monospace,fontSize=12.sp)}
+                            if(method=="item/fileChange/requestApproval"){
+                                Text("文件修改请求",style=MaterialTheme.typography.labelLarge)
+                                SelectionContainer{Text(params.toString(2),fontFamily=FontFamily.Monospace,fontSize=12.sp)}
+                            }
+                            if(supported)ApprovalDecisionList(request,model){details=false}
+                            else Text("此类授权请在电脑处理。")
                         }
                     }
-                    if(supported&&question)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        if(question)Button(onClick={val response=JSONObject();answers.forEach{(id,value)->response.put(id,JSONObject().put("answers",org.json.JSONArray().put(value)))};model.approve(request,"answer",response);details=false},enabled=enabled&&params.optJSONArray("questions").objects().all{answers[it.optString("id")]?.isNotBlank()==true},modifier=Modifier.fillMaxWidth()){Text("提交回答")}
-                        else {OutlinedButton(onClick={model.approve(request,"decline");details=false},enabled=enabled,modifier=Modifier.weight(1f)){Text("拒绝")};Button(onClick={model.approve(request,"accept");details=false},enabled=enabled,modifier=Modifier.weight(1f)){Text("允许本次")}}
+                    if(question)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Button(onClick={val response=JSONObject();answers.forEach{(id,value)->response.put(id,JSONObject().put("answers",org.json.JSONArray().put(value)))};model.approve(request,"answer",response);details=false},enabled=enabled&&params.optJSONArray("questions").objects().all{answers[it.optString("id")]?.isNotBlank()==true},modifier=Modifier.fillMaxWidth()){Text("提交回答")}
                     }
                 }
             }
@@ -844,9 +854,9 @@ fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low
                     item{Text("交付文件",fontWeight=FontWeight.SemiBold,fontSize=14.sp)}
                     if(artifacts.isEmpty())item{EmptyState("暂无交付文件","当前对话可访问的文件和图片会显示在这里。")}
                     items(artifacts){file->
-                        Column{
-                            ArtifactRow(file,enabled=model.connected){onDismiss();model.preview(file)}
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){TextButton(onClick={model.download(file)},enabled=model.connected&&model.downloadStatus==null){Text("保存到手机",fontSize=12.sp)}}
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Box(Modifier.weight(1f)){ArtifactRow(file,enabled=model.connected){onDismiss();model.preview(file)}}
+                            TextButton(onClick={model.download(file)},enabled=model.connected&&file.optBoolean("available",true)&&model.downloadStatus==null){Text("保存到手机",fontSize=13.sp)}
                         }
                     }
                     model.downloadStatus?.let{item{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)}}

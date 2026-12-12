@@ -29,6 +29,8 @@ class AdminUsersTest {
     private val legacy=AtomicBoolean(false)
     private val recovery=AtomicBoolean(false)
     private val deletedFailing=AtomicBoolean(false)
+    private val resetUnavailable=AtomicBoolean(true)
+    private val resetReceived=AtomicBoolean(false)
     private val offsets=CopyOnWriteArrayList<Int>()
     private val deletedOffsets=CopyOnWriteArrayList<Int>()
     @Before fun setup(){
@@ -55,6 +57,12 @@ class AdminUsersTest {
                     repeat(count){n->val i=offset+n;users.put(JSONObject().put("id","deleted-$i").put("userId","old-$i").put("username","deleted_$i").put("displayName","已删除用户 $i").put("deletedAt",System.currentTimeMillis()).put("recoveryMode","complete").put("accessState","active"))}
                     JSONObject().put("users",users).put("nextOffset",if(offset+count<503)offset+count else JSONObject.NULL).put("accountRecovery","recycle-v1")
                 }
+                "/api/admin/password/reset"->{
+                    if(resetUnavailable.get())return MockResponse().setResponseCode(503).setBody("{\"error\":\"暂时无法重置，请重试\"}")
+                    val body=JSONObject(request.body.readUtf8())
+                    resetReceived.set(body.optString("userId")=="user-502"&&body.optString("password").length>=10)
+                    JSONObject().put("ok",resetReceived.get())
+                }
                 "/api/admin/users/restore"->return MockResponse().setResponseCode(500).setBody("{\"error\":\"Internal server error\"}")
                 else->JSONObject()
             };return MockResponse().setBody(result.toString())
@@ -74,6 +82,41 @@ class AdminUsersTest {
         val instrument=InstrumentationRegistry.getInstrumentation()
         instrument.waitForIdleSync();android.os.SystemClock.sleep(400);instrument.waitForIdleSync()
         File(compose.activity.getExternalFilesDir(null),"mobile-$name.png").outputStream().use{instrument.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)}
+    }
+    @Test fun statusFilterPreservesSearchAndUpdatesResults(){
+        compose.onNodeWithTag("admin-search").performTextInput("user_502")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("1 个账号").assertIsDisplayed()
+        compose.onNodeWithTag("admin-state-menu").performClick()
+        compose.onNodeWithTag("admin-state-disabled").performClick()
+        compose.onNodeWithText("0 个账号").assertIsDisplayed()
+        compose.onNodeWithText("没有找到匹配的账号").assertIsDisplayed()
+        compose.onNodeWithTag("admin-state-menu").performClick()
+        compose.onNodeWithTag("admin-state-all").performClick()
+        compose.onNodeWithText("1 个账号").assertIsDisplayed()
+        compose.onNodeWithText("较早注册的用户").assertIsDisplayed()
+    }
+    @Test fun passwordResetStaysOpenUntilServerAcceptsAndReloadsUsers(){
+        compose.onNodeWithTag("admin-search").performTextInput("user_502")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithTag("manage-account-user-502").performClick()
+        compose.onNodeWithTag("admin-list").performScrollToNode(hasText("重置密码"))
+        compose.onNodeWithText("重置密码").performClick()
+        val next=Encoding.secret().take(16)
+        compose.onNodeWithTag("password-new").performTextInput(next)
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        compose.onNodeWithTag("password-confirm").performTextInput(next)
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("保存").performClick()
+        until{!account.busy&&account.error!=null}
+        compose.onNodeWithTag("password-error").performScrollTo().assertIsDisplayed()
+        Assert.assertFalse(resetReceived.get())
+        resetUnavailable.set(false);offsets.clear()
+        compose.onNodeWithText("保存").assertIsEnabled().performClick()
+        until{resetReceived.get()&&!account.busy&&account.usersVerified}
+        compose.onNodeWithTag("password-new").assertDoesNotExist()
+        Assert.assertNull(account.error)
+        Assert.assertEquals(listOf(0,100,200,300,400,500),offsets.toList())
     }
     @Test fun searchIncludesAccountsPastFiveHundredAndMatchesComputerNames(){
         Assert.assertEquals(503,account.users.size);Assert.assertEquals(listOf(0,100,200,300,400,500),offsets.toList())

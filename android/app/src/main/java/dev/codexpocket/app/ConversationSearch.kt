@@ -93,6 +93,7 @@ private fun searchRole(result:JSONObject)=when(result.optString("role")){"user"-
     Dialog(onDismissRequest=model::closeChatSearch,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         CompositionLocalProvider(LocalDensity provides contentDensity){
         val focus=LocalFocusManager.current
+        val keyboardOpen=WindowInsets.ime.getBottom(contentDensity)>0
         val view=LocalView.current;val light=MaterialTheme.colorScheme.background.luminance()>.5f
         SideEffect{(view.parent as? DialogWindowProvider)?.window?.let{window->
             androidx.core.view.WindowCompat.getInsetsController(window,view).apply{isAppearanceLightStatusBars=light;isAppearanceLightNavigationBars=light}
@@ -100,15 +101,15 @@ private fun searchRole(result:JSONObject)=when(result.optString("role")){"user"-
         fun submit(){if(canSearch){focus.clearFocus();model.searchConversation()}}
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()){
-                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp).pocketGlass(26.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=if(keyboardOpen)4.dp else 6.dp).pocketGlass(18.dp),verticalAlignment=Alignment.CenterVertically){
                     PocketAction("返回","关闭对话搜索",onClick=model::closeChatSearch)
-                    Column(Modifier.weight(1f).padding(vertical=10.dp)){
+                    Column(Modifier.weight(1f).padding(vertical=if(keyboardOpen)4.dp else 10.dp)){
                         Text("搜索对话内容",fontSize=17.sp,fontWeight=FontWeight.SemiBold)
                         Text(model.selected?.label().orEmpty(),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                 }
-                OutlinedTextField(state.query,{state.edit(it)},Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp).testTag("conversation-search-input"),
-                    placeholder={Text("搜索消息、代码、执行记录")},singleLine=true,isError=state.query.trim().length>256,
+                OutlinedTextField(state.query,{state.edit(it)},Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=if(keyboardOpen)4.dp else 8.dp).testTag("conversation-search-input"),
+                    placeholder={Text("搜索消息、代码、执行记录")},shape=MaterialTheme.shapes.medium,singleLine=true,isError=state.query.trim().length>256,
                     supportingText=if(state.query.trim().length>256){{Text("搜索词请控制在 256 个字符以内")}}else null,
                     leadingIcon={PocketIcon("搜索",Modifier.size(20.dp))},
                     trailingIcon={if(state.query.isNotEmpty())PocketAction("关闭","清空搜索词"){state.edit("")}},

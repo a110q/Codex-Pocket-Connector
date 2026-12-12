@@ -130,7 +130,7 @@ class MessageImageLoader(context: Context,computer:String="") {
                             Box(contentAlignment=Alignment.Center) {
                                 val ready=bitmap
                                 if(ready!=null)Image(ready.asImageBitmap(),"图片附件：${image.optString("name")}，点击预览",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-                                else if(failure!=null)Column(Modifier.padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally) { PocketIcon("图片");Spacer(Modifier.height(8.dp));Text(failure!!,fontSize=12.sp);Text(image.optString("name"),fontSize=10.sp,maxLines=2,overflow=TextOverflow.Ellipsis);if(connected&&image.has("id"))Text("点击重试",fontSize=11.sp,color=MaterialTheme.colorScheme.secondary) }
+                                else if(failure!=null)Column(Modifier.padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally) { PocketIcon("图片");Spacer(Modifier.height(8.dp));Text(failure!!,fontSize=12.sp);Text(image.optString("name"),fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis);if(connected&&image.has("id"))Text("点击重试",fontSize=12.sp,color=MaterialTheme.colorScheme.secondary) }
                                 else CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp)
                             }
                         }

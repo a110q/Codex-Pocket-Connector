@@ -52,7 +52,7 @@ private const val CollapsedCodeLines=12
             Row(Modifier.fillMaxWidth().padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f).padding(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
                     Text(language.ifBlank{"代码"},fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurface)
-                    Text("$lineCount 行",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("$lineCount 行",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(
                     onClick={onInteraction();wrap=!wrap},
@@ -94,7 +94,7 @@ private const val CollapsedCodeLines=12
                         onTextLayout={if(!expanded)clipped=it.hasVisualOverflow})
                 }
             }
-            if(!wrap&&horizontal.maxValue>0)Text("左右滑动查看代码",Modifier.padding(start=12.dp,end=12.dp,bottom=8.dp),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(!wrap&&horizontal.maxValue>0)Text("左右滑动查看代码",Modifier.padding(start=12.dp,end=12.dp,bottom=8.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(copyFailed)Text("复制失败，请重试或长按选择代码",Modifier.padding(horizontal=12.dp,vertical=8.dp).semantics{liveRegion=LiveRegionMode.Polite},fontSize=12.sp,color=MaterialTheme.colorScheme.error)
             if(expanded||clipped||lineCount>CollapsedCodeLines){
                 HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)

@@ -33,6 +33,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     super(options); this.server = options.server ?? new AppServerClient(options);
     this.models = []; this.ownedThreads = new Set(); this.createdThreads = new Set(); this.catalogRefreshTimers = new Map(); this.states = new Map(); this.approvals = new Map(); this.refreshTimers = new Map(); this.ipcAvailable = false;
     this.ipcConnecting = null; this.ownerErrors = new Map(); this.threadQueues = new Map(); this.releaseTimers = new Map(); this.threadServers = new Map();
+    this.nextAutomaticReset = 0;
     this.sharedDesktop = null; this.sharedConnecting = null; this.sharedRetryAt = 0; this.sharedGeneration = 0;
     this.sharedThreads = new Set(); this.sharedAttachments = new Map(); this.approvalServers = new Map();
     this.runtimeReader = options.runtimeReader ?? null; this.runtimeRetryAt = 0;
@@ -122,11 +123,18 @@ export class StandaloneAdapter extends DesktopAdapter {
     for (const id of this.sharedThreads) this.forgetSharedThread(id, client);
     client.close();
   }
-  async connectSharedDesktop() {
+  async connectSharedDesktop({ recover = false } = {}) {
+    if (this.options.sharedDesktop === false) return null;
+    const localMac = (this.options.platform ?? process.platform) === 'darwin' && !this.options.createSharedClient;
+    // The Mac control socket is a fallback for an existing chat only. Do not
+    // redirect new conversations just because another chat needed recovery.
+    if (localMac && !recover) return null;
     if (this.sharedConnecting) return this.sharedConnecting;
     if (this.sharedDesktop) return this.sharedDesktop;
     if (!this.ready || Date.now() < this.sharedRetryAt) return null;
-    const client = this.sharedDesktopClient();
+    let client;
+    try { client = localMac ? this.desktopManagementClient() : this.sharedDesktopClient(); }
+    catch { return null; }
     if (!client) return null;
     this.sharedDesktop = client;
     const generation = this.sharedGeneration;
@@ -158,11 +166,11 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.sharedConnecting = connecting;
     try { return await connecting; } finally { if (this.sharedConnecting === connecting) this.sharedConnecting = null; }
   }
-  async attachSharedThread(threadId) {
+  async attachSharedThread(threadId, { recover = false } = {}) {
     if (this.ownedThreads.has(threadId)) return false;
     if (this.sharedAttachments.has(threadId)) return this.sharedAttachments.get(threadId);
     const attaching = (async () => {
-      const client = await this.connectSharedDesktop();
+      const client = await this.connectSharedDesktop({ recover: recover || this.sharedThreads.has(threadId) });
       if (!client) return false;
       const current = () => this.ready && this.sharedDesktop === client;
       try {
@@ -218,7 +226,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       this.ipc?.close(); this.clearStreamState(); this.ownerBridge.reset();
       const ipcPath = this.options.ipcPath ?? process.env.POCKET_CODEX_IPC_PATH ?? (process.platform === 'win32' ? '\\\\.\\pipe\\codex-ipc' : path.join(this.options.codexHome ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'ipc/ipc.sock'));
       const transport = new FramedSocket(ipcPath, timeoutMs); this.ipc = transport;
-      transport.on('message', message => this.handleIpc(message));
+      transport.on('message', message => { if (this.ipc === transport) this.handleIpc(message); });
       transport.on('disconnect', () => { if (this.ipc === transport) { this.ipcAvailable = false; this.clearStreamState(); this.ownerBridge.reset(); } });
       try {
         await transport.connect();
@@ -436,6 +444,15 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.ownerErrors.delete(`${hostId}:${threadId}`);
     this.owners.set(`${hostId}:${threadId}`, response.handledByClientId); return response.handledByClientId;
   }
+  resetStalledIpc({ automatic = false } = {}) {
+    if (!this.ready || !this.ipcAvailable || this.ipcConnecting || this.ipc?.pending?.size ||
+        [...this.subscriptions.values()].some(sub => sub.reading)) return false;
+    if (automatic && Date.now() < this.nextAutomaticReset) return false;
+    this.nextAutomaticReset = Date.now() + 30000;
+    this.ipcAvailable = false;
+    this.ipc?.close();
+    return true;
+  }
   async desktopOwner(threadId, hostId = 'local', { recover = false } = {}) {
     // Only discovery is retried. A timed-out send may already have reached the
     // owner and must go through the operation receipt path, never a resend.
@@ -444,8 +461,9 @@ export class StandaloneAdapter extends DesktopAdapter {
         await new Promise(resolve => setTimeout(resolve, this.options.ownerRetryDelayMs ?? 300 * attempt));
         // A writable socket can still belong to an unresponsive desktop
         // router. Reinitialize it instead of trusting ipcAvailable forever.
-        if (!this.ipcConnecting && !this.ipc?.pending?.size) { this.ipcAvailable = false; this.ipc?.close(); }
+        this.resetStalledIpc();
       }
+      if (!this.ready) return null;
       try { return await this.owner(threadId, hostId); }
       catch (error) { this.ownerErrors.set(`${hostId}:${threadId}`, error); }
     }
@@ -455,7 +473,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     const cause = this.ownerErrors.get(`local:${threadId}`);
     const reason = /timed? ?out|timeout/i.test(cause?.message ?? '') ? '桌面 Codex 响应超时' :
       /ENOENT|ECONNREFUSED|closed|disconnected/i.test(cause?.message ?? '') ? '桌面 Codex 本地连接已断开' : '桌面 Codex 暂未提供这条对话的控制连接';
-    return notSubmitted(Object.assign(new Error(`${reason}，自动重连后仍未恢复。消息尚未发送，草稿已保留。请在电脑连接器点击“重新连接”后重试。`), { code: 'DESKTOP_OWNER_UNAVAILABLE' }));
+    return notSubmitted(Object.assign(new Error(`${reason}。消息尚未发送，草稿已保留。请在电脑的 Codex 中打开这条对话，再点手机上的“刷新对话”。`), { code: 'DESKTOP_OWNER_UNAVAILABLE' }));
   }
   async withThread(threadId, operation) {
     const previous = this.threadQueues.get(threadId) ?? Promise.resolve();
@@ -533,12 +551,24 @@ export class StandaloneAdapter extends DesktopAdapter {
   async readThread(args, options = {}) {
     const threadId = string(args.threadId, '对话 ID', 200);
     if (args.hostId && args.hostId !== 'local') throw new Error('独立连接暂不支持远程主机上的对话。');
-    const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId);
+    const recover = args.recoverLive === true;
+    const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId, { recover });
     if (!this.ownedThreads.has(threadId) && !shared) {
       // The existing desktop remains the owner; never resume its running turn
       // in a second app-server merely to read or send a message.
-      const owner = options.owner ?? await this.desktopOwner(threadId, args.hostId);
-      if (owner) try { return { ...await super.readThread(args, { ...options, ...(args.tailOnly === true ? { loadHistory: false } : {}), owner, liveOnly: true }), live: true }; } catch (error) { if (options.liveOnly) throw error; }
+      const key = `local:${threadId}`;
+      const previous = this.subscriptions.get(key);
+      // A normal saved chat may have no desktop window. Only repair a failed
+      // subscription or an active conversation, never all idle history reads.
+      if (recover && previous?.snapshotFailed) this.resetStalledIpc({ automatic: true });
+      let owner = options.owner ?? await this.desktopOwner(threadId, args.hostId);
+      if (!owner && recover && (previous || threadHasActiveWork(this.states.get(threadId) ?? {})) &&
+          this.resetStalledIpc({ automatic: true })) owner = await this.desktopOwner(threadId, args.hostId);
+      if (owner) try {
+        const snapshot = await super.readThread(args, { ...options, ...(args.tailOnly === true ? { loadHistory: false } : {}),
+          refresh: options.refresh || recover || args.refreshLive === true, owner, liveOnly: true });
+        return { ...snapshot, live: true };
+      } catch (error) { if (options.liveOnly || !this.ready) throw error; }
       else if (options.liveOnly) throw this.ownerUnavailable(threadId);
     }
     const state = await this.storedState(threadId);
@@ -578,7 +608,7 @@ export class StandaloneAdapter extends DesktopAdapter {
   async resume(threadId) {
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
     if (this.ownedThreads.has(threadId)) return;
-    if (await this.attachSharedThread(threadId)) return;
+    if (await this.attachSharedThread(threadId, { recover: true })) return;
     const state = await this.storedState(threadId);
     if (state.status?.type === 'active' || (state.status?.type !== 'idle' && state.turns.some(t => t.status === 'inProgress'))) throw Object.assign(notSubmitted(new Error('这条对话正在电脑运行，桌面连接尚未恢复。请保持 Codex 打开后重试，消息尚未发送。')), { desktopOwned: true });
     const server = await this.createThreadServer(); let result;
@@ -636,7 +666,18 @@ export class StandaloneAdapter extends DesktopAdapter {
           const result = await this.updateSettingsLocked({ threadId, ...(args.model ? { model: args.model } : {}), ...(args.thinking ? { reasoningEffort: args.thinking } : {}) }, owner);
           if (!result.verified) throw new Error(result.error ?? '模型设置尚未确认，消息尚未发送，请重试。');
         }
-        snapshot = await super.readThread({ threadId }, { owner, liveOnly: true, loadHistory: false });
+        const readCurrent = () => super.readThread({ threadId }, { owner, liveOnly: true, loadHistory: false, refresh: true });
+        try { snapshot = await readCurrent(); }
+        catch (error) {
+          // Only retry the read. Once a turn is submitted we can only check its receipt.
+          if (error.code !== 'DESKTOP_SNAPSHOT_TIMEOUT' || !this.ready) throw error;
+          this.resetStalledIpc({ automatic: true });
+          const currentOwner = await this.desktopOwner(threadId);
+          if (!currentOwner || (currentOwner !== owner && (args.model || args.thinking))) throw this.ownerUnavailable(threadId);
+          owner = currentOwner;
+          try { snapshot = await readCurrent(); }
+          catch { throw this.ownerUnavailable(threadId); }
+        }
         if (snapshot.source !== 'desktop-live') throw new Error('桌面实时连接尚未恢复，消息尚未发送，请稍后重试。');
       } catch (error) { throw notSubmitted(error); }
       const clientUserMessageId = args.clientUserMessageId ?? randomUUID();

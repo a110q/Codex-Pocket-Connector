@@ -50,12 +50,19 @@ class MultiComputerNotificationsTest {
         context.getSharedPreferences("connection-mode",0).edit().putBoolean("lan",oldLan).commit()
         context.getSharedPreferences("task-alerts",0).edit().putBoolean("enabled",oldEnabled).commit();manager.cancelAll()
     }
-    private fun alerts()=manager.activeNotifications.filter{it.notification.channelId==TaskNotifications.CHANNEL}
+    // Android can post its own summary in the same channel as the task notifications.
+    private fun alerts()=manager.activeNotifications.filter{
+        it.notification.channelId==TaskNotifications.CHANNEL &&
+            (it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY)==0
+    }
     @Test fun foregroundOtherComputerAlertsAndTapSwitchesToTheCorrectApprovalWithoutSocketFights(){
         a.snapshot(snapshot("构建任务 A",true));until{alerts().any{it.notification.extras.getString("android.text")?.contains("开发 Mac")==true}}
         val alert=alerts().first{it.notification.extras.getString("android.text")?.contains("开发 Mac")==true}
         Assert.assertEquals("Codex 等待你的操作",alert.notification.extras.getString("android.title"))
-        a.snapshot(snapshot("构建任务 A",true));Thread.sleep(250);Assert.assertEquals(1,alerts().size);Assert.assertEquals(1,b.opens.get());Assert.assertEquals(1,a.opens.get())
+        a.snapshot(snapshot("构建任务 A",true));Thread.sleep(250)
+        Assert.assertEquals("重复任务通知",1,alerts().size)
+        Assert.assertEquals("电脑 B 的连接数",1,b.opens.get())
+        Assert.assertEquals("电脑 A 的连接数",1,a.opens.get())
         // Capture the real Android notification shade with fictional peer names.
         instrumentation.uiAutomation.executeShellCommand("cmd statusbar expand-notifications").close();Thread.sleep(500)
         val values=ContentValues().apply{put(MediaStore.Images.Media.DISPLAY_NAME,"multi-computer-alert.png");put(MediaStore.Images.Media.MIME_TYPE,"image/png");put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/CodexPocket-review")}

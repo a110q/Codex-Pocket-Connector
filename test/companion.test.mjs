@@ -58,6 +58,7 @@ test('confirming a legacy refused writer acquisition clears pending without rese
   for (const [error, certain] of [['thread existing-id already has an active writer', true], ['request timed out after sending', false], ['provider returned an error', false]]) {
     const command = { id: randomUUID(), action: 'message.send', args: { threadId: 'existing-id', text: 'original draft' } };
     await assert.rejects(ledger.run(command, async () => { executions++; throw Error(error); }));
+    assert.equal((await ledger.inspect(command)).state, certain ? 'rejected' : 'uncertain');
     await assert.rejects(ledger.run(command, async () => { executions++; return { sent: true }; }), e => certain ? e.notSubmitted === true && e.uncertain === false : e.uncertain === true);
   }
   assert.equal(executions, 3); ledger.close();

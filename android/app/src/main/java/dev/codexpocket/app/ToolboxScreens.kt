@@ -45,7 +45,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         ToolSystemBars()
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()){
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回工具目录"){if(section=="home")onClose()else section="home"};Text(if(section=="home")"工作空间工具"else toolSections.find{it.first==section}?.second.orEmpty(),Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭","关闭工具面板",onClick=onClose)}
+            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){if(section!="home")PocketAction("返回","返回工具目录"){section="home"}else Spacer(Modifier.width(8.dp));Text(if(section=="home")"工作空间工具"else toolSections.find{it.first==section}?.second.orEmpty(),Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭","关闭工具面板",onClick=onClose)}
             if(model.selected==null&&section in listOf("files","git"))ToolProjectPicker(model,project){project=it}
             if(!model.connected)Text("连接电脑后才能读取或更改状态",Modifier.padding(16.dp),color=MaterialTheme.colorScheme.error)
             model.error?.let{ErrorBanner(it){model.error=null}}
@@ -87,10 +87,10 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
         RemoteData(model,if(search.isBlank())"workspace.list"else"workspace.search",input){data,reload->
             LazyColumn(contentPadding=PaddingValues(horizontal=16.dp,vertical=6.dp)){
                 val entries=data.optJSONArray("entries").objects()
-                if(entries.isEmpty())item{EmptyState("没有匹配文件","尝试其他名称或返回上一级。")}
+                if(entries.isEmpty())item{if(search.isBlank())EmptyState("此目录为空","没有可显示的文件。")else EmptyState("没有匹配文件","请更换名称或清空搜索。")}
                 items(entries,key={it.optString("path")}){entry->
                     val directory=entry.optBoolean("directory")
-                    Row(Modifier.fillMaxWidth().clickable{if(directory){path=entry.getString("path");offset=0;query=""}else model.previewProjectFile(args,entry.getString("path"))}.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){PocketIcon(if(directory)"项目"else"文件",Modifier.size(20.dp));Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(entry.optString("name"),fontSize=14.sp);if(search.isNotBlank())Text(entry.optString("path"),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)};if(!directory&&model.selected!=null)TextButton(onClick={model.addReference(entry.getString("path"));onReference()}){Text("@引用")}}
+                    Row(Modifier.fillMaxWidth().clickable{if(directory){path=entry.getString("path");offset=0;query=""}else model.previewProjectFile(args,entry.getString("path"))}.heightIn(min=48.dp).padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){PocketIcon(if(directory)"项目"else"文件",Modifier.size(20.dp));Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(entry.optString("name"),fontSize=14.sp);if(search.isNotBlank())Text(entry.optString("path"),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)};if(!directory&&model.selected!=null)TextButton(onClick={model.addReference(entry.getString("path"));onReference()}){Text("@引用")}}
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                 }
                 item{Row{if(offset>0)TextButton(onClick={offset=(offset-100).coerceAtLeast(0)}){Text("上一页")};if(!data.isNull("nextOffset"))TextButton(onClick={offset=data.getInt("nextOffset")}){Text("下一页")}};if(data.optBoolean("truncated"))Text("结果较多，请缩小搜索范围。",fontSize=12.sp);TextButton(onClick=reload){Text("刷新文件")}}
@@ -105,7 +105,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
         TextButton(onClick=onBack){Text("返回修改文件")};SelectionContainer{Text(data.optString("path"),Modifier.padding(horizontal=16.dp),fontWeight=FontWeight.Medium,fontSize=13.sp)}
         if(data.optBoolean("truncated"))Text("差异过长，部分内容请在电脑查看",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
         LazyColumn(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()),contentPadding=PaddingValues(vertical=12.dp)){
-            items(unifiedDiffLines(data.optString("diff"))){line->val added=line.kind=="add";val removed=line.kind=="remove";Row(Modifier.widthIn(min=viewWidth).background(when{added->Color(0x2222AA66);removed->Color(0x22DD4455);else->Color.Transparent}).padding(horizontal=12.dp,vertical=2.dp)){Text("${line.oldLine?:""}".padStart(4)+" "+"${line.newLine?:""}".padStart(4),fontFamily=FontFamily.Monospace,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.width(12.dp));SelectionContainer{Text(line.text.ifEmpty{" "},fontFamily=FontFamily.Monospace,fontSize=12.sp,color=when{added->Color(0xFF23834B);removed->Color(0xFFC63C4C);else->MaterialTheme.colorScheme.onSurface})}}}
+            items(unifiedDiffLines(data.optString("diff"))){line->val added=line.kind=="add";val removed=line.kind=="remove";Row(Modifier.widthIn(min=viewWidth).background(when{added->Color(0x2222AA66);removed->Color(0x22DD4455);else->Color.Transparent}).padding(horizontal=12.dp,vertical=2.dp)){Text("${line.oldLine?:""}".padStart(4)+" "+"${line.newLine?:""}".padStart(4),fontFamily=FontFamily.Monospace,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Spacer(Modifier.width(12.dp));SelectionContainer{Text(line.text.ifEmpty{" "},fontFamily=FontFamily.Monospace,fontSize=12.sp,color=when{added->Color(0xFF23834B);removed->Color(0xFFC63C4C);else->MaterialTheme.colorScheme.onSurface})}}}
 
         }
     }
@@ -122,9 +122,9 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
         }
         val files=data.optJSONArray("files").objects();val can=model.connected&&!model.busy&&model.pendingOperation==null
         LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            item{ToolHeading("工作区","${files.size} 个修改文件",reload)}
+            item{ToolHeading("工作区","已选 ${selected.size} / ${files.size} 个修改文件",reload)}
             item{ToolCard{
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){ToolBadge("差异");Column(Modifier.weight(1f)){Text(data.optString("branch"),fontSize=19.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);Text(data.optString("upstream").ifBlank{"尚未设置上游分支"},fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)};ToolPill(if(files.isEmpty())"无修改"else"${files.size} 项修改",positive=files.isEmpty())}
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){ToolBadge("差异");Column(Modifier.weight(1f)){Text(data.optString("branch"),fontSize=18.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis);Text(data.optString("upstream").ifBlank{"尚未设置上游分支"},fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)};ToolPill(if(files.isEmpty())"无修改"else"${files.size} 项修改",positive=files.isEmpty())}
                 HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     OutlinedButton(onClick={operation="review"},enabled=can&&model.selected!=null,shape=RoundedCornerShape(10.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp),modifier=Modifier.weight(1f)){Text("发起审查",fontSize=12.sp)}
@@ -212,7 +212,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
                 }
                 plugin.optJSONObject("interface")?.optString("description")?.takeIf{it.isNotBlank()&&it!="null"}?.let{Text(it,fontSize=12.sp,lineHeight=19.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text(plugin.optString("marketplaceName"),Modifier.weight(1f),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(plugin.optString("marketplaceName"),Modifier.weight(1f),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(pluginCanManage(plugin))TextButton(onClick={confirm=plugin to "uninstall"},contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp)){Text("卸载",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     else if(pluginCanInstall(plugin))OutlinedButton(onClick={confirm=plugin to "install"},shape=RoundedCornerShape(10.dp),enabled=model.connected&&!model.busy&&model.pendingOperation==null){Text("安装",fontSize=12.sp)}
                     else ToolPill(if(plugin.optString("installPolicy")=="INSTALLED_BY_DEFAULT")"管理员管理"else"需在电脑安装")
@@ -224,17 +224,21 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
     confirm?.let{(plugin,action)->AlertDialog(onDismissRequest={confirm=null},title={Text(if(action=="install")"安装插件？"else"卸载插件？")},text={Text("${plugin.optString("name")}\n来源：${plugin.optString("marketplaceName")}\n插件可包含技能和工具，实际调用仍遵循 Codex 权限。")},confirmButton={TextButton(onClick={confirm=null;model.toolMutation("plugin.$action",JSONObject(args.toString()).put("pluginId",plugin.getString("id"))){revision++}}){Text("确认")}},dismissButton={TextButton(onClick={confirm=null}){Text("取消")}})}
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun SchedulesPanel(model:PocketModel,args:JSONObject,onClose:()->Unit){
     var editing by remember{mutableStateOf<JSONObject?>(null)};var revision by remember{mutableIntStateOf(0)};var deleting by remember{mutableStateOf<JSONObject?>(null)};var running by remember{mutableStateOf<JSONObject?>(null)}
     RemoteData(model,"automations.list",JSONObject(),revision){data,reload->LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         item{ToolHeading("我的任务","${data.optJSONArray("jobs")?.length()?:0} 个任务 · ${data.optString("timeZone")}",reload){PocketAction("新增","创建任务",enabled=model.connected&&!model.busy){editing=JSONObject().put("enabled",true).put("projectId",args.optString("projectId"))}}}
-        item{Text("由电脑连接器执行。电脑需保持运行，离线期间不补发。",fontSize=11.sp,lineHeight=18.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        item{Text("由电脑连接器执行。电脑需保持运行，离线期间不补发。",fontSize=12.sp,lineHeight=18.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         if(data.optJSONArray("jobs").objects().isEmpty())item{ToolCard{Text("还没有定时任务",fontSize=16.sp,fontWeight=FontWeight.Medium);Text("设置时间和指令，让电脑按计划开始工作。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
         items(data.optJSONArray("jobs").objects(),key={it.optString("id")}){job->Surface(color=MaterialTheme.colorScheme.surfaceContainerLow,shape=RoundedCornerShape(12.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){Text(job.optString("name"),Modifier.weight(1f),fontWeight=FontWeight.SemiBold);Switch(job.optBoolean("enabled"),{enabled->model.toolMutation("automation.save",JSONObject(job.toString()).put("enabled",enabled)){revision++}},enabled=!model.busy&&model.pendingOperation==null)}
-            Text(job.optString("prompt"),fontSize=12.sp,maxLines=4);Text(if(job.optBoolean("enabled"))"下次执行：${remoteTime(job.optLong("nextAt"))}"else"已暂停",fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
-            Row{TextButton(onClick={editing=job}){Text("编辑")};TextButton(onClick={running=job}){Text("立即执行")};TextButton(onClick={deleting=job}){Text("删除")}}
-            job.optJSONArray("history").objects().take(3).forEach{run->TextButton(onClick={run.optString("threadId").takeIf{it.isNotBlank()&&it!="null"}?.let{model.openThread(JSONObject().put("id",it).put("hostId","local").put("title","定时 · ${job.optString("name")}"));onClose()}},enabled=run.has("threadId")){Text("${remoteTime(run.optLong("at"))} · ${when(run.optString("status")){"submitted"->"已发起，查看对话";"failed"->"启动失败";"unknown"->"结果待确认，请检查电脑";else->"正在启动"}}",fontSize=11.sp)}};job.optJSONArray("history").objects().firstOrNull()?.optString("error")?.takeIf{it.isNotBlank()}?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.error)}
+            Text(if(job.optBoolean("enabled"))"下次执行：${remoteTime(job.optLong("nextAt"))}"else"已暂停",fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
+            Text(job.optString("prompt"),fontSize=14.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+            val history=job.optJSONArray("history").objects()
+            var historyOpen by remember{mutableStateOf(false)}
+            FlowRow{TextButton(onClick={editing=job}){Text("编辑")};TextButton(onClick={running=job}){Text("立即执行")};if(history.isNotEmpty())TextButton(onClick={historyOpen=!historyOpen}){Text(if(historyOpen)"收起记录"else"执行记录")};TextButton(onClick={deleting=job}){Text("删除",color=MaterialTheme.colorScheme.error)}}
+            if(historyOpen)history.take(3).forEach{run->TextButton(onClick={run.optString("threadId").takeIf{it.isNotBlank()&&it!="null"}?.let{model.openThread(JSONObject().put("id",it).put("hostId","local").put("title","定时 · ${job.optString("name")}"));onClose()}},enabled=run.has("threadId")){Text("${remoteTime(run.optLong("at"))} · ${when(run.optString("status")){"submitted"->"已发起，查看对话";"failed"->"启动失败";"unknown"->"结果待确认，请检查电脑";else->"正在启动"}}",fontSize=12.sp)}};history.firstOrNull()?.optString("error")?.takeIf{it.isNotBlank()}?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.error)}
         }}}
     }}
     editing?.let{job->ScheduleEditor(model,job,{editing=null}){value->model.toolMutation("automation.save",value){revision++;editing=null}}}
@@ -258,19 +262,19 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
 
 @Composable private fun UsagePanel(model:PocketModel,args:JSONObject){
     RemoteData(model,"account.usage",args){data,reload->LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        item{ToolHeading("当前会话","只显示电脑实际记录的数据",reload)}
+        item{ToolHeading(if(model.selected==null)"账号额度"else"当前会话",null,reload)}
         val rate=data.optJSONObject("rateLimits");val buckets=rate?.optJSONObject("rateLimitsByLimitId");val limits=buckets?.keys()?.asSequence()?.mapNotNull{buckets.optJSONObject(it)}?.toList().orEmpty().ifEmpty{listOfNotNull(rate?.optJSONObject("rateLimits"))}
-        limits.forEach{limit->item{ToolCard{Text(limit.optString("limitName").takeIf{it.isNotBlank()&&it!="null"}?:"账号额度",fontSize=14.sp,fontWeight=FontWeight.Medium);listOf("primary" to "主要额度","secondary" to "长期额度").forEach{(id,label)->limit.optJSONObject(id)?.let{window->val used=window.optInt("usedPercent").coerceIn(0,100);Text("$label · 剩余 ${100-used}%",fontSize=13.sp);LinearProgressIndicator(progress={(100-used)/100f},modifier=Modifier.fillMaxWidth());Text("恢复时间：${remoteTime(window.optLong("resetsAt")*1000)}",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}}}}
-        val token=data.optJSONObject("tokenUsage")?:model.snapshot?.optJSONObject("tokenUsage");val total=token?.optJSONObject("total");val last=token?.optJSONObject("last");val context=token?.optLong("modelContextWindow")?:0L;val used=last?.optLong("totalTokens")?:0L
+        limits.forEach{limit->item{ToolCard{Text(limit.optString("limitName").takeIf{it.isNotBlank()&&it!="null"}?:"账号额度",fontSize=14.sp,fontWeight=FontWeight.Medium);listOf("primary" to "主要额度","secondary" to "长期额度").forEach{(id,label)->limit.optJSONObject(id)?.let{window->val used=window.optInt("usedPercent",-1);if(used !in 0..100){Text("$label · 剩余额度未知");return@let};Text("$label · 剩余 ${100-used}%",fontSize=13.sp);LinearProgressIndicator(progress={(100-used)/100f},modifier=Modifier.fillMaxWidth());Text("恢复时间：${remoteTime(window.optLong("resetsAt")*1000)}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}}}}
+        val token=data.optJSONObject("tokenUsage")?:model.snapshot?.optJSONObject("tokenUsage");val total=token?.optJSONObject("total");val last=token?.optJSONObject("last");val context=token?.optLong("modelContextWindow")?:0L;val used=last?.optLong("totalTokens",-1L)?:-1L
         if(token==null)item{ToolCard{ToolBadge("用量");Text("还没有会话统计",fontSize=16.sp,fontWeight=FontWeight.Medium);Text(if(model.selected==null)"先打开一条对话，再查看 Token 和上下文。"else"这条对话暂未记录 Token 数据，运行一次后可刷新。",fontSize=12.sp,lineHeight=20.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
         else {
-            item{ToolCard{Text("累计 Token",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(usageNumber(total,"totalTokens"),fontSize=32.sp,fontWeight=FontWeight.SemiBold);HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant);Row(Modifier.fillMaxWidth()){
-                Column(Modifier.weight(1f)){Text("输入",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(usageNumber(total,"inputTokens"),fontSize=16.sp,fontWeight=FontWeight.Medium)}
-                Column(Modifier.weight(1f)){Text("输出",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(usageNumber(total,"outputTokens"),fontSize=16.sp,fontWeight=FontWeight.Medium)}
-            };Row(Modifier.fillMaxWidth()){Text("缓存 ${usageNumber(total,"cachedInputTokens")}",Modifier.weight(1f),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text("推理 ${usageNumber(total,"reasoningOutputTokens")}",Modifier.weight(1f),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}}
-            if(context>0)item{ToolCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("上下文",Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Medium);ToolPill("${(used*100/context).coerceIn(0,100)}%",positive=true)};LinearProgressIndicator(progress={(used.toFloat()/context).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(6.dp));Text("上下文：$used / $context（${(used*100/context).coerceIn(0,100)}%）",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
+            item{ToolCard{Text("累计 Token",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(usageNumber(total,"totalTokens"),fontSize=22.sp,fontWeight=FontWeight.SemiBold);HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant);Row(Modifier.fillMaxWidth()){
+                Column(Modifier.weight(1f)){Text("输入",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(usageNumber(total,"inputTokens"),fontSize=16.sp,fontWeight=FontWeight.Medium)}
+                Column(Modifier.weight(1f)){Text("输出",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(usageNumber(total,"outputTokens"),fontSize=16.sp,fontWeight=FontWeight.Medium)}
+            };Row(Modifier.fillMaxWidth()){Text("缓存 ${usageNumber(total,"cachedInputTokens")}",Modifier.weight(1f),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text("推理 ${usageNumber(total,"reasoningOutputTokens")}",Modifier.weight(1f),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}}
+            if(context>0&&used>=0)item{ToolCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("上下文",Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Medium);ToolPill("${(used*100/context).coerceIn(0,100)}%",positive=true)};LinearProgressIndicator(progress={(used.toFloat()/context).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth().height(6.dp));Text("上下文：$used / $context（${(used*100/context).coerceIn(0,100)}%）",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
         }
-        if(limits.isEmpty())item{Text("当前连接未提供账号额度，已隐藏此项。",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        if(limits.isEmpty())item{Text("当前连接未提供账号额度，已隐藏此项。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
     }}
 }
 
@@ -285,14 +289,14 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
         items(servers,key={it.optString("name")}){server->ToolCard{
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 ToolBadge("工具")
-                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(mcpDisplayName(server),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);Text(server.optString("name"),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(mcpDisplayName(server),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);Text(server.optString("name"),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)}
                 ToolPill(mcpAuthLabel(server),positive=server.optString("authStatus") in listOf("oAuth","bearerToken"),attention=server.optString("authStatus")=="notLoggedIn")
             }
             val state=server.optString("connectionStatus")
             if(state in listOf("failed","authenticationRequired","disabled"))Text(when(state){"failed"->"服务连接失败，请在电脑检查配置";"disabled"->"此服务已在电脑停用";else->"服务需要认证"},fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(canMcpLogin(server))Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){OutlinedButton(onClick={model.toolMutation("mcp.login",JSONObject(args.toString()).put("name",server.getString("name"))){result->url=result.optString("authorizationUrl").takeIf{it.startsWith("https://")};revision++}},shape=RoundedCornerShape(10.dp),enabled=model.connected&&!model.busy&&model.pendingOperation==null,contentPadding=PaddingValues(horizontal=14.dp,vertical=6.dp)){Text(if(server.optString("authStatus")=="notLoggedIn")"去授权"else"重新授权",fontSize=12.sp)}}
         }}
-        if(servers.any{it.optString("authStatus")=="unsupported"})item{Text("电脑管理的服务无需在手机重复登录。对话中的操作审批仍会显示在聊天中。",Modifier.padding(vertical=8.dp),fontSize=11.sp,lineHeight=18.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        if(servers.any{it.optString("authStatus")=="unsupported"})item{Text("电脑管理的服务无需在手机重复登录。对话中的操作审批仍会显示在聊天中。",Modifier.padding(vertical=8.dp),fontSize=12.sp,lineHeight=18.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         items(data.optJSONArray("logins").objects()){login->ToolCard{Text("${login.optString("name")} · ${when(login.optString("status")){"completed"->"授权已完成";"failed"->"授权未完成，请重试或在电脑处理";else->"等待授权完成"}}",fontSize=12.sp)}}
     }}
     url?.let{address->AlertDialog(onDismissRequest={url=null},title={Text("打开授权页面")},text={Text("完成登录后回到这里刷新。只有电脑返回确认，服务才会标记为已授权。")},confirmButton={TextButton(onClick={model.openLink(address);url=null}){Text("继续")}},dismissButton={TextButton(onClick={url=null}){Text("取消")}})}

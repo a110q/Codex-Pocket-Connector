@@ -44,6 +44,15 @@ export class CommandLedger {
     this.db = new DatabaseSync(path); this.pending = new Map();
     this.db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY, action TEXT, args_hash TEXT, state TEXT, response TEXT, created_at INTEGER);`);
   }
+  resolveRefusedWriter(row) {
+    // Older connectors recorded this explicit pre-send refusal as ambiguous.
+    // A phone checking the receipt must not have to replay the original command.
+    if (row.state !== 'uncertain' || row.action !== 'message.send' ||
+        !/^thread [\w-]+ already has an active writer[.!]?$/i.test(JSON.parse(row.response ?? '{}').error ?? '')) return;
+    row.state = 'rejected';
+    row.response = JSON.stringify({ error: '上次消息因电脑会话占用而未发送，已解除等待确认，请重新发送。' });
+    this.db.prepare('UPDATE commands SET state=?,response=? WHERE id=?').run(row.state, row.response, row.id);
+  }
   async run(command, execute, reconcile) {
     if (!MUTATIONS.has(command.action)) return execute();
     const fingerprint = digest(JSON.stringify(command.args));
@@ -52,14 +61,7 @@ export class CommandLedger {
       if (previous.action !== command.action || previous.args_hash !== fingerprint) throw new Error('请求 ID 已被用于不同操作');
       if (this.pending.has(command.id)) return this.pending.get(command.id);
       if (previous.state === 'done') return JSON.parse(previous.response);
-      // Old connectors recorded a refused writer acquisition as ambiguous even
-      // though no turn was sent. Confirming that exact failure clears the phone
-      // pending state and restores its draft, without replaying the command.
-      if (previous.state === 'uncertain' && previous.action === 'message.send' && /^thread [\w-]+ already has an active writer[.!]?$/i.test(JSON.parse(previous.response ?? '{}').error ?? '')) {
-        previous.state = 'rejected';
-        previous.response = JSON.stringify({ error: '上次消息因电脑会话占用而未发送，已解除等待确认，请重新发送。' });
-        this.db.prepare('UPDATE commands SET state=?,response=? WHERE id=?').run(previous.state, previous.response, command.id);
-      }
+      this.resolveRefusedWriter(previous);
       if (previous.state === 'rejected') throw Object.assign(new Error(JSON.parse(previous.response).error), { notSubmitted: true, uncertain: false });
       if (reconcile) {
         const receipt = await reconcile();
@@ -96,6 +98,7 @@ export class CommandLedger {
     const previous = this.db.prepare('SELECT * FROM commands WHERE id=?').get(command.id);
     if (!previous) return { state: 'not_found' };
     if (previous.action !== command.action || previous.args_hash !== digest(JSON.stringify(command.args))) throw new Error('请求 ID 已被用于不同操作');
+    this.resolveRefusedWriter(previous);
     const result = row => row.state === 'done' ? { state: 'done', result: JSON.parse(row.response) }
       : row.state === 'rejected' ? { state: 'rejected', error: JSON.parse(row.response).error }
       : { state: this.pending.has(command.id) ? 'running' : 'uncertain' };

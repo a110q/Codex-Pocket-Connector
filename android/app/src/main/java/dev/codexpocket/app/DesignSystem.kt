@@ -66,7 +66,7 @@ object PocketPalette {
         surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF0F3F8),surfaceContainer=Color(0xFFE8EEF5),surfaceContainerHigh=Color(0xFFE7EDF6),surfaceContainerHighest=Color(0xFFD9E1EC),
         error=Color(0xFFAD3E4C),errorContainer=Color(0xFFFFF1F1),onErrorContainer=Color(0xFF903442),surfaceTint=Color.Transparent
     )
-    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(18.dp),large=RoundedCornerShape(28.dp),extraLarge=RoundedCornerShape(32.dp)),typography=Typography(
+    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(18.dp),extraLarge=RoundedCornerShape(22.dp)),typography=Typography(
         bodyLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=15.sp,lineHeight=24.sp),
         bodyMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,lineHeight=22.sp),
         bodySmall=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=12.sp,lineHeight=18.sp),
@@ -134,7 +134,17 @@ object PocketPalette {
 }
 
 @Composable fun PocketAction(kind:String,label:String=kind,enabled:Boolean=true,onClick:()->Unit){
-    IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(48.dp).semantics{contentDescription=label},colors=IconButtonDefaults.iconButtonColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.48f),disabledContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.24f))){PocketIcon(kind)}
+    IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(48.dp).semantics{contentDescription=label}){PocketIcon(kind)}
+}
+
+@Composable internal fun PocketSection(title:String){
+    Text(title,Modifier.fillMaxWidth().padding(top=12.dp,bottom=4.dp),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable internal fun PocketSearchField(value:String,label:String,modifier:Modifier=Modifier,onChange:(String)->Unit){
+    OutlinedTextField(value,onChange,modifier.fillMaxWidth(),singleLine=true,shape=MaterialTheme.shapes.medium,
+        label={Text(label,style=MaterialTheme.typography.bodyMedium)},leadingIcon={PocketIcon("搜索",Modifier.size(20.dp))},
+        trailingIcon=if(value.isEmpty())null else {{PocketAction("关闭","清空搜索"){onChange("")}}})
 }
 
 @Composable fun CodexMark(modifier:Modifier=Modifier){

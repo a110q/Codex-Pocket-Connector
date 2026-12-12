@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.runtime.*
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,10 +51,28 @@ class FilesApprovalsTest {
   request("mcpServer/elicitation/request",JSONObject().put("mode","form").put("requestedSchema",JSONObject().put("type","object").put("properties",properties).put("required",JSONArray().put("mode").put("count").put("confirm").put("scopes"))))
   compose.onNodeWithText("查看并处理").performClick();compose.onNodeWithText("只读模式").assertIsDisplayed();compose.onNodeWithText("提交").performClick();until{peer.commands.any{it.optString("action")=="approval.respond"}};val c=peer.commands.last{it.optString("action")=="approval.respond"}.getJSONObject("args").getJSONObject("response").getJSONObject("content");Assert.assertEquals("read",c.getString("mode"));Assert.assertEquals(0,c.getInt("count"));Assert.assertFalse(c.getBoolean("confirm"));Assert.assertEquals("files",c.getJSONArray("scopes").getString(0))
  }
+ @Test fun longCommandMustBeReviewedBeforeApproval(){
+  val command=(1..18).joinToString("\n"){"echo review-line-$it"}
+  val directory="/workspace/"+"long-folder/".repeat(14)
+  request("item/commandExecution/requestApproval",JSONObject().put("command",command).put("cwd",directory)
+      .put("availableDecisions",JSONArray().put("accept").put("decline")))
+  compose.onNodeWithText("允许本次").assertDoesNotExist()
+  compose.onNodeWithText("查看详情").assertDoesNotExist()
+  compose.onNodeWithText("查看并审批").assertHeightIsAtLeast(48.dp)
+  compose.onNodeWithText("查看并审批").performClick()
+  compose.onNodeWithText("审批详情").assertIsDisplayed()
+  compose.onNodeWithText(directory).performScrollTo().assertIsDisplayed()
+  compose.onNodeWithText("允许本次").performScrollTo().assertIsDisplayed()
+  val cwd=compose.onNodeWithText(directory).getUnclippedBoundsInRoot()
+  val decision=compose.onNodeWithText("允许本次").getUnclippedBoundsInRoot()
+  Assert.assertTrue(cwd.bottom<=decision.top)
+  compose.onNodeWithText("本次会话允许").assertDoesNotExist()
+  Assert.assertFalse(peer.commands.any{it.optString("action")=="approval.respond"})
+ }
  @Test fun networkRuleOnlySubmitsTheOfferedObject(){
   val decision=JSONObject().put("applyNetworkPolicyAmendment",JSONObject().put("network_policy_amendment",JSONObject().put("action","allow").put("host","qa.example.invalid")))
   request("item/commandExecution/requestApproval",JSONObject().put("command","QA_NETWORK_ONLY").put("availableDecisions",JSONArray().put("decline").put(decision)))
-  compose.onNodeWithText("查看详情").performClick();compose.onNodeWithText("保存允许规则 · qa.example.invalid").performClick();until{peer.commands.any{it.optString("action")=="approval.respond"}};Assert.assertEquals(decision.toString(),peer.commands.last{it.optString("action")=="approval.respond"}.getJSONObject("args").getJSONObject("decision").toString())
+  compose.onNodeWithText("查看详情").performClick();compose.onNodeWithText("保存允许规则 · qa.example.invalid").performScrollTo().performClick();until{peer.commands.any{it.optString("action")=="approval.respond"}};Assert.assertEquals(decision.toString(),peer.commands.last{it.optString("action")=="approval.respond"}.getJSONObject("args").getJSONObject("decision").toString())
  }
  @Test fun nestedMcpFormAcceptsExplicitJsonAndDoesNotPretendIdentityVerification(){
   request("mcpServer/elicitation/request",JSONObject().put("mode","openai/form").put("requestedSchema",JSONObject().put("type","object").put("properties",JSONObject().put("nested",JSONObject().put("type","object").put("properties",JSONObject().put("value",JSONObject().put("type","integer")))))))

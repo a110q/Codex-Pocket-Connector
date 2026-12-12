@@ -108,7 +108,7 @@ class AppUpdatesTest{
     }
     @Test fun automaticPromptDefersAcrossRestartsWithoutDownloading(){
         enqueue();compose.runOnUiThread{model.checkAutomatically()};until{model.prompt}
-        compose.onNodeWithText("立即更新").assertIsDisplayed();screenshot("update-auto-prompt-light")
+        compose.onNodeWithText("下载更新").assertIsDisplayed();screenshot("update-auto-prompt-light")
         compose.runOnUiThread{dark.value=true};screenshot("update-auto-prompt-dark")
         compose.onNodeWithText("稍后").performClick();Assert.assertEquals("idle",model.download)
         compose.runOnUiThread{model.checkAutomatically()};Assert.assertEquals(1,server.requestCount)
@@ -122,7 +122,7 @@ class AppUpdatesTest{
     @Test fun automaticAcceptanceDownloadsOnlyAfterChoiceAndPreservesReadyFile(){
         val bytes=apk;enqueue(payload(BuildConfig.VERSION_NAME,bytes,BuildConfig.VERSION_CODE));compose.runOnUiThread{model.checkAutomatically()};until{model.prompt}
         Assert.assertEquals(1,server.requestCount);Assert.assertEquals("idle",model.download)
-        server.enqueue(MockResponse().setBody(Buffer().write(bytes)));compose.onNodeWithText("立即更新").performClick()
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)));compose.onNodeWithText("下载更新").performClick()
         until(60000){model.download=="ready"||model.download=="error"};Assert.assertEquals(model.error,"ready",model.download)
         now+=7*60*60_000L;compose.runOnUiThread{model.checkAutomatically()};Assert.assertEquals(2,server.requestCount);Assert.assertNotNull(model.installIntent());Assert.assertFalse(model.prompt)
     }

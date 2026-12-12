@@ -102,6 +102,32 @@ test('an active shared desktop turn receives one steer with its existing turn ID
   assert.deepEqual(main.calls, []);
 });
 
+test('a Mac with no live IPC recovers the exact loaded chat and continues its existing turn', async t => {
+  const { adapter, backend, main } = fixture(t, { platform: 'darwin', createSharedClient: undefined });
+  adapter.desktopManagementClient = () => backend;
+  backend.thread.status = { type: 'active' };
+  backend.thread.turns = [{ id: 'running', status: 'inProgress', items: [] }];
+  assert.equal((await adapter.readThread({ threadId: 'desktop-chat' })).live, false);
+  assert.equal(backend.connected, 0);
+  assert.equal((await adapter.readThread({ threadId: 'desktop-chat', recoverLive: true })).live, true);
+  await adapter.sendMessage({ threadId: 'desktop-chat', text: '继续', clientUserMessageId: 'one' });
+  assert.deepEqual(backend.calls.filter(c => c.method.startsWith('turn/')).map(c => [c.method, c.params.expectedTurnId]), [['turn/steer', 'running']]);
+  assert.equal(backend.calls.filter(c => c.method === 'thread/resume').length, 1);
+  assert(!main.calls.some(c => c.method === 'thread/resume' || c.method.startsWith('turn/')));
+  assert.equal(await adapter.connectSharedDesktop(), null, 'new chats must keep their original route');
+});
+
+test('Mac recovery cannot claim another session or blindly resume an active chat', async t => {
+  const { adapter, backend, main } = fixture(t, { platform: 'darwin', createSharedClient: undefined });
+  adapter.desktopManagementClient = () => backend;
+  backend.loaded = ['other-chat'];
+  backend.thread.turns = [{ id: 'running', status: 'inProgress', items: [] }];
+  assert.equal((await adapter.readThread({ threadId: 'desktop-chat', recoverLive: true })).live, false);
+  await assert.rejects(adapter.sendMessage({ threadId: 'desktop-chat', text: '继续' }), e => e.notSubmitted);
+  assert(backend.connected > 0);
+  assert([...backend.calls, ...main.calls].every(c => c.method !== 'thread/resume' && !c.method.startsWith('turn/')));
+});
+
 test('shared desktop reads and completion events publish actual live data, and stop reaches the original turn', async t => {
   const { adapter, backend } = fixture(t);
   backend.thread.status = { type: 'active' };

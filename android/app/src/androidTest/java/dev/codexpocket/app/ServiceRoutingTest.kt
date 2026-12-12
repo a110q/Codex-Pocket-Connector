@@ -28,7 +28,7 @@ class ServiceRoutingTest {
             .put("expiresAt",System.currentTimeMillis()+600000)
         scenario=ActivityScenario.launch(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         context.startActivity(Intent(context,MainActivity::class.java).setData(Uri.parse("codexpocket://pair?data="+Encoding.encode(pair.toString().toByteArray()))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        compose.waitUntil(10000){compose.onAllNodesWithText("欢迎回来").fetchSemanticsNodes().isNotEmpty()}
+        compose.waitUntil(10000){compose.onAllNodesWithText("登录 Codex Pocket").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("默认公网服务").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回选择连接方式").assertIsDisplayed()
         Assert.assertFalse("A public QR must leave LAN mode without bypassing login",preferences.getBoolean("lan",true))
@@ -63,7 +63,7 @@ class ServiceRoutingTest {
         SecureStore(context,"pocket-account.enc").save(JSONObject())
         compose.onNodeWithContentDescription("打开设置").performClick()
         compose.onNodeWithText("选择连接方式").performClick()
-        compose.onNodeWithText("公网使用").performClick()
+        compose.onNodeWithText("公网连接").performClick()
         compose.onNodeWithText("默认公网服务").assertIsDisplayed()
         Assert.assertTrue(AccountApi.same(AccountApi.defaults(context),AccountApi.bundled(context)))
     }

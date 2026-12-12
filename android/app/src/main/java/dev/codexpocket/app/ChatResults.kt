@@ -69,12 +69,12 @@ internal fun recentChanges(snapshot:JSONObject?):RecentChanges?{
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Text(file.path,Modifier.weight(1f),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 if(changes.complete&&(file.added+file.removed>0)){
-                                    Spacer(Modifier.width(10.dp));Text("+${file.added}",fontSize=11.sp,color=pocketSuccess())
-                                    Spacer(Modifier.width(8.dp));Text("−${file.removed}",fontSize=11.sp,color=MaterialTheme.colorScheme.error)
+                                    Spacer(Modifier.width(10.dp));Text("+${file.added}",fontSize=12.sp,color=pocketSuccess())
+                                    Spacer(Modifier.width(8.dp));Text("−${file.removed}",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
-                        if(!changes.complete)Text("当前为部分修改内容，展开查看完整记录",fontSize=11.sp,color=PocketPalette.muted)
+                        if(!changes.complete)Text("当前为部分修改内容，展开查看完整记录",fontSize=12.sp,color=PocketPalette.muted)
                     }
                 }
             }

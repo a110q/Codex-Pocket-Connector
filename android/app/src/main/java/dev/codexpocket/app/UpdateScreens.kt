@@ -32,9 +32,7 @@ val LocalAppUpdateModel=staticCompositionLocalOf<AppUpdateModel?>{null}
         Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回设置",onClick=onBack);Text("关于与更新",fontSize=18.sp,fontWeight=FontWeight.SemiBold)}
         HorizontalDivider(color=colors.outlineVariant)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(20.dp)){
-            CodexMark(Modifier.size(44.dp));Text("让 Pocket，保持最新。",fontSize=26.sp,fontWeight=FontWeight.SemiBold)
-            Text("检测新版本，查看更新内容。",fontSize=13.sp,color=colors.onSurfaceVariant)
-            Surface(color=colors.surface,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,colors.outlineVariant)){
+            Surface(color=colors.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,colors.outlineVariant)){
                 Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                     Row(Modifier.fillMaxWidth()){
                         Column(Modifier.weight(1f)){Text("当前版本",fontSize=12.sp,color=colors.onSurfaceVariant);Text(model.currentVersion,fontSize=21.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.testTag("update-current"))}
@@ -46,7 +44,7 @@ val LocalAppUpdateModel=staticCompositionLocalOf<AppUpdateModel?>{null}
                     model.error?.let{Text(it,fontSize=13.sp,color=colors.error,modifier=Modifier.testTag("update-error"))}
                     model.release?.let{release->
                         Text("更新内容",fontSize=14.sp,fontWeight=FontWeight.SemiBold)
-                        Text(release.notes.ifBlank{"本次包含稳定性改进。"},fontSize=14.sp,lineHeight=23.sp)
+                        Text(release.notes.ifBlank{"此版本未提供更新说明。"},fontSize=14.sp,lineHeight=23.sp)
                         if(model.download=="downloading"){
                             val percent=(model.received*100/release.asset.size).coerceIn(0,100).toInt()
                             LinearProgressIndicator(progress={percent/100f},modifier=Modifier.fillMaxWidth())
@@ -73,10 +71,10 @@ val LocalAppUpdateModel=staticCompositionLocalOf<AppUpdateModel?>{null}
         onDismissRequest=model::dismissPrompt,
         title={Text("发现新版本 ${model.release?.version}")},
         text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text(model.release?.notes?.ifBlank{"本次包含稳定性改进。"}?:"")
+            Text(model.release?.notes?.ifBlank{"此版本未提供更新说明。"}?:"")
             Text("是否下载更新？选择稍后可继续使用，24 小时内不再提醒此版本。安装前仍需你确认。",fontSize=13.sp)
         }},
-        confirmButton={TextButton(onClick={model.acceptPrompt();open=true}){Text("立即更新")}},
+        confirmButton={TextButton(onClick={model.acceptPrompt();open=true}){Text("下载更新")}},
         dismissButton={TextButton(onClick=model::dismissPrompt){Text("稍后")}}
     )
     if(open)Dialog(onDismissRequest={open=false},properties=DialogProperties(usePlatformDefaultWidth=false)){UpdateScreen(model){open=false}}

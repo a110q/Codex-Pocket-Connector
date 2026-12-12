@@ -72,7 +72,7 @@ val LocalOutgoingFilePicker=staticCompositionLocalOf<((PocketModel,String)->Unit
 @Composable fun OutgoingFileStrip(model:PocketModel,key:String) {
     model.filesFor(key).forEach { file->
         Surface(color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth().padding(vertical=3.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(10.dp)) {
-            Row(Modifier.padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){PocketIcon("文件",Modifier.size(20.dp));Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(file.name,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=13.sp);Text("${file.size/1024} KB",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)};PocketAction("关闭","移除文件 ${file.name}",!model.busy){model.removeFile(key,file.id)}}
+            Row(Modifier.padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){PocketIcon("文件",Modifier.size(20.dp));Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(file.name,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=13.sp);Text("${file.size/1024} KB",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)};PocketAction("关闭","移除文件 ${file.name}",!model.busy){model.removeFile(key,file.id)}}
         }
     }
 }

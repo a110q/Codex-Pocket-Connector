@@ -399,7 +399,7 @@ function desktopSendFixture(t, options = {}) {
     if (method === 'thread/resume') throw Error('thread qa already has an active writer');
     throw Error('unexpected ' + method);
   };
-  const a = fixtureAdapter({ server, catalog: false, timeoutMs: 15 });
+  const a = fixtureAdapter({ server, catalog: false, timeoutMs: 15, readQueuedFollowUps: async () => ({}) });
   a.ready = true; a.ipcAvailable = false;
   a.ensureDesktopIpc = async () => { calls.push('connect'); a.ipcAvailable = true; };
   let discovery = 0;
@@ -417,7 +417,7 @@ function desktopSendFixture(t, options = {}) {
   a.broadcast = method => {
     calls.push(method);
     if (!options.missingSnapshot) queueMicrotask(() => a.emit('event', { type: 'thread.updated', threadId: 'qa', data: {
-      source: 'desktop-live', historyComplete: true,
+      source: 'desktop-live', streamId: a.subscriptions.get('local:qa')?.streamId, historyComplete: true,
       thread: { id: 'qa', hostId: 'local', cwd: '/qa', activeTurnId: options.active ? 'active-turn' : null, settings: { model: 'test-model', reasoningEffort: 'high' } },
     } }));
   };
@@ -920,6 +920,79 @@ test('a writable but stale desktop connection is rebuilt after writer refusal an
   assert.equal(connections, 2); assert.equal(closes, 1);
   assert.equal(calls.filter(c => c === 'thread-follower-start-turn').length, 1);
   assert(!server.calls.some(c => c.method.startsWith('turn/')));
+});
+
+function desktopFrame(adapter, revision, active = false) {
+  adapter.handleIpc({ type: 'broadcast', method: 'thread-stream-state-changed', version: 11, sourceClientId: 'desktop-owner',
+    params: { hostId: 'local', conversationId: 'qa', change: { type: 'snapshot', revision, conversationState: {
+      id: 'qa', status: { type: active ? 'active' : 'idle' }, turnsPagination: { hasLoadedOldest: true },
+      turns: active ? [{ id: 'active', status: 'inProgress', items: [] }] : [],
+    } } } });
+}
+
+test('foreground refresh requires a fresh owner snapshot even with a cached active turn', async t => {
+  const { a } = desktopSendFixture(t);
+  let revision = 10;
+  a.broadcast = () => queueMicrotask(() => desktopFrame(a, revision, revision === 10));
+  const old = await a.readThread({ threadId: 'qa' });
+  assert.equal(old.thread.activeTurnId, 'active');
+  revision = 11;
+  const fresh = await a.readThread({ threadId: 'qa', tailOnly: true, refreshLive: true });
+  assert.equal(fresh.revision, 11);
+  assert.equal(fresh.thread.activeTurnId, null);
+  assert.equal(fresh.streamId, old.streamId);
+});
+
+test('a delayed history event and a retired stream cannot satisfy the current desktop refresh', async t => {
+  const { a } = desktopSendFixture(t);
+  a.broadcast = () => queueMicrotask(() => {
+    const thread = { id: 'qa', hostId: 'local', activeTurnId: 'obsolete' };
+    a.emit('event', { type: 'thread.updated', threadId: 'qa', data: { thread, source: 'codex-app-server', live: false } });
+    a.emit('event', { type: 'thread.updated', threadId: 'qa', data: { thread, source: 'desktop-live', streamId: 'retired' } });
+    desktopFrame(a, 1);
+  });
+  const live = await a.readThread({ threadId: 'qa', refreshLive: true, tailOnly: true });
+  assert.equal(live.source, 'desktop-live');
+  assert.equal(live.streamId, a.subscriptions.get('local:qa').streamId);
+  assert.equal(live.thread.activeTurnId, null);
+});
+
+test('a ready connector recovers a stalled chat in place and delivers once to the current owner', async t => {
+  const { a, calls, server } = desktopSendFixture(t);
+  let connections = 0, stalled = false;
+  a.ensureDesktopIpc = async () => {
+    if (a.ipcAvailable) return;
+    connections++; a.ipcAvailable = true;
+    a.ipc = { pending: new Map(), close() { a.clearStreamState(); } };
+  };
+  a.broadcast = () => {
+    if (!stalled || connections > 1) queueMicrotask(() => desktopFrame(a, stalled ? 1 : 80, !stalled));
+  };
+  const original = await a.readThread({ threadId: 'qa' });
+  stalled = true;
+  const fallback = await a.readThread({ threadId: 'qa', tailOnly: true, refreshLive: true });
+  assert.equal(fallback.live, false);
+  assert.equal(a.ready, true);
+  const recovered = await a.readThread({ threadId: 'qa', tailOnly: true, recoverLive: true });
+  assert.equal(recovered.live, true);
+  assert.equal(recovered.revision, 1);
+  assert.notEqual(recovered.streamId, original.streamId);
+  assert.equal(connections, 2);
+  assert.deepEqual(await a.sendMessage({ threadId: 'qa', text: 'once' }), { sent: true });
+  assert.equal(calls.filter(c => c === 'thread-follower-start-turn').length, 1);
+  assert(!calls.includes('thread-follower-steer-turn'));
+  assert(!server.calls.some(c => c.method === 'thread/resume' || c.method.startsWith('turn/')));
+});
+
+test('send repairs a silent subscription before submitting and never steers the stale turn', async t => {
+  const { a, calls } = desktopSendFixture(t);
+  let requests = 0;
+  a.broadcast = () => {
+    if (++requests !== 2) queueMicrotask(() => desktopFrame(a, requests, requests === 1));
+  };
+  await a.readThread({ threadId: 'qa' });
+  await a.sendMessage({ threadId: 'qa', text: 'only once' });
+  assert.deepEqual(calls.filter(c => c.endsWith('-turn')), ['thread-follower-start-turn']);
 });
 
 test('recovering another owner never closes a socket while a delivery is still awaiting its receipt', async t => {

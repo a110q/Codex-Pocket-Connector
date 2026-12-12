@@ -82,9 +82,11 @@ internal class MarkdownTextView(context:Context):TextView(context){
         val length=rows.maxOf{it.columns().getOrNull(column)?.content()?.length?:0}
         (if(count<=2)maxOf(140,minOf(220,80+length*6))else maxOf(128,minOf(220,60+length*5))).dp
     }
+    val scroll=rememberScrollState()
+    val wide=scroll.maxValue in 1 until Int.MAX_VALUE
     Column(Modifier.fillMaxWidth()){
         Surface(shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),color=MaterialTheme.colorScheme.surface){
-            Column(Modifier.horizontalScroll(rememberScrollState()).semantics{contentDescription="表格，可横向滚动"}){
+            Column(Modifier.horizontalScroll(scroll).semantics{contentDescription=if(wide)"表格，可横向滚动"else"表格"}){
                 rows.forEachIndexed{index,row->
                     if(index>0)HorizontalDivider()
                     Surface(color=if(row.header())MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface){
@@ -101,6 +103,6 @@ internal class MarkdownTextView(context:Context):TextView(context){
                 }
             }
         }
-        if(count>2)Text("左右滑动查看表格",Modifier.padding(top=4.dp),fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(wide)Text("左右滑动查看表格",Modifier.padding(top=4.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

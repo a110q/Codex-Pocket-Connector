@@ -113,7 +113,8 @@ class ContactsTest {
             val result=when(request.path){
                 "/api/account/login"->JSONObject().put("token",token).put("user",user)
                 "/api/account/me"->JSONObject().put("user",user)
-                "/api/admin/users","/api/admin/events"->JSONObject()
+                "/api/admin/users"->JSONObject().put("users",org.json.JSONArray().put(user)).put("nextOffset",JSONObject.NULL)
+                "/api/admin/events"->JSONObject().put("events",org.json.JSONArray())
                 "/api/account/contacts"->JSONObject().put("contacts",published)
                 "/api/admin/contacts"->{savedToken=request.getHeader("Authorization");published=JSONObject(request.body.readUtf8()).put("updatedAt",1234567);JSONObject().put("contacts",published)}
                 else->JSONObject()

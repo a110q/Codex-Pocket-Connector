@@ -105,18 +105,18 @@ class ContactsModel(private val context:Context,private val account:AccountModel
             if(model.busy||processing)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(admin) {
                 Text("联系信息",fontSize=22.sp,fontWeight=FontWeight.SemiBold)
-                Text("选图后先预览，点击底部保存才会更新当前服务的联系方式。相册原图不变。",fontSize=13.sp,color=colors.onSurfaceVariant)
+                Text("选图只更新预览。保存后才会更改当前服务的联系方式，相册原图不变。",fontSize=13.sp,color=colors.onSurfaceVariant)
                 listOf("title" to "页面标题","description" to "联系说明").forEach{(key,label)->
                     OutlinedTextField(data.optString(key),{draft=JSONObject(draft.toString()).put(key,it.take(if(key=="description")500 else if(key=="title")60 else if(key=="wechatId")64 else 10))},label={Text(label)},modifier=Modifier.fillMaxWidth(),enabled=model.editable&&!model.busy&&!processing,singleLine=key!="description",minLines=if(key=="description")2 else 1)
                 }
             }else{
-                CodexMark(Modifier.size(40.dp));Text(data.optString("title").ifBlank{"联系与交流"},fontSize=26.sp,fontWeight=FontWeight.SemiBold)
+                data.optString("title").takeIf{it.isNotBlank()&&it!="联系与交流"}?.let{Text(it,style=MaterialTheme.typography.titleLarge)}
                 data.optString("description").takeIf{it.isNotBlank()}?.let{Text(it,fontSize=14.sp,lineHeight=23.sp,color=colors.onSurfaceVariant)}
                 if(model.error!=null)Text("暂时无法刷新，以下为已保存的联系方式。",fontSize=12.sp,color=colors.onSurfaceVariant)
             }
             listOf("personalQr" to "个人微信","groupQr" to "微信用户群").forEach{(key,label)->
                 val value=data.optString(key);val bitmap=remember(value){contactBitmap(value)}
-                if(admin||bitmap!=null||(key=="personalQr"&&data.optString("wechatId").isNotBlank()))Surface(shape=RoundedCornerShape(16.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
+                if(admin||bitmap!=null||(key=="personalQr"&&data.optString("wechatId").isNotBlank()))Surface(shape=MaterialTheme.shapes.medium,color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
                     Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text(label,fontSize=17.sp,fontWeight=FontWeight.SemiBold)
                         if(key=="groupQr"&&data.optString("groupExpiresOn").isNotBlank()){

@@ -237,6 +237,69 @@ class ThreadStatusTest {
         Assert.assertEquals(1, peer.actions.count { it == "thread.delete" })
     }
 
+    @Test fun foregroundChatRecoversOnTheSameConnectionAndResubmitsOnlyOnTap(){
+        val original=peer.extra
+        val live=java.util.concurrent.atomic.AtomicBoolean(false)
+        val accepted=java.util.concurrent.atomic.AtomicInteger()
+        val text="继续刚才的任务"
+        peer.capabilities.put("connection.ping",true).put("command.status",true)
+        peer.requestError={action,_->if(action=="message.send"&&!live.get())"消息尚未发送，草稿已保留" else null}
+        peer.extra={action,args->when(action){
+            "thread.read"->{
+                if(peer.messages.isNotEmpty() && args.optBoolean("recoverLive") && peer.probes.get()>0)live.set(true)
+                data("run","active",if(live.get())1 else 50,if(live.get())"new" else "old")
+                    .put("live",live.get()).put("source",if(live.get())"desktop-live" else "codex-app-server")
+                    .put("messages",JSONArray().put(JSONObject().put("id","reply").put("role","assistant")
+                        .put("text",if(live.get())"已收到最新进度" else "历史进度")))
+            }
+            "message.send"->{accepted.incrementAndGet();JSONObject().put("submitted",true)}
+            else->original?.invoke(action,args)
+        }}
+        start();compose.runOnUiThread{model.openThread(catalog.first())}
+        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        compose.setContent{PocketTheme("light"){ChatScreen(model)}}
+        compose.onNodeWithText("刷新内容").assertIsDisplayed()
+        compose.onNodeWithContentDescription("聊天输入框").performTextInput(text)
+        compose.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
+        until{peer.messages.size==1 && model.pendingOperation==null && !model.busy && model.draft==text}
+        val saved=SecureStore(context,filename).load()
+        Assert.assertTrue(saved.isNull("pending"))
+        Assert.assertEquals(text,saved.getJSONObject("drafts").getString("5:local:run"))
+        until(20000){live.get() && model.chatSyncIssue==null && model.snapshot?.optString("streamId")=="new"}
+        compose.onNodeWithText("刷新内容").assertDoesNotExist()
+        Assert.assertEquals(1,peer.messages.size);Assert.assertEquals(0,accepted.get())
+        compose.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
+        until{accepted.get()==1 && !model.busy && model.pendingOperation==null && model.draft.isEmpty()}
+        Assert.assertEquals(1,peer.opens.get());Assert.assertEquals(1,peer.hellos.get())
+        Assert.assertEquals(listOf(text,text),peer.messages.map{it.getString("text")})
+        Assert.assertEquals("run",model.selected?.optString("id"))
+        Assert.assertFalse(model.connectionDetails.contains(text))
+    }
+
+    @Test fun initialReadFailureRetriesEvenWhenIdleAndALateHistoryReplyCannotUndoLiveData(){
+        val original=peer.extra
+        val started=CountDownLatch(1);val release=CountDownLatch(1)
+        peer.requestError={action,args->if(action=="thread.read"&&!args.optBoolean("recoverLive"))"读取失败" else null}
+        peer.extra={action,args->if(action=="thread.read"){
+            started.countDown();release.await(5,TimeUnit.SECONDS)
+            data("idle","idle",50,"obsolete").put("live",false).put("source","codex-app-server")
+        }else original?.invoke(action,args)}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.optString("id")=="idle"})}
+        until{model.chatSyncIssue!=null&&!model.loadingThread}
+        Assert.assertTrue(started.await(9,TimeUnit.SECONDS))
+        try{
+            peer.snapshot(data("idle","idle",1,"recovered").put("live",true))
+            until{model.snapshot?.optString("streamId")=="recovered"&&model.chatSyncIssue==null}
+        }finally{release.countDown()}
+        // Wait for another response on this same socket, after the delayed history reply.
+        val before=peer.actions.count{it=="models.list"}
+        compose.runOnUiThread{model.refresh()}
+        until{peer.actions.count{it=="models.list"}>before}
+        compose.waitForIdle()
+        Assert.assertEquals("recovered",model.snapshot?.optString("streamId"))
+        Assert.assertNull(model.chatSyncIssue);Assert.assertEquals(1,peer.opens.get())
+    }
+
     @Test fun storedFallbackRecoversWithoutReopeningChatAndStopsPollingInBackground(){
         var restored=false
         peer.extra={action,args->when(action){
@@ -331,7 +394,11 @@ class ThreadStatusTest {
         compose.runOnUiThread { appearance.value = "light" }
         compose.onNodeWithContentDescription("工作空间选项").performClick()
         compose.onNodeWithText("任务动态").performClick()
-        compose.onNodeWithText("运行、等待处理与出错的对话").assertIsDisplayed()
+        compose.onNodeWithText("任务动态").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回工作空间").assertIsDisplayed()
+        compose.onNodeWithContentDescription("筛选全部对话").assertTextContains("2")
+        compose.onNodeWithContentDescription("筛选运行中对话").assertTextContains("1")
+        compose.onNodeWithContentDescription("筛选待我处理对话").assertTextContains("1")
         compose.onNodeWithText("整理安装说明").assertDoesNotExist()
         compose.onNodeWithContentDescription("构建项目预览页面，运行中").assertIsDisplayed()
         screenshot("task-status-active-filter")

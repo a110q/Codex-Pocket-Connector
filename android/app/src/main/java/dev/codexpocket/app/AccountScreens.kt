@@ -35,7 +35,7 @@ fun accountStateLabel(value:String)=when(value){"active"->"正常使用";"pendin
 fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).format(Date(value))
 
 @Composable fun ConnectionMethodEntry(onClick:()->Unit,enabled:Boolean=true){
-    Surface(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.primaryContainer,border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.22f))){
+    Surface(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.primaryContainer,border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.22f))){
         Row(Modifier.fillMaxWidth().heightIn(min=96.dp).padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(12.dp),modifier=Modifier.size(40.dp)){
                 Box(contentAlignment=Alignment.Center){CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon("网页",Modifier.size(24.dp))}}
@@ -54,42 +54,41 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
     var username by rememberSaveable{mutableStateOf("")};var password by remember{mutableStateOf("")}
     var displayName by rememberSaveable{mutableStateOf("")};var reason by rememberSaveable{mutableStateOf("")}
     var submitted by remember{mutableStateOf(false)}
-    val passwordError=if(register&&(password.isNotEmpty()||submitted))accountPasswordError(password)else null
+    val passwordError=if(password.isNotEmpty()||register&&submitted)accountPasswordError(password)else null
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()){
-        onBack?.let{ConnectionSetupHeader("公网使用",it)}
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(26.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
-        Row(Modifier.padding(top=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){CodexMark(Modifier.size(44.dp));Text("Codex Pocket",fontSize=26.sp,fontWeight=FontWeight.Bold)}
-        Text("登录后，扫描电脑配对码即可连接。",fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        onBack?.let{ConnectionSetupHeader("公网连接",it)}
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         Text("默认公网服务",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        account.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-        account.notice?.let{Text(it,color=MaterialTheme.colorScheme.primary)}
         if(account.loggedIn){
+            account.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            account.notice?.let{Text(it,color=MaterialTheme.colorScheme.primary)}
             val user=account.user
             Text(user?.optString("displayName").orEmpty(),fontSize=21.sp,fontWeight=FontWeight.SemiBold)
             Text(if(!account.verified)"正在验证账号，请保持网络连接"else accountStateLabel(user?.optString("accessState").orEmpty()),fontSize=18.sp)
             user?.optString("rejectionReason")?.takeIf{it.isNotBlank()}?.let{Text("管理员说明：$it")}
             Text("账号批准后即可扫码添加电脑，配对还需在电脑上确认。",fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick=account::refresh,enabled=!account.busy,modifier=Modifier.fillMaxWidth().height(50.dp)){Text(if(account.busy)"正在检查…"else"检查审批状态")}
+            Button(onClick=account::refresh,enabled=!account.busy,modifier=Modifier.fillMaxWidth().heightIn(min=50.dp)){Text(if(account.busy)"正在检查…"else"检查审批状态")}
             if(user?.optString("accessState") in listOf("rejected","expired")){
                 OutlinedTextField(reason,{reason=it},label={Text("重新申请说明")},modifier=Modifier.fillMaxWidth(),minLines=3)
                 OutlinedButton(onClick={account.apply(reason)},enabled=!account.busy&&reason.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("重新提交申请")}
             }
             TextButton(onClick=account::logout,enabled=!account.busy){Text("退出账号")}
         }else{
-            Text(if(register)"申请使用"else"欢迎回来",fontSize=22.sp,fontWeight=FontWeight.SemiBold)
-            OutlinedTextField(username,{username=it.take(32)},label={Text("登录账号")},supportingText={Text("3–32 位字母、数字、点、短横线或下划线，以字母或数字开头")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(password,{password=it},label={Text("密码")},isError=passwordError!=null,supportingText={Text(passwordError?:"密码需要 10–128 个字符，无需强制组合大小写、数字或符号",modifier=Modifier.testTag("account-password-hint"))},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
+            Text(if(register)"申请使用"else"登录 Codex Pocket",style=MaterialTheme.typography.titleLarge)
+            OutlinedTextField(username,{username=it.take(32)},label={Text("登录账号")},isError=username.isNotEmpty()&&username.length<3,supportingText=if(register||username.isNotEmpty()&&username.length<3){{Text("3–32 位字母、数字、点、短横线或下划线，以字母或数字开头")}}else null,singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(password,{password=it},label={Text("密码")},isError=passwordError!=null,supportingText=if(register||passwordError!=null){{Text(passwordError?:"密码需要 10–128 个字符，无需强制组合大小写、数字或符号",modifier=Modifier.testTag("account-password-hint"))}}else null,visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
             if(register){
                 OutlinedTextField(displayName,{displayName=it.take(60)},label={Text("你的称呼")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(reason,{reason=it.take(500)},label={Text("申请说明")},placeholder={Text("告诉管理员你希望如何使用")},minLines=3,modifier=Modifier.fillMaxWidth())
             }
-            Button(onClick={if(register){submitted=true;account.register(username,password,displayName,reason)}else account.login(username,password)},enabled=!account.busy&&(register||(username.length>=3&&password.length in 10..128)),modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(12.dp)){Text(if(account.busy)"正在处理…"else if(register)"提交申请"else"登录")}
+            account.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            account.notice?.let{Text(it,color=MaterialTheme.colorScheme.primary)}
+            Button(onClick={if(register){submitted=true;account.register(username,password,displayName,reason)}else account.login(username,password)},enabled=!account.busy&&(register||(username.length>=3&&password.length in 10..128)),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp)){Text(if(account.busy)"正在处理…"else if(register)"提交申请"else"登录")}
             TextButton(onClick={register=!register;submitted=false;account.error=null;account.notice=null},modifier=Modifier.fillMaxWidth()){Text(if(register)"已有账号，前往登录"else"没有账号，申请使用")}
-            Text("首次申请由当前服务的管理员批准。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(register)Text("首次申请由当前服务的管理员批准。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ContactEntry(account)
         UpdateEntry()
-        Spacer(Modifier.height(20.dp));Text("Codex Pocket  ${BuildConfig.VERSION_NAME}",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -97,11 +96,11 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
 @Composable fun AccountSettings(account:AccountModel,onAdmin:()->Unit,onUsers:()->Unit=onAdmin){
     var logout by remember{mutableStateOf(false)};var password by remember{mutableStateOf(false)}
     val user=account.user;val context=LocalContext.current
-    Surface(shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+    Surface(shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
         Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Text("服务：${account.api.defaults.getString("relay")}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Text("账号：${user?.optString("username").orEmpty()}",fontWeight=FontWeight.SemiBold)
-            Text(if(user?.isNull("expiresAt")!=false)"超级管理员"else"有效期至 ${accountDate(user.optLong("expiresAt"))}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(user?.optString("role")=="admin")"超级管理员"else if(user?.isNull("expiresAt")!=false)"未设置到期日"else"有效期至 ${accountDate(user.optLong("expiresAt"))}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     // Opening the system picker temporarily clears verification in onStop.
@@ -117,16 +116,19 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
     UtilityRow("修改登录密码","其他登录会话将失效","设置"){password=true}
     OutlinedButton(onClick={logout=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("退出账号")}
     if(logout)AlertDialog(onDismissRequest={logout=false},title={Text("退出当前账号？")},text={Text("手机连接会暂停。再次登录后可以继续使用。")},confirmButton={TextButton(onClick={account.logout();logout=false}){Text("退出")}},dismissButton={TextButton(onClick={logout=false}){Text("取消")}})
-    if(password)AccountPasswordDialog("修改登录密码",true,{password=false}){old,next->account.changePassword(old,next);password=false}
+    if(password)AccountPasswordDialog("修改登录密码",true,{password=false},account.busy,account.error){old,next->account.changePassword(old,next){password=false}}
 }
 
-@Composable fun AccountPasswordDialog(title:String,oldRequired:Boolean,onDismiss:()->Unit,submit:(String,String)->Unit){
+@Composable fun AccountPasswordDialog(title:String,oldRequired:Boolean,onDismiss:()->Unit,busy:Boolean=false,error:String?=null,submit:(String,String)->Unit){
     var old by remember{mutableStateOf("")};var next by remember{mutableStateOf("")};var confirm by remember{mutableStateOf("")}
-    AlertDialog(onDismissRequest=onDismiss,title={Text(title)},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-        if(oldRequired)OutlinedTextField(old,{old=it},label={Text("原密码")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-        OutlinedTextField(next,{next=it.take(128)},label={Text("新密码，至少 10 个字符")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-        OutlinedTextField(confirm,{confirm=it.take(128)},label={Text("再次输入新密码")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-    }},confirmButton={TextButton(onClick={submit(old,next)},enabled=next.length>=10&&next==confirm&&(!oldRequired||old.isNotBlank())){Text("保存")}},dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
+    var sent by remember{mutableStateOf(false)}
+    AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text(title)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        if(oldRequired)OutlinedTextField(old,{old=it;sent=false},enabled=!busy,label={Text("原密码")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+        OutlinedTextField(next,{next=it.take(128);sent=false},enabled=!busy,modifier=Modifier.testTag("password-new"),label={Text("新密码，至少 10 个字符")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+        OutlinedTextField(confirm,{confirm=it.take(128);sent=false},enabled=!busy,modifier=Modifier.testTag("password-confirm"),label={Text("再次输入新密码")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+        if(confirm.isNotEmpty()&&next!=confirm)Text("两次输入的密码不一致",color=MaterialTheme.colorScheme.error)
+        if(sent&&!busy&&error!=null)Text(error,color=MaterialTheme.colorScheme.error,modifier=Modifier.testTag("password-error"))
+    }},confirmButton={TextButton(onClick={sent=true;submit(old,next)},enabled=!busy&&next.length>=10&&next==confirm&&(!oldRequired||old.isNotBlank())){Text(if(busy&&sent)"正在保存…"else"保存")}},dismissButton={TextButton(onClick=onDismiss,enabled=!busy){Text("取消")}})
 }
 
 internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="all"):List<JSONObject> {
@@ -163,7 +165,6 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
         Column(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Column(Modifier.weight(1f)){
-                    Text("账号与授权",fontSize=22.sp,fontWeight=FontWeight.SemiBold)
                     Text("${account.pending} 个待审批 · ${account.alerts} 条安全提醒",fontSize=12.sp,color=colors.onSurfaceVariant)
                 }
                 TextButton(onClick=account::refresh,enabled=!account.busy){Text("刷新")}
@@ -174,12 +175,19 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                     Tab(selected=filter==id,onClick={filter=id;query=""},text={Text(label)},modifier=Modifier.heightIn(min=48.dp))
                 }
             }
-            OutlinedTextField(query,{query=it},singleLine=true,placeholder={Text(if(showingDeleted)"搜索已删除的账号或称呼"else if(showingUsers)"搜索账号、称呼或设备"else"搜索账号或记录")},
-                leadingIcon={PocketIcon("搜索")},trailingIcon={if(query.isNotEmpty())TextButton(onClick={query=""}){Text("清空")}},
-                shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth().testTag("admin-search"))
-            if(filter=="all")Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                listOf("all" to "全部状态","active" to "正常","pending" to "待批准","expired" to "到期","disabled" to "停用","rejected" to "未通过").forEach{(id,label)->
-                    FilterChip(state==id,{state=id},label={Text(label)},modifier=Modifier.heightIn(min=48.dp).testTag("admin-state-$id"))
+            val states=listOf("all" to "全部状态","active" to "正常","pending" to "待审批","expired" to "到期","disabled" to "停用","rejected" to "未通过")
+            var stateMenu by remember{mutableStateOf(false)}
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                PocketSearchField(query,if(showingDeleted)"搜索已删除账号"else if(showingUsers)"搜索账号或设备"else"搜索账号或记录",Modifier.weight(1f).testTag("admin-search")){query=it}
+                if(filter=="all")Box{
+                    TextButton(onClick={stateMenu=true},modifier=Modifier.testTag("admin-state-menu")){
+                        Text(states.first{it.first==state}.second);PocketIcon("下拉",Modifier.size(16.dp))
+                    }
+                    DropdownMenu(expanded=stateMenu,onDismissRequest={stateMenu=false}){
+                        states.forEach{(id,label)->
+                            DropdownMenuItem(text={Text(label)},onClick={state=id;stateMenu=false},modifier=Modifier.testTag("admin-state-$id"))
+                        }
+                    }
                 }
             }
         }
@@ -213,7 +221,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
             }else{
                 if(events.isEmpty()&&!account.busy)item{AdminEmptyState(if(query.isBlank())"暂无记录"else"没有找到匹配的记录",if(query.isBlank())"新的操作会显示在这里。"else"换个关键词再试。")}
                 items(events,key={it.getString("id")}){event->
-                    Surface(shape=RoundedCornerShape(14.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
+                    Surface(shape=MaterialTheme.shapes.medium,color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
                         Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             Text(event.optString("summary"),fontWeight=FontWeight.SemiBold)
                             val username=event.optString("username").takeIf{it.isNotBlank()&&it!="null"}?:event.optJSONObject("details")?.optString("username")?.takeIf{it.isNotBlank()}?:"已删除账号"
@@ -230,14 +238,14 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                     }
                 }
             }
-            item{Text("前台每 15 秒检查。后台提醒受系统调度和通知权限影响。",fontSize=11.sp,color=colors.onSurfaceVariant)}
+            item{Text("前台每 15 秒检查。后台提醒受系统调度和通知权限影响。",fontSize=12.sp,color=colors.onSurfaceVariant)}
         }
     }
     target?.let{user->
         if(action=="quota")ComputerQuotaDialog(user,{target=null}){account.computerLimit(user.getString("id"),it);target=null}
         else if(action=="delete")DeleteAccountDialog(user,account.busy,{target=null},account.recoverySupported){account.deleteAccount(user.getString("id"),user.getString("username"));target=null}
         else if(action=="restore")RestoreAccountDialog(user,account.busy,account.error,{target=null}){password,days->account.restoreAccount(user.getString("id"),password,days){target=null}}
-        else if(action=="password")AccountPasswordDialog("重置 ${user.optString("username")} 的密码",false,{target=null}){_,next->account.resetPassword(user.getString("id"),next);target=null}
+        else if(action=="password")AccountPasswordDialog("重置 ${user.optString("username")} 的密码",false,{target=null},account.busy,account.error){_,next->account.resetPassword(user.getString("id"),next){target=null}}
         else AdminDecisionDialog(user,action,{target=null}){days,note->if(action=="phone")account.removePhone(user.getString("id"))else account.decision(user.getString("id"),action,days,note);target=null}
     }
     removing?.let{(user,computer)->
@@ -265,7 +273,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     var expanded by rememberSaveable(id){mutableStateOf(false)}
     val computers=user.optJSONArray("computers").objects().ifEmpty{listOfNotNull(user.optJSONObject("computer"))}
     val name=user.optString("displayName").ifBlank{user.optString("username")}
-    Surface(modifier=Modifier.testTag("account-card-$id"),shape=RoundedCornerShape(16.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
+    Surface(modifier=Modifier.testTag("account-card-$id"),shape=MaterialTheme.shapes.medium,color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant)){
         Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Row(verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
@@ -343,6 +351,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     val online=if(fresh)computer.opt("online") as? Boolean else null
     val label=when(online){true->"电脑在线";false->"电脑离线";else->"电脑在线状态未知"}
     val color=if(online==true)pocketSuccess()else MaterialTheme.colorScheme.outline
+    Text(when(online){true->"在线";false->"离线";else->"未知"},style=MaterialTheme.typography.bodySmall,color=if(online==true)color else MaterialTheme.colorScheme.onSurfaceVariant)
     Box(Modifier.size(9.dp).background(if(online==null)androidx.compose.ui.graphics.Color.Transparent else color,CircleShape).border(1.dp,color,CircleShape).testTag("computer-presence-${computer.optString("id")}").semantics{contentDescription=label})
 }
 
@@ -359,7 +368,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
 
 @Composable private fun DeletedAccountCard(user:JSONObject,enabled:Boolean,restore:()->Unit){
     val colors=MaterialTheme.colorScheme
-    Surface(shape=RoundedCornerShape(16.dp),color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant),modifier=Modifier.testTag("deleted-account-${user.getString("id")}")){
+    Surface(shape=MaterialTheme.shapes.medium,color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant),modifier=Modifier.testTag("deleted-account-${user.getString("id")}")){
         Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(user.optString("displayName"),style=MaterialTheme.typography.titleMedium)
             Text(user.optString("username"),style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)

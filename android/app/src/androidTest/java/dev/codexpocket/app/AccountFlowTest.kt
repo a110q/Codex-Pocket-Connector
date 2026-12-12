@@ -50,17 +50,17 @@ class AccountFlowTest {
     private fun shot(name:String){compose.waitForIdle();val values=ContentValues().apply{put(MediaStore.Images.Media.DISPLAY_NAME,"account-$name-${System.currentTimeMillis()}.png");put(MediaStore.Images.Media.MIME_TYPE,"image/png");put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/CodexPocket-${BuildConfig.VERSION_NAME}");put(MediaStore.Images.Media.IS_PENDING,1)};val uri=context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)!!;context.contentResolver.openOutputStream(uri)!!.use{instrument.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)};context.contentResolver.update(uri,ContentValues().apply{put(MediaStore.Images.Media.IS_PENDING,0)},null,null)}
     @Test fun connectionChoicesAndWorkspaceSettingsKeepSelfHostingReachable(){
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
-        listOf("公网使用","局域网使用","自建中继").forEach{compose.onNodeWithText(it).assertIsDisplayed().assertHasClickAction()}
+        listOf("公网连接","局域网直连","自建中继").forEach{compose.onNodeWithText(it).assertIsDisplayed().assertHasClickAction()}
         shot("08-connection-choices")
         compose.onNodeWithText("自建中继",substring=false).performClick()
         compose.onNodeWithText("扫码配置服务").assertIsDisplayed().performClick()
         Assert.assertEquals(1,scanRequests)
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
-        compose.onNodeWithText("局域网使用").performClick()
+        compose.onNodeWithText("局域网直连").performClick()
         compose.onNodeWithText("扫码连接电脑").performClick()
         compose.onNodeWithContentDescription("打开设置").performClick()
         compose.onNodeWithText("选择连接方式").assertIsDisplayed().assertHasClickAction().performClick()
-        listOf("公网使用","局域网使用","自建中继").forEach{compose.onNodeWithText(it).assertIsDisplayed()}
+        listOf("公网连接","局域网直连","自建中继").forEach{compose.onNodeWithText(it).assertIsDisplayed()}
     }
     @Test fun realRegistrationApprovalRoleMenusSecurityAlertAndDisable(){
         val username="native_${System.currentTimeMillis()}"
@@ -223,7 +223,7 @@ class AccountFlowTest {
         Assert.assertFalse(PocketConnection.isLanPairing(JSONObject(pairing).put("relay","https://82.157.186.24:24443")))
         Assert.assertFalse(PocketConnection.isLanPairing(JSONObject(pairing).put("relay","https://192.168.1.300:24444")))
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
-        compose.onNodeWithText("局域网使用").performClick()
+        compose.onNodeWithText("局域网直连").performClick()
         compose.onNodeWithText("扫码连接电脑").performClick()
         compose.runOnUiThread{lanPocket.pair(pairing)}
         until{lanPocket.profile?.optBoolean("pairSubmitted")==true}
@@ -238,6 +238,6 @@ class AccountFlowTest {
         compose.onNodeWithText("管理中心").assertDoesNotExist();compose.onNodeWithText("切换到公网远程登录").assertIsDisplayed()
         shot("06-lan-connected")
         compose.onNodeWithText("切换到公网远程登录").performClick()
-        compose.onNodeWithText("欢迎回来").assertIsDisplayed();Assert.assertFalse(lanPocket.connected)
+        compose.onNodeWithText("登录 Codex Pocket").assertIsDisplayed();Assert.assertFalse(lanPocket.connected)
     }
 }

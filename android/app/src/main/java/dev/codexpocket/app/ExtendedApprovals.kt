@@ -57,7 +57,7 @@ internal fun supportsForm(schema:JSONObject)=supportsSimpleForm(normalizedForm(s
     var urlOpened by remember(request.optString("id")){mutableStateOf(false)}
     var details by remember(request.optString("id")){mutableStateOf(false)}
     val enabled=model.connected&&!model.busy&&model.pendingOperation==null
-    Surface(color=MaterialTheme.colorScheme.tertiaryContainer,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth().padding(vertical=8.dp)) {
+    Surface(color=MaterialTheme.colorScheme.tertiaryContainer,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().padding(vertical=8.dp)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text(if(permission)"需要目录或网络权限"else"${params.optString("serverName","工具")} 需要你的操作",fontWeight=FontWeight.SemiBold,fontSize=14.sp)
             val reason=params.optString(if(permission)"reason"else"message");if(reason.isNotBlank()&&reason!="null")Text(reason,fontSize=12.sp,maxLines=2)
@@ -104,7 +104,7 @@ internal fun supportsForm(schema:JSONObject)=supportsSimpleForm(normalizedForm(s
                         }else if(supported&&!simple) {
                             Text("此扩展表单使用 JSON 输入。请按原始字段填写；提交前会在电脑按完整规则校验。",fontSize=13.sp)
                             TextButton(onClick={showSchema=!showSchema}){Text(if(showSchema)"收起字段规则"else"查看字段规则")}
-                            if(showSchema)Text(schema.toString(2),fontSize=11.sp,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
+                            if(showSchema)Text(schema.toString(2),fontSize=12.sp,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
                             OutlinedTextField(rawContent,{if(it.length<=200000)rawContent=it},label={Text("表单 JSON")},modifier=Modifier.fillMaxWidth(),minLines=8)
                         }else if(supported) {
                             val required=schema.optJSONArray("required")?.let{array->(0 until array.length()).map{array.getString(it)}.toSet()}.orEmpty()
@@ -163,7 +163,13 @@ internal fun supportsForm(schema:JSONObject)=supportsSimpleForm(normalizedForm(s
     val choices=if(available!=null)(0 until available.length()).map{available.get(it)}else listOf("accept","acceptForSession","decline","cancel")
     val amendments=buildList<Any>{addAll(choices);params.optJSONArray("proposedNetworkPolicyAmendments")?.objects()?.forEach{rule->val decision=JSONObject().put("applyNetworkPolicyAmendment",JSONObject().put("network_policy_amendment",rule));if(none{it.toString()==decision.toString()})add(decision)};params.optJSONArray("proposedExecpolicyAmendment")?.let{prefix->val decision=JSONObject().put("acceptWithExecpolicyAmendment",JSONObject().put("execpolicy_amendment",prefix));if(none{it.toString()==decision.toString()})add(decision)}}
     params.optJSONObject("networkApprovalContext")?.let{Text("网络目标：${it.optString("host")} (${it.optString("protocol")})",fontWeight=FontWeight.Medium)}
+    HorizontalDivider()
+    Text("授权范围",style=MaterialTheme.typography.titleMedium)
+    if("acceptForSession" in choices)Text(
+        if("accept" in choices)"「允许本次」只针对当前请求；「本次会话允许」在当前会话内持续有效。"
+        else "「本次会话允许」在当前会话内持续有效。",style=MaterialTheme.typography.bodyMedium)
+    if(amendments.any{it is JSONObject})Text("保存规则会影响今后匹配该规则的请求。",color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.bodyMedium)
     amendments.forEach{choice->val label=if(choice is JSONObject){val network=choice.optJSONObject("applyNetworkPolicyAmendment")?.optJSONObject("network_policy_amendment");if(network!=null)"${if(network.optString("action")=="allow")"保存允许规则"else"保存拒绝规则"} · ${network.optString("host")}"else"保存命令前缀规则：${choice.optJSONObject("acceptWithExecpolicyAmendment")?.optJSONArray("execpolicy_amendment")}"}else when(choice.toString()){ "accept"->"允许本次";"acceptForSession"->"本次会话允许";"decline"->"拒绝";"cancel"->"取消请求";else->choice.toString()}
-        OutlinedButton(onClick={model.approve(request,choice);onSubmitted()},enabled=model.connected&&!model.busy&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth()){Text(label,fontSize=13.sp)}
+        OutlinedButton(onClick={model.approve(request,choice);onSubmitted()},enabled=model.connected&&!model.busy&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=MaterialTheme.shapes.medium){Text(label,fontSize=14.sp)}
     }
 }

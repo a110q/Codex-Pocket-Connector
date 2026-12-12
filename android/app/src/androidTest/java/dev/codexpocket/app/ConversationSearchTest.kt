@@ -188,9 +188,12 @@ class ConversationSearchTest {
         }
         keyboardVisible()
         fun readable(){
-            val c=compose.onNodeWithText("没有找到相关内容").fetchSemanticsNode().layoutInfo.coordinates
-            val fullTop=c.localToWindow(Offset.Zero).y;val fullBottom=c.localToWindow(Offset(0f,c.size.height.toFloat())).y;val visible=c.boundsInWindow()
-            Assert.assertTrue("Full empty-state text must fit above the real keyboard",fullTop>=visible.top-.5f&&fullBottom<=visible.bottom+.5f&&fullBottom<=keyboardTop+.5f)
+            for(text in listOf("没有找到相关内容","换个关键词试试。")){
+                val c=compose.onNodeWithText(text).fetchSemanticsNode().layoutInfo.coordinates
+                val fullTop=c.localToWindow(Offset.Zero).y;val fullBottom=c.localToWindow(Offset(0f,c.size.height.toFloat())).y;val visible=c.boundsInWindow()
+                Assert.assertTrue("$text must fit above the real keyboard: full=$fullTop..$fullBottom, visible=$visible, keyboard=$keyboardTop",
+                    fullTop>=visible.top-.5f&&fullBottom<=visible.bottom+.5f&&fullBottom<=keyboardTop+.5f)
+            }
         }
         readable();shot("empty-keyboard")
         compose.runOnUiThread{fontScale=1.5f;theme="dark"};compose.waitForIdle()

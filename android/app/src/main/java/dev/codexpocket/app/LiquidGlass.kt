@@ -39,10 +39,6 @@ private val LocalGlassBackdrop=staticCompositionLocalOf<GlassBackdrop?>{null}
             drawLayer(layer)
         }){
             drawRect(if(dark)Color(0xFF10141C)else Color(0xFFF0F3F8))
-            fun wash(color:Color,center:Offset,radius:Float)=drawRect(Brush.radialGradient(listOf(color,Color.Transparent),center,radius))
-            wash(if(dark)Color(0xFF1D3A63)else Color(0xFFC3DBF7),Offset(size.width*1.0f,size.height*.04f),size.maxDimension*.7f)
-            wash(if(dark)Color(0xFF263945)else Color(0xFFD2E9E5),Offset(-size.width*.2f,size.height*.54f),size.maxDimension*.60f)
-            wash(if(dark)Color(0xFF302A3D)else Color(0xFFE5DFEB),Offset(size.width*.9f,size.height*1.08f),size.maxDimension*.65f)
         }
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop){content()}
     }
