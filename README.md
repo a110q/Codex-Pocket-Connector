@@ -44,15 +44,15 @@
 
 ## 下载安装
 
-**Android、Windows、macOS 统一为 0.9.25.3（构建号 80）。请同时升级手机和电脑连接器。** 电脑在线但原对话只能读取历史记录时，连接器会重新检查能否接入原对话。若电脑明确拒收，手机保留草稿，恢复后请确认再点发送。结果不明时先点「重新确认」，不会自动重发。
+**Android、Windows、macOS 统一为 0.9.25.5（构建号 82）。请同时升级手机和电脑连接器。** Mac 上已打开的 Codex 或 ChatGPT 可以保持运行。手机直接在原对话发送；若桌面独占该对话，连接器会尝试把消息交给原对话的队列。看到「已排队」后请等待电脑处理，不必再发一次。
 
-Mac 上若提示原对话由桌面独占，请按[跨端同步步骤](docs/USER_GUIDE.md#电脑在线但原对话无法发送)重新打开 Codex。详见[原对话发送验收](docs/verification-0.9.25.3.md)和[下载校验值](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/SHA256SUMS.txt)。
+若桌面版本不支持排队或无法确认原对话，明确拒收时手机保留草稿。详见[发送与确认步骤](docs/USER_GUIDE.md#电脑在线但原对话无法发送)、[原对话发送验收](docs/verification-0.9.25.5.md)和[下载校验值](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.5/SHA256SUMS.txt)。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-0.9.25.3.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-Connector-0.9.25.3-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-Connector-0.9.25.3-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.3/Codex-Pocket-Connector-0.9.25.3-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.5/Codex-Pocket-0.9.25.5.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.5/Codex-Pocket-Connector-0.9.25.5-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.5/Codex-Pocket-Connector-0.9.25.5-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.5/Codex-Pocket-Connector-0.9.25.5-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 

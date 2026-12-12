@@ -204,7 +204,7 @@ export async function diagnose({ paths, defaults, managerPort = 43787, request =
   try {
     const current = await status(config, managerPort);
     const missing = missingCapabilities(current);
-    checks.push({ id: 'desktop', state: current.desktopReady && current.relayOnline && !missing.length ? 'ok' : 'error', label: 'Codex 实际连接', message: current.desktopReady && current.relayOnline ? missing.length ? `当前 Codex 版本缺少所需接口：${missing.join('、')}。请更新连接器适配版本。` : 'Codex 与中继均已连接，项目、对话、发消息和模型接口可用。' : current.error || '连接服务正在运行，Codex 或中继尚未连接。' });
+    checks.push({ id: 'desktop', state: current.desktopReady && current.relayOnline && !missing.length ? 'ok' : 'error', label: 'Codex 实际连接', message: current.desktopReady && current.relayOnline ? missing.length ? `当前 Codex 版本缺少所需接口：${missing.join('、')}。请更新连接器适配版本。` : 'Codex 与中继均已连接。电脑上的原对话能否继续发送，取决于该对话的共享状态。' : current.error || '连接服务正在运行，Codex 或中继尚未连接。' });
   } catch { checks.push({ id: 'desktop', state: 'warn', label: 'Codex 实际连接', message: '连接服务未启动，请在软件内点击“连接 Codex”。' }); }
   return { checkedAt: new Date().toISOString(), checks };
 }

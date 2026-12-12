@@ -139,6 +139,39 @@ test('the desktop window retains initialization progress after its service start
   assert.equal((await (await get('/api/state')).json()).connecting, false, 'a failed initialization must allow corrective actions');
 });
 
+test('Mac pairing stays available while sharing is off; sending rechecks the current socket without using the UI cache', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const { config, paths } = await f.enroll('mac-sharing');
+  const backend = await f.companion(config, paths);
+  const binary = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
+  const installation = { platform: 'darwin', state: () => ({ binary, detected: true }), binary: () => binary };
+  const probes = []; let verify, running, shared = false;
+  const desktopSharing = {
+    async status(socket) { probes.push(socket); return shared && (!socket || socket === 'current') ? 'connected' : 'running'; },
+    async open() { shared = true; return { status: 'connected' }; },
+  };
+  const runtime = { port: () => backend.port, async connect(_, options) { verify = options.verifyDesktopSocket; running = options.privateDesktopRunning; return { started: true }; }, async stop() {} };
+  const app = await startConnector({ paths, defaults: f.defaults, port: 0, runtime, installation, desktopSharing });
+  t.after(() => app.close());
+  const api = (name, body) => fetch(`http://127.0.0.1:${app.server.address().port}/api/${name}`, {
+    method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${app.token}` }, body: JSON.stringify(body),
+  });
+  assert.equal((await api('connect', {})).status, 200);
+  assert.equal((await (await api('state')).json()).desktopSharing, 'running');
+  assert.equal((await (await api('state')).json()).connected, true);
+  assert.equal((await api('pairing')).status, 200);
+  assert.deepEqual(probes, [undefined]);
+  assert.equal(await running(), true);
+  assert.equal((await api('codex/open-shared', { expectedBinary: 'previous' })).status, 400);
+  assert.equal(shared, false);
+  assert.equal((await api('codex/open-shared', { expectedBinary: binary })).status, 200);
+  assert.equal((await (await api('state')).json()).desktopSharing, 'connected');
+  assert.equal(await running(), false);
+  assert.equal(await verify('previous'), false); assert.equal(await verify('current'), true);
+  shared = false;
+  assert.equal(await verify('current'), false);
+});
+
 test('readiness recovers on the existing phone socket even when the adapter supplies no ready event', async t => {
   const f = await fixture(); t.after(() => f.close());
   const { config, paths } = await f.enroll('same-socket');

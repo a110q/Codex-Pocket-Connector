@@ -98,7 +98,10 @@ p{margin:0;color:var(--muted)}
 .secondary:hover:not(:disabled){background:var(--hover)}
 .primary svg{vertical-align:middle;width:16px;height:16px;margin-left:8px}
 .inline-note{font-size:13px;color:var(--muted)}
-#shared-desktop .actions{margin-top:12px}#shared-desktop p{margin-top:4px}
+#shared-desktop{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 0;border-top:1px solid var(--line);font-size:13px;margin-top:20px}
+#shared-desktop>div{flex:1 1 260px}#shared-desktop p{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
+#shared-desktop[data-status="connected"] b{color:var(--green)}
+[data-panel="3"] #shared-desktop{margin:0 0 20px;padding-top:0;border-top:0;border-bottom:1px solid var(--line)}
 #connection-export{margin-top:12px}
 .alert{padding:14px 16px;background:var(--error-bg);border:1px solid var(--error-line);border-radius:10px;color:var(--error);font-size:13px;overflow-wrap:anywhere;margin-bottom:20px}
 .notice{font-size:13px;line-height:1.8;padding:16px;background:var(--pale);color:var(--ink);border-radius:10px;margin-top:16px}
@@ -240,12 +243,12 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <section data-panel="2" hidden data-title="连接 Codex" aria-labelledby="page-title">
 <div class="card"><div class="connect-card"><div class="icon-box" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/></svg></div><div><span class="inline-note" id="mode-label"></span><h2 id="codex-title">准备连接</h2><p id="codex-detail">确认 Codex 已安装并登录，然后开始连接。</p></div></div><div class="actions"><button class="primary" id="connect">连接 Codex</button>
 <button class="primary" id="to-pair" hidden disabled>配对手机</button></div>
-<details class="installation" id="shared-desktop" hidden><summary>跨端同步：发送、删除与归档<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary><p id="shared-desktop-status" role="status" hidden></p><div class="actions"><button class="secondary" id="open-shared">打开 Codex（跨端同步）</button></div></details>
+<div id="shared-desktop" hidden><div role="status"><b id="shared-desktop-title">跨端同步</b><p id="shared-desktop-status"></p></div><button class="secondary" id="open-shared">开启跨端同步</button></div>
 <details class="installation" id="installation"><summary>更改 Codex 安装位置<svg viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg></summary><div class="field"><label for="codex-path">Codex 安装目录或运行程序</label><div class="path-row"><input id="codex-path" placeholder="输入完整路径，或点击选择目录" autocomplete="off" spellcheck="false"><button class="secondary" id="pick-path">选择目录</button></div><div class="path-hint" id="detected-path"></div><div class="actions" style="margin-top:6px"><button class="secondary" id="save-path">保存并重新连接</button></div></div></details>
 <button class="secondary" id="connection-export">导出连接诊断</button></div><div class="bottom-line"><button id="back-mode">← 更换连接方式</button><span>首次连接需用手机扫码，并在电脑上确认。</span></div></section>
 <section data-panel="3" hidden data-title="配对手机" aria-labelledby="page-title">
 <div class="notice" id="lan-notice" hidden>局域网地址已更新，请用手机扫描下方二维码重新连接。</div><div class="card"><div class="pair-layout"><div class="qr-wrap"><img id="qr" alt="手机配对二维码" hidden><div id="qr-empty" class="empty">正在准备二维码…</div><div class="qr-caption" id="qr-caption">配对码仅用于连接这台电脑</div></div><div class="pair-guide"><div class="guide-row"><span>1</span><div><b>打开手机 App</b><p>选择对应连接方式，点击扫码连接。</p></div></div><div class="guide-row"><span>2</span><div><b>在电脑上确认</b><p>扫码后，在这里允许你的手机连接。</p></div></div></div></div><div id="phone-request" class="phone-card" hidden><h2>允许这台手机连接？</h2><p id="phone-name"></p><div class="actions"><button class="primary" id="approve">允许连接</button>
-<button class="secondary" id="reject">拒绝</button></div></div><div id="phone-connected" class="notice" hidden>手机已连接，可以开始工作了。</div></div><div class="bottom-line"><button id="renew">更新配对二维码</button><span>使用手机时，请保持此软件运行。</span></div></section>
+<button class="secondary" id="reject">拒绝</button></div></div><div id="phone-connected" class="notice" hidden>手机已连接。</div></div><div class="bottom-line"><button id="renew">更新配对二维码</button><span>使用手机时，请保持此软件运行。</span></div></section>
 <section data-panel="bindings" hidden data-title="账号与设备" aria-labelledby="page-title">
 <div class="binding-context"><strong id="bindings-computer">当前电脑</strong><span id="bindings-service"></span></div><div class="binding-heading"><h2>账号绑定</h2><button class="secondary" id="bindings-refresh">刷新绑定</button></div><p id="bindings-status" role="status" aria-live="polite" tabindex="-1">正在读取绑定…</p><p id="bindings-error" class="update-error" role="alert" hidden></p><div id="bindings-list"></div><p class="binding-help" id="bindings-phone" hidden></p><p class="binding-help" id="bindings-help" hidden>解除后，当前电脑的远程连接会断开。账号、其他电脑和本地项目文件会保留。</p><div class="bottom-line"><button id="bindings-back">返回</button><span>绑定信息来自当前中继服务。</span></div></section>
 <section data-panel="diagnostics" hidden data-title="连接诊断" aria-labelledby="page-title">
@@ -340,6 +343,7 @@ function step(n){
   if(n===3&&!state.connected){error('请先完成第二步，成功连接 Codex 后再配对手机。');return}
   if(typeof active==='number')returnStep=active;
   if(active===3 && n!==3)clearPairing();
+  if(n===2||n===3)$(n===2?'#installation':'.pair-layout').before($('#shared-desktop'));
   toggleTools(false);active=n;
   document.querySelectorAll('[data-panel]').forEach(panel=>{
     panel.hidden=panel.dataset.panel!==String(n);
@@ -384,7 +388,7 @@ $('#lan').disabled=busy;
 $('#lan-start').disabled=busy;
 $('#save-path').disabled=busy;
 $('#pick-path').disabled=busy;
-$('#open-shared').disabled=busy;
+$('#open-shared').disabled=busy||sharingOpening||state.desktopSharing==='opening';
 $('#renew').disabled=busy;
 $('#approve').disabled=busy;
 $('#reject').disabled=busy}
@@ -454,13 +458,40 @@ $('#binding-cancel').disabled=false;
 $('#binding-confirm').textContent='解除绑定';
 $('#bindings-refresh').disabled=false;await refresh();lock();}
 };
+let sharingOpening=false;
+function renderSharing(){
+  const block=$('#shared-desktop'),button=$('#open-shared');
+  block.hidden=state.platform!=='darwin'||!state.connected;
+  const status=sharingOpening?'opening':state.desktopSharing;
+  const app=state.installation?.binary?.includes('/ChatGPT.app/')?'ChatGPT':'Codex';
+  const [title,detail]={
+    connected:['跨端同步已连接','恢复连接不会自动重发草稿。'],
+    opening:['正在开启跨端同步…','正在核对桌面连接。'],
+    closed:['桌面应用未打开',`开启跨端同步将打开 ${app}。`],
+    running:[`${app} 正在运行`,'无需重启。手机消息会发往原对话，桌面占用时会尝试排队。']
+  }[status]||['尚未确认跨端同步','请检查 Codex 或 ChatGPT 的安装位置。'];
+  block.dataset.status=status||'unconfirmed';
+  $('#shared-desktop-title').textContent=title;$('#shared-desktop-status').textContent=detail;
+  button.hidden=status==='connected'||status==='running';
+}
+function openSharing(binary){
+  return run(async()=>{
+    sharingOpening=true;renderSharing();
+    try{
+      const result=await api('/api/codex/open-shared',{expectedBinary:binary});
+      if(!state.connected||state.installation?.binary!==binary||![2,3].includes(active))return;
+      state.desktopSharing=result.status;
+    }finally{sharingOpening=false;renderSharing()}
+  });
+}
+$('#open-shared').onclick=()=>openSharing(state.installation?.binary);
 async function refresh(){
   if(refreshing)return;
   refreshing=true;
   try{
     state=await api('/api/state');
     showError($('#service-error'));
-    $('#shared-desktop').hidden=state.platform!=='darwin';
+    renderSharing();
     $('#version').textContent=state.version||'';
     $('#lan-notice').hidden=!state.lanPairingChanged;
     $('#rebind-notice').hidden=!state.rebindRequired;
@@ -486,6 +517,7 @@ async function refresh(){
     $('#phone-connected').hidden=!state.mobileOnline;
   }catch(e){
     state={...state,connected:false,connecting:false,mobileOnline:false,pairRequest:null};
+    renderSharing();
     fingerprint='';
     $('#connection-status').classList.remove('online');
     $('#connection-status span').textContent='服务不可用';
@@ -666,10 +698,6 @@ $('#update-install-hint').hidden=!ready;
 $('#update-install-hint').textContent=value.platform==='macos'?'安装包已下载并通过校验。打开下载位置，解压 ZIP；退出当前连接器后，将新版 App 放到应用程序中，再打开新版。':'安装包已下载并通过校验。打开下载位置，退出当前连接器后，双击新版 EXE。原账号和配对信息会保留。'}
 async function updateCall(path,body){try{renderUpdate(await api(path,body))}catch(e){$('#update-error').hidden=false;
 $('#update-error').textContent=e.message}}
-$('#open-shared').onclick=()=>run(async()=>{
-  const status=$('#shared-desktop-status');status.hidden=false;status.textContent='正在检查 Codex 桌面连接…';
-  try{const result=await api('/api/codex/open-shared',{});status.textContent={connected:'桌面已连接共享服务。请打开需要继续的原对话。', 'quit-required':'桌面已打开，未确认跨端同步。请先保存工作，正常退出 Codex 或含 Codex 的 ChatGPT，再从这里打开。保留 Pocket 连接器。',unconfirmed:'已请求打开 Codex，暂未确认跨端同步。'}[result.status]||'未确认共享连接，请重试。'}catch(e){status.textContent='没有开启跨端同步。';throw e}
-});
 $('#updates-nav').onclick=async()=>{step('updates');await updateCall('/api/updates')};
 $('#update-check').onclick=()=>updateCall('/api/updates/check',{});
 $('#update-download').onclick=()=>updateCall('/api/updates/download',{});

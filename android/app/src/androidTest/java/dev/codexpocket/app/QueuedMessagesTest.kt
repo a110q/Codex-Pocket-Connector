@@ -66,12 +66,12 @@ class QueuedMessagesTest {
     @Test fun existingQueueIsVisibleAndAcceptedMessageReplacesItWithoutDuplicates() {
         start()
         compose.onNodeWithText("任务 B：完成后生成安装说明").assertIsDisplayed()
-        compose.onNodeWithText("排队中 · 当前任务结束后自动发送").assertIsDisplayed()
+        compose.onNodeWithText("已排队 · 等待电脑处理").assertIsDisplayed()
         val old = JSONObject(current.toString())
         current = snapshot(listOf(message("A", "任务 A：正在整理项目文件", 0), message("accepted-B", "任务 B：完成后生成安装说明", 1)), 2)
         peer.snapshot(current)
         until { model.snapshot?.optInt("queueRevision") == 2 }
-        compose.onNodeWithText("排队中 · 当前任务结束后自动发送").assertDoesNotExist()
+        compose.onNodeWithText("已排队 · 等待电脑处理").assertDoesNotExist()
         compose.onAllNodesWithText("任务 B：完成后生成安装说明").assertCountEquals(1)
         peer.snapshot(old); Thread.sleep(200)
         Assert.assertEquals(2, model.snapshot?.optInt("queueRevision"))
@@ -83,7 +83,7 @@ class QueuedMessagesTest {
         peer.snapshot(current); until { messages().firstOrNull()?.optString("text") == "更新后的任务 B" }
         compose.onNodeWithText("更新后的任务 B").assertIsDisplayed()
         current = snapshot(emptyList(), 3); peer.snapshot(current); until { messages().isEmpty() }
-        compose.onNodeWithText("排队中 · 当前任务结束后自动发送").assertDoesNotExist()
+        compose.onNodeWithText("已排队 · 等待电脑处理").assertDoesNotExist()
         current = snapshot(listOf(message("C", "重连后保留的任务 C", 0, true)), 0, stream = "reconnected")
         peer.snapshot(current); until { model.snapshot?.optString("streamId") == "reconnected" }
         compose.onNodeWithText("重连后保留的任务 C").assertIsDisplayed()

@@ -117,6 +117,54 @@ test('a Mac with no live IPC recovers the exact loaded chat and continues its ex
   assert.equal(await adapter.connectSharedDesktop(), null, 'new chats must keep their original route');
 });
 
+function reopenedMac(t) {
+  const f = fixture(t, { platform: 'darwin', createSharedClient: undefined, verifyDesktopSocket: async socket => socket === '/test/desktop.sock' });
+  const { adapter, backend } = f;
+  backend.controlSocket = '/test/desktop.sock'; backend.loaded = [];
+  backend.thread.path = '/test/desktop-chat.jsonl';
+  adapter.desktopManagementClient = () => backend;
+  const request = backend.request.bind(backend);
+  backend.request = async (method, params) => {
+    if (method === 'thread/resume') backend.loaded.push(params.threadId);
+    return request(method, params);
+  };
+  return f;
+}
+
+test('a verified reopened Mac loads the idle original only on explicit send and confirms a lost reply once', async t => {
+  const { adapter, backend, main } = reopenedMac(t);
+  const threadId = backend.thread.id;
+  assert.equal((await adapter.readThread({ threadId, recoverLive: true })).live, false);
+  assert.deepEqual(backend.loaded, []);
+  backend.turnError = Object.assign(Error('lost reply'), { uncertain: true });
+  const result = await adapter.sendMessage({ threadId, text: '继续原对话', clientUserMessageId: 'retry-original' });
+  assert.equal(result.recovered, true);
+  assert.deepEqual(backend.loaded, [threadId]);
+  assert.deepEqual(backend.calls.filter(c => c.method.startsWith('turn/')).map(c => c.params.threadId), [threadId]);
+  assert(!main.calls.some(c => c.method === 'thread/resume' || c.method.startsWith('turn/')));
+  const read = await adapter.readThread({ threadId, refreshLive: true });
+  assert(read.live); assert.equal(read.messages.filter(m => m.text === '继续原对话').length, 1);
+});
+
+test('an unloaded Mac chat cannot be resumed on a different socket, while busy, or with a mismatched record', async t => {
+  for (const scenario of ['socket', 'active', 'id', 'path', 'cwd', 'resumed-path', 'no-input']) {
+    const { adapter, backend, main } = reopenedMac(t);
+    if (scenario === 'socket') backend.controlSocket += '-other';
+    if (scenario === 'active') backend.thread.turns = [{ id: 'work', status: 'inProgress', items: [] }];
+    const request = backend.request;
+    backend.request = async (method, params) => {
+      const result = await request(method, params);
+      if (method === 'thread/read' && ['id', 'path', 'cwd'].includes(scenario)) result.thread[scenario] += '-other';
+      if (method === 'thread/resume' && scenario === 'resumed-path') result.thread.path += '-other';
+      if (method === 'thread/read' && scenario === 'no-input' && backend.loaded.length) result.thread.canAcceptDirectInput = false;
+      return result;
+    };
+    await assert.rejects(adapter.sendMessage({ threadId: 'desktop-chat', text: '草稿' }), e => e.notSubmitted && !e.uncertain, scenario);
+    if (!['resumed-path', 'no-input'].includes(scenario)) assert.deepEqual(backend.loaded, [], scenario);
+    assert(![...main.calls, ...backend.calls].some(c => c.method.startsWith('turn/')), scenario);
+  }
+});
+
 test('Mac send finds the original shared writer when the desktop loads it during private resume', async t => {
   const { adapter, backend, main } = fixture(t, { platform: 'darwin', createSharedClient: undefined });
   backend.loaded = [];
@@ -165,7 +213,86 @@ test('a mismatched shared resume never registers the writer or delivers the draf
   assert(![...main.calls, ...backend.calls].some(c => c.method.startsWith('turn/')));
 });
 
-test('a Mac with only a private writer keeps the draft unsent and identifies the shared launch action', async t => {
+function privateMac(t, options = {}) {
+  const f = fixture(t, { platform: 'darwin', privateDesktopRunning: async () => true, ...options });
+  const { main, backend } = f;
+  backend.loaded = [];
+  backend.thread.path = '/test/desktop-chat.jsonl';
+  const request = main.request;
+  const queue = [];
+  main.request = async (method, params) => {
+    if (method === 'thread/read' && !params.includeTurns) return { thread: { ...backend.thread, ...main.readOverride } };
+    if (!method.startsWith('thread/queue/')) return request(method, params);
+    main.calls.push({ method, params });
+    if (method === 'thread/queue/list') return { data: structuredClone(queue) };
+    assert.equal(method, 'thread/queue/add');
+    assert.equal(params.threadId, backend.thread.id);
+    if (main.rejectQueue) throw Object.assign(Error('unsupported'), { code: -32601 });
+    const entry = { id: 'queued-on-computer', ...params };
+    if (main.lost === 'consumed') backend.thread.turns.push({ id: 'follow-up', status: 'completed', items: [
+      { type: 'userMessage', id: 'delivered', clientId: params.clientUserMessageId, content: params.input },
+    ] });
+    else if (main.lost !== 'unknown') queue.push(entry);
+    if (main.lost) throw Object.assign(Error('timeout'), { uncertain: true });
+    return { queuedSubmission: entry };
+  };
+  const args = { threadId: 'desktop-chat', text: '继续处理', clientUserMessageId: randomUUID() };
+  return { ...f, args, queue, writes: () => main.calls.filter(c => c.method === 'thread/queue/add').length };
+}
+
+test('an already open private Mac queues once in the original chat without interrupting work or claiming live control', async t => {
+  for (const busy of [false, true]) {
+    const { adapter, backend, main, args, queue, writes } = privateMac(t);
+    if (busy) backend.thread.turns.push({ id: 'running', status: 'inProgress', items: [] });
+    const result = await adapter.call('message.send', args);
+    assert.equal(result.queued, true);
+    assert.deepEqual(await adapter.call('message.send', args), result);
+    assert.equal(writes(), 1);
+    assert.equal(queue[0].clientUserMessageId, args.clientUserMessageId);
+    const read = () => adapter.readThread({ threadId: args.threadId, refreshLive: true });
+    const snapshot = await read();
+    assert.equal(snapshot.live, false);
+    assert.deepEqual(snapshot.messages.filter(m => m.type === 'queuedUserMessage').map(m => m.text), [args.text]);
+    backend.thread.turns.push({ id: 'canonical', status: 'completed', items: [
+      { type: 'userMessage', id: 'consumed', clientId: args.clientUserMessageId, content: queue[0].input },
+    ] });
+    assert.deepEqual((await read()).messages.filter(m => m.text === args.text).map(m => m.type), ['userMessage']);
+    assert(![...main.calls, ...backend.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/start'));
+    if (busy) assert(!main.calls.some(c => c.method === 'thread/resume'));
+  }
+});
+
+test('a lost queue reply is reconciled by the original message ID without a second write', async t => {
+  for (const lost of ['queued', 'consumed', 'unknown']) {
+    const { main, adapter, args, writes } = privateMac(t);
+    main.lost = lost;
+    if (lost === 'unknown') await assert.rejects(adapter.sendMessage(args), e => e.uncertain && !e.notSubmitted);
+    else assert.equal((await adapter.sendMessage(args))[lost === 'queued' ? 'queued' : 'confirmed'], true);
+    const receipt = await adapter.confirmMessage(args);
+    assert.equal(!!receipt, lost !== 'unknown');
+    assert.equal(await adapter.confirmMessage({ ...args, clientUserMessageId: randomUUID() }), null);
+    assert.equal(writes(), 1);
+  }
+});
+
+test('queue requires a running Mac, matching chat and project, compatible inputs and a usable queue', async t => {
+  for (const [options, override, model] of [
+    [{ platform: 'win32' }], [{ privateDesktopRunning: async () => false }],
+    [{}, { id: 'other' }], [{}, { path: '/wrong.jsonl' }], [{}, { cwd: '/other' }],
+    [{}, { ephemeral: true }], [{}, { canAcceptDirectInput: false }], [{}, {}, 'next-model'],
+  ]) {
+    const { main, adapter, args, writes } = privateMac(t, options);
+    main.readOverride = override;
+    await assert.rejects(adapter.sendMessage({ ...args, model }), e => e.notSubmitted && !e.uncertain);
+    assert.equal(writes(), 0);
+  }
+  const { main, adapter, args, writes } = privateMac(t);
+  main.rejectQueue = true;
+  await assert.rejects(adapter.sendMessage(args), e => e.notSubmitted && !e.uncertain && e.message.includes('草稿已保留'));
+  assert.equal(writes(), 1);
+});
+
+test('a Mac without a verified queue keeps the draft unsent and identifies the shared launch action', async t => {
   const { adapter, backend, main } = fixture(t, { platform: 'darwin', createSharedClient: undefined });
   let shared = false;
   adapter.desktopManagementClient = () => shared ? backend : null;

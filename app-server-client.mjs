@@ -10,7 +10,7 @@ import { diagnosticError, safeDiagnosticDetails } from './connection-diagnostics
 export { resolveCodexCLI as findCodexCLI } from './codex-installation.mjs';
 import { codexCandidates, validateCodexCLI, codexLaunchError, preferredLaunchError } from './codex-installation.mjs';
 const startupMethods = new Set(['initialize', 'model/list', 'thread/list', 'project/list']);
-const mutatingRequest = method => /^(turn\/|review\/start|thread\/(start|archive|unarchive|delete|name\/set|settings\/update)|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method);
+const mutatingRequest = method => /^(turn\/|review\/start|thread\/(start|archive|unarchive|delete|name\/set|settings\/update|queue\/add)|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method);
 
 // JSON-RPC over a private process, the official stdio proxy, or a local socket.
 export class AppServerClient extends EventEmitter {

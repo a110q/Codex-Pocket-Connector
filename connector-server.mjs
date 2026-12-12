@@ -40,6 +40,18 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
   };
   const currentPort = config => runtime.port(config) ?? managerPort;
   const currentStatus = config => status(config, currentPort(config));
+  const platform = installation.platform ?? process.platform;
+  const canCheckSharing = platform === 'darwin' && typeof desktopSharing.status === 'function';
+  let sharingCheck;
+  function sharingStatus(binary) {
+    if (!canCheckSharing || !binary) return null;
+    if (desktopSharing.busy) return 'opening';
+    // Cache only the UI indicator. A send must verify the actual socket afresh.
+    if (sharingCheck?.binary !== binary || Date.now() >= sharingCheck.until) {
+      sharingCheck = { binary, until: Date.now() + 5000, result: desktopSharing.status().catch(() => 'unconfirmed') };
+    }
+    return sharingCheck.result;
+  }
   const managerRequest = async (path, body) => {
     const config = readJson(activePaths().config);
     const response = await fetch(`http://127.0.0.1:${currentPort(config)}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${config.managerToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(5000) });
@@ -65,7 +77,9 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         if (config) try { current = await currentStatus(config); } catch {}
         if(current?.mobileOnline && config?.hostId===rebindHostId) rebindHostId='';
         const missing = missingCapabilities(current);
-        return res.end(JSON.stringify({ version: PRODUCT_VERSION, mode:mode(),relayService:profiles.info(),lanAddresses:lanAddresses(),platform: process.platform, installation: installation.state(), registered: !!config, name: config?.name ?? hostname(),  connected: !!(current?.desktopReady && current?.relayOnline && !missing.length), serviceRunning: !!current,
+        const detected = installation.state();
+        const sharing = current?.desktopReady ? await sharingStatus(detected.binary) : null;
+        return res.end(JSON.stringify({ version: PRODUCT_VERSION, mode:mode(),relayService:profiles.info(),lanAddresses:lanAddresses(),platform, installation: detected, desktopSharing: sharing, registered: !!config, name: config?.name ?? hostname(),  connected: !!(current?.desktopReady && current?.relayOnline && !missing.length), serviceRunning: !!current,
           connecting: runtime.busy || !!(current && !current.desktopReady && (current.desktopConnecting || !current.error)), lanPairingChanged: mode()==='lan'&&lanPairingChanged, rebindRequired: !!config && config.hostId===rebindHostId, mobileOnline: !!current?.mobileOnline, pairRequest: current?.pairRequest ?? null, error: current?.desktopReady && missing.length ? `当前 Codex 版本缺少所需接口：${missing.join('、')}，请更新连接器。` : current?.error || runtime.error || '',  pending: existsSync(active.enrollment) && !readJson(active.enrollment).completed && !readJson(active.enrollment).rejected }));
       }
       if (req.method === 'GET' && url.pathname === '/api/pairing') {
@@ -117,12 +131,21 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       if (url.pathname === '/api/connect') {
         if (mode() === 'cloud') await prepareCloud();
         else { const prepared=prepareLan(paths.state); if(prepared.pairingChanged){lanPairingChanged=true;await runtime.stop();} }
-        return res.end(JSON.stringify(await runtime.connect(activePaths(), installation.launchOptions?.() ?? {binary:installation.binary()})));
+        const options = installation.launchOptions?.() ?? { binary: installation.binary() };
+        if (canCheckSharing) {
+          options.verifyDesktopSocket = async socket => (await desktopSharing.status(socket)) === 'connected';
+          options.privateDesktopRunning = async () => (await desktopSharing.status()) === 'running';
+        }
+        return res.end(JSON.stringify(await runtime.connect(activePaths(), options)));
       }
-      if (url.pathname === '/api/codex/open-shared') return res.end(JSON.stringify(await desktopSharing.open()));
+      if (url.pathname === '/api/codex/open-shared') {
+        if (installation.busy || (body.expectedBinary && body.expectedBinary !== installation.binary())) throw new Error('Codex 安装位置已变更，请重新确认。');
+        try { return res.end(JSON.stringify(await desktopSharing.open())); }
+        finally { sharingCheck = null; }
+      }
       if(url.pathname === '/api/codex/pick') return res.end(JSON.stringify(await installation.pick()));
       if(url.pathname === '/api/codex/installation') {
-        if(runtime.busy) throw new Error('正在连接，请稍后更改安装位置');
+        if(runtime.busy || desktopSharing.busy) throw new Error('正在连接，请稍后更改安装位置');
         const result=await installation.save(body.selectedPath); await runtime.stop();
         return res.end(JSON.stringify(result));
       }

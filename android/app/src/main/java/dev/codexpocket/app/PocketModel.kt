@@ -927,7 +927,11 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 return
             }
             pendingOperation = null;pendingCompletion=null;pendingStatus="";receiptPolling?.cancel();receiptPolling=null
-            if(message)connectionLog.record(if(problem==null)"chat.send.confirmed" else "chat.send.rejected")
+            if(message)connectionLog.record(when{
+                problem!=null->"chat.send.rejected"
+                result.optBoolean("queued")->"chat.send.queued"
+                else->"chat.send.confirmed"
+            })
             if (problem != null) {
                 error = problem
                 if (message) {

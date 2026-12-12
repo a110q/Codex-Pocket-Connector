@@ -68,7 +68,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
                         "sending"->"正在发送"
                         "paused"->"排队已暂停 · 请在电脑端查看"
                         "outcome-unknown"->"发送结果待确认 · 请在电脑端查看"
-                        else->"排队中 · 当前任务结束后自动发送"
+                        else->"已排队 · 等待电脑处理"
                     }
                     Row(Modifier.padding(top=4.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
                         CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("时钟",Modifier.size(12.dp))}

@@ -26,6 +26,7 @@ export function localControlSocket(home) {
 }
 
 export function hasDesktopSocket(output, pid, socket) {
+  const clients = new Set(Array.isArray(pid) ? pid : [pid]);
   const peers = new Set(), accepted = new Set();
   for (const line of output.split('\n')) {
     // In Darwin lsof, the table's DEVICE column has the kernel socket ID;
@@ -33,8 +34,8 @@ export function hasDesktopSocket(output, pid, socket) {
     const row = line.match(/^.*?\s+(\d+)\s+\S+\s+\S+\s+unix\s+(0x[0-9a-f]+)\s+\S+\s+(.+)$/i);
     if (!row) continue;
     const [, processId, device, name] = row;
-    if (Number(processId) === pid && /^->0x[0-9a-f]+$/i.test(name)) peers.add(name.slice(2));
-    if (Number(processId) !== pid && name === socket) accepted.add(device);
+    if (clients.has(Number(processId)) && /^->0x[0-9a-f]+$/i.test(name)) peers.add(name.slice(2));
+    if (!clients.has(Number(processId)) && name === socket) accepted.add(device);
   }
   return [...peers].some(peer => accepted.has(peer));
 }
@@ -53,29 +54,56 @@ export class DesktopSharing {
     if (!pid) throw new Error('无法确认 Codex 桌面进程，请稍后重试。');
     return pid;
   }
-  async attached(pid, socket) {
+  async attached(pid, socket, bundle) {
     if (!pid || !socket) return false;
     try {
-      const { stdout } = await this.run('/usr/sbin/lsof', ['-nP', '-U', '-w'], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
-      return hasDesktopSocket(stdout, pid, socket);
+      const { stdout } = await this.run('/usr/sbin/lsof', ['-nP', '-a', '-U', '-w', '-u', String(process.getuid())], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
+      if (hasDesktopSocket(stdout, pid, socket)) return true;
+      if (!bundle) return false;
+      // ChatGPT hosts Codex in a separate signed-in helper. Only consider its
+      // direct Codex child inside the selected application, never another app.
+      const children = await this.run('/usr/bin/pgrep', ['-P', String(pid)], { timeout: 1500 });
+      const ids = children.stdout.trim().split(/\s+/).filter(id => /^\d+$/.test(id));
+      if (!ids.length) return false;
+      const processes = await this.run('/bin/ps', ['-p', ids.join(','), '-o', 'pid=,ppid=,comm='], { timeout: 1500 });
+      const clients = [];
+      for (const line of processes.stdout.split('\n')) {
+        const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
+        if (!match || Number(match[2]) !== pid || !match[3].startsWith(`${bundle}/Contents/Frameworks/`)) continue;
+        if (/^Codex(?: \(Aperitif\))?$/.test(path.basename(match[3]))) clients.push(Number(match[1]));
+      }
+      return hasDesktopSocket(stdout, clients, socket);
     } catch { return false; }
   }
-  async open() {
+  target() {
     if (this.installation.platform !== 'darwin') throw new Error('跨端同步启动目前仅支持 macOS。');
+    const binary = this.installation.binary();
+    const bundle = binary.match(/^(.+?\.app)\/Contents\/Resources\/(?:codex-cli\/)?(?:bin\/)?codex$/i)?.[1];
+    if (!bundle) throw new Error('请选择 Codex 或 ChatGPT 桌面应用的安装位置，再开启跨端同步。');
+    return { binary, bundle, home: localCodexHome(this.installation.env) };
+  }
+  async status(expectedSocket) {
+    try {
+      const { bundle, home } = this.target();
+      const pid = await this.desktopPid(bundle);
+      if (!pid) return 'closed';
+      const socket = this.getSocket(home);
+      if (expectedSocket && expectedSocket !== socket) return 'unconfirmed';
+      return await this.attached(pid, socket, bundle) ? 'connected' : 'running';
+    } catch { return 'unconfirmed'; }
+  }
+  async open() {
     if (this.busy) throw new Error('正在打开 Codex，请稍候。');
     this.busy = true;
     try {
-      const binary = this.installation.binary();
-      const bundle = binary.match(/^(.+?\.app)\/Contents\/Resources\/(?:codex-cli\/)?(?:bin\/)?codex$/i)?.[1];
-      if (!bundle) throw new Error('请选择 Codex 或 ChatGPT 桌面应用的安装位置，再开启跨端同步。');
-      const env = { ...this.installation.env };
-      const home = env.CODEX_HOME = localCodexHome(env);
+      const { binary, bundle, home } = this.target();
+      const env = { ...this.installation.env, CODEX_HOME: home };
       for (const key of ['CODEX_THREAD_ID', 'CODEX_DESKTOP_CONTEXT_THREAD_ID', 'CODEX_APP_TOOLS_PIPE_PATH']) delete env[key];
       const checkedSocket = () => { try { return this.getSocket(home); } catch { return null; } };
       const running = async () => {
         const pid = await this.desktopPid(bundle);
         if (!pid) return null;
-        return { status: await this.attached(pid, checkedSocket()) ? 'connected' : 'quit-required' };
+        return { status: await this.attached(pid, checkedSocket(), bundle) ? 'connected' : 'running' };
       };
       const existing = await running();
       if (existing) return existing;
@@ -98,7 +126,7 @@ export class DesktopSharing {
       } catch { throw new Error('未能打开 Codex 桌面应用，请检查安装位置。'); }
       for (let i = 0; i < this.attempts; i++) {
         const pid = await this.desktopPid(bundle);
-        if (await this.attached(pid, socket)) return { status: 'connected' };
+        if (await this.attached(pid, socket, bundle)) return { status: 'connected' };
         await this.wait(400);
       }
       return { status: 'unconfirmed' };
