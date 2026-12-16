@@ -1,6 +1,10 @@
 package dev.codexpocket.app
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -21,7 +25,7 @@ import androidx.compose.ui.window.DialogProperties
     Column(Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal=26.dp,vertical=32.dp)){
         Text("连接电脑",style=MaterialTheme.typography.titleLarge)
         Text("在电脑连接器中打开「配对手机」。扫描二维码后，在电脑上确认这台手机。",Modifier.padding(top=12.dp),style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(32.dp));Button(onClick=scan,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp)){Text("扫码连接电脑",fontWeight=FontWeight.SemiBold)}
+        Spacer(Modifier.height(32.dp));PocketPrimaryButton(onClick=scan,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){PocketIcon("扫码");Spacer(Modifier.width(8.dp));Text("扫码连接电脑",fontWeight=FontWeight.SemiBold)}
         TextButton(onClick=manual,modifier=Modifier.fillMaxWidth()){Text("粘贴配对内容",color=MaterialTheme.colorScheme.onSurfaceVariant)}
         Text("电脑保持开机、联网和 Codex 运行",Modifier.fillMaxWidth().padding(top=20.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=TextAlign.Center)
     }
@@ -77,7 +81,7 @@ import androidx.compose.ui.window.DialogProperties
 
 @Composable fun UtilityRow(title:String,description:String,icon:String,onClick:()->Unit){
     Surface(onClick=onClick,color=androidx.compose.ui.graphics.Color.Transparent,shape=MaterialTheme.shapes.small){
-        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=6.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){PocketIcon(icon,Modifier.size(21.dp));Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(title,fontSize=14.sp,fontWeight=FontWeight.Medium);if(description.isNotBlank())Text(description,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)};PocketIcon("展开",Modifier.size(15.dp))}
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=6.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){PocketIconTile(icon,Modifier.size(36.dp));Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.labelLarge);if(description.isNotBlank())Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};PocketIcon("展开",Modifier.size(15.dp))}
     }
 }
 
@@ -95,9 +99,15 @@ import androidx.compose.ui.window.DialogProperties
         UtilityRow("任务动态","查看运行中、等待操作和出错的对话","任务",onTasks)
         TaskNotificationSettings()
         PocketSection("外观")
-        Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-            FlowRow(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                listOf("system" to "跟随系统","light" to "浅色","dark" to "深色").forEach{(id,label)->FilterChip(selected=model.appearance==id,onClick={model.updateAppearance(id)},label={Text(label,fontSize=13.sp)})}
+        val options=remember{listOf("system" to "跟随系统","light" to "浅色","dark" to "深色")}
+        val selected=options.indexOfFirst{it.first==model.appearance}.coerceAtLeast(0)
+        val page=animateFloatAsState(selected.toFloat(),spring(.82f,625f),label="外观选中项")
+        val weights=remember{listOf(1.45f,1f,1f)}
+        Row(Modifier.fillMaxWidth().selectableGroup().liquidSelection(weights){page.value}.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
+            options.forEachIndexed{index,(id,label)->
+                Box(Modifier.weight(weights[index]).heightIn(min=48.dp).selectable(selected==index,role=androidx.compose.ui.semantics.Role.RadioButton){model.updateAppearance(id)}.padding(vertical=8.dp),contentAlignment=Alignment.Center){
+                    Text(label,style=MaterialTheme.typography.labelLarge,textAlign=TextAlign.Center,fontWeight=if(selected==index)FontWeight.SemiBold else FontWeight.Normal,color=if(selected==index)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         PocketSection("连接与隐私")

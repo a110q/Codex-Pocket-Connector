@@ -101,7 +101,7 @@ private fun searchRole(result:JSONObject)=when(result.optString("role")){"user"-
         fun submit(){if(canSearch){focus.clearFocus();model.searchConversation()}}
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()){
-                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=if(keyboardOpen)4.dp else 6.dp).pocketGlass(18.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=if(keyboardOpen)4.dp else 6.dp).pocketGlass(26.dp),verticalAlignment=Alignment.CenterVertically){
                     PocketAction("返回","关闭对话搜索",onClick=model::closeChatSearch)
                     Column(Modifier.weight(1f).padding(vertical=if(keyboardOpen)4.dp else 10.dp)){
                         Text("搜索对话内容",fontSize=17.sp,fontWeight=FontWeight.SemiBold)

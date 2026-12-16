@@ -135,7 +135,7 @@ internal fun pluginCanManage(plugin:JSONObject)=plugin.optBoolean("installed")&&
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         ToolSystemBars()
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){Column(Modifier.statusBarsPadding().navigationBarsPadding()){
-            Row(Modifier.padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回技能列表",onClick=onClose);Text("技能详情",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭",onClick=onClose)}
+            Row(Modifier.padding(horizontal=8.dp,vertical=4.dp).pocketGlass(24.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回技能列表",onClick=onClose);Text("技能详情",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭",onClick=onClose)}
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                 ToolCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){ToolBadge("推理");Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(skill.optString("name"),fontSize=19.sp,fontWeight=FontWeight.SemiBold);ToolPill(skill.optString("source"))}}}
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(!content,{content=false},label={Text("简介")});FilterChip(content,{content=true},label={Text("技能内容")})}

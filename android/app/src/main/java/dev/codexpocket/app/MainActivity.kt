@@ -234,7 +234,7 @@ class MainActivity : ComponentActivity() {
     )){
     Scaffold(containerColor=Color.Transparent,contentColor=MaterialTheme.colorScheme.onBackground,snackbarHost={if(model.selected==null)SnackbarHost(snack)},
         topBar={if(model.selected==null){
-            Row(Modifier.statusBarsPadding().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(18.dp).fillMaxWidth().heightIn(min=56.dp).padding(start=8.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.statusBarsPadding().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(26.dp).fillMaxWidth().heightIn(min=56.dp).padding(start=8.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
                 if(tab==0){
                     Row(Modifier.weight(1f).padding(start=6.dp),verticalAlignment=Alignment.CenterVertically){
                         Text(if(model.showArchived)"已归档"else"工作空间",style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -512,7 +512,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         var menu by remember{mutableStateOf(false)}
         var connectionDetails by remember{mutableStateOf(false)}
-        if(!browserFullscreen)BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).pocketGlass(18.dp)){
+        if(!browserFullscreen)BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).pocketGlass(26.dp)){
           val separateComputer=maxWidth<370.dp||LocalDensity.current.fontScale>1.2f
           Column{
           Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
@@ -651,7 +651,6 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             OutgoingFileStrip(model,thread.getString("id"))
             if(model.referencesFor().isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState())){model.referencesFor().forEach{path->InputChip(true,{model.removeReference(path)},label={Text("@$path ×",fontSize=12.sp)})}}
             model.imageStatus?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)}
-            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             Column(Modifier.padding(horizontal=12.dp).padding(top=8.dp,bottom=if(keyboardOpen)4.dp else 12.dp)){
                 if(!keyboardOpen)ComposerSettings(settings,model.connected&&!model.loadingThread&&!model.busy){section->focus.clearFocus();settingsSection=section;showSettings=true}
                 Spacer(Modifier.height(2.dp))
@@ -660,8 +659,8 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     Row(Modifier.fillMaxWidth().padding(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.Bottom){
                         AttachmentPickerButton(model,thread.getString("id"),onReference={tools="files"})
                         BasicTextField(model.draft,{model.draft=it},textStyle=MaterialTheme.typography.bodyMedium.copy(fontSize=15.sp,lineHeight=22.sp,color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier=Modifier.weight(1f).heightIn(min=56.dp,max=136.dp).padding(vertical=6.dp).onFocusChanged{composerFocused=it.isFocused}.semantics{contentDescription="聊天输入框"},maxLines=5,decorationBox={inner->
-                                Box{if(model.draft.isEmpty())Text("发送消息，或补充任务要求…",fontSize=15.sp,lineHeight=22.sp,color=PocketPalette.muted,maxLines=2,overflow=TextOverflow.Ellipsis);inner()}
+                            modifier=Modifier.weight(1f).heightIn(min=48.dp,max=136.dp).padding(vertical=6.dp).onFocusChanged{composerFocused=it.isFocused}.semantics{contentDescription="聊天输入框"},maxLines=5,decorationBox={inner->
+                                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterStart){if(model.draft.isEmpty())Text("发送消息，或补充任务要求…",fontSize=15.sp,lineHeight=22.sp,color=PocketPalette.muted,maxLines=2,overflow=TextOverflow.Ellipsis);inner()}
                             })
                         val hasContent=model.draft.isNotBlank()||model.imagesFor(thread.getString("id")).isNotEmpty()||model.filesFor(thread.getString("id")).isNotEmpty()
                         val empty=!hasContent && model.referencesFor().isEmpty()
@@ -671,8 +670,9 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         val enabled=ready && (hasContent || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
                         val kind=when{stop->"停止";resume->"继续";else->"发送"}
                         val actionLabel=when{!resume->kind;continueOnComputer->"请在电脑上继续";queueUnavailable->"正在核对排队消息";else->"继续任务"}
-                        Surface(onClick={when{stop->model.stopTurn();resume->stoppedId?.let(model::continueTurn);else->model.send(model.draft)}},enabled=enabled,
-                            modifier=Modifier.size(48.dp).semantics{contentDescription=actionLabel},shape=RoundedCornerShape(24.dp),
+                        val sendTouch=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
+                        Surface(onClick={when{stop->model.stopTurn();resume->stoppedId?.let(model::continueTurn);else->model.send(model.draft)}},enabled=enabled,interactionSource=sendTouch,
+                            modifier=Modifier.size(48.dp).liquidPress(sendTouch).semantics{contentDescription=actionLabel},shape=RoundedCornerShape(24.dp),
                             color=when{resume&&enabled->MaterialTheme.colorScheme.onSurface;hasContent&&enabled->MaterialTheme.colorScheme.primary;else->PocketPalette.lavender},
                             contentColor=when{resume&&enabled->MaterialTheme.colorScheme.surface;hasContent&&enabled->MaterialTheme.colorScheme.onPrimary;else->MaterialTheme.colorScheme.primary.copy(alpha=if(enabled)1f else .45f)},
                             border=if(enabled&&!stop)null else BorderStroke(1.dp,PocketPalette.lavenderBorder)){

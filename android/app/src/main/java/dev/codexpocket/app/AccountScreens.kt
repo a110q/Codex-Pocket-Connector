@@ -35,7 +35,7 @@ fun accountStateLabel(value:String)=when(value){"active"->"正常使用";"pendin
 fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).format(Date(value))
 
 @Composable fun ConnectionMethodEntry(onClick:()->Unit,enabled:Boolean=true){
-    Surface(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.primaryContainer,border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.22f))){
+    Surface(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth().pocketGlass(24.dp),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.primaryContainer.copy(alpha=.35f)){
         Row(Modifier.fillMaxWidth().heightIn(min=96.dp).padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(12.dp),modifier=Modifier.size(40.dp)){
                 Box(contentAlignment=Alignment.Center){CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon("网页",Modifier.size(24.dp))}}
@@ -83,7 +83,7 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
             }
             account.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             account.notice?.let{Text(it,color=MaterialTheme.colorScheme.primary)}
-            Button(onClick={if(register){submitted=true;account.register(username,password,displayName,reason)}else account.login(username,password)},enabled=!account.busy&&(register||(username.length>=3&&password.length in 10..128)),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp)){Text(if(account.busy)"正在处理…"else if(register)"提交申请"else"登录")}
+            PocketPrimaryButton(onClick={if(register){submitted=true;account.register(username,password,displayName,reason)}else account.login(username,password)},enabled=!account.busy&&(register||(username.length>=3&&password.length in 10..128)),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(account.busy)"正在处理…"else if(register)"提交申请"else"登录")}
             TextButton(onClick={register=!register;submitted=false;account.error=null;account.notice=null},modifier=Modifier.fillMaxWidth()){Text(if(register)"已有账号，前往登录"else"没有账号，申请使用")}
             if(register)Text("首次申请由当前服务的管理员批准。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }

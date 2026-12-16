@@ -4,7 +4,7 @@ import { copyFileSync, readFileSync, existsSync, mkdirSync, statSync, readdirSyn
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
@@ -19,7 +19,7 @@ test('native launch failures report only diagnostic codes and close the unannoun
   const source = resolve(import.meta.dirname, '..'), root = resolve(f.directory, 'package');
   const state = resolve(f.directory, 'isolated state');
   mkdirSync(root); mkdirSync(state);
-  for (const file of readdirSync(source).filter(file => /\.mjs$/.test(file) || ['package.json','connector.html','glass-optics.js','contact-defaults.json'].includes(file))) {
+  for (const file of readdirSync(source).filter(file => /\.mjs$/.test(file) || ['package.json','connector.html','liquid-glass.js','contact-defaults.json'].includes(file))) {
     copyFileSync(resolve(source, file), resolve(root, file));
   }
   writeFileSync(resolve(root, 'connector-defaults.json'), JSON.stringify(f.defaults));
@@ -107,6 +107,11 @@ test('two computers and their phones are isolated for authentication, approvals 
 test('connector uses authenticated TLS registration and manager status, blocks foreign origins and omits secrets', async t => {
   const f=await fixture();t.after(()=>f.close());const paths=f.paths('web');
   const app=await startConnector({paths,defaults:f.defaults,port:0});t.after(()=>app.close());const base=`http://127.0.0.1:${app.server.address().port}`;
+  const page = await fetch(base);
+  const script = (await page.text()).match(/<script>([\s\S]*?)<\/script>/)[1];
+  assert.ok(script.includes(readFileSync(new URL('../liquid-glass.js', import.meta.url), 'utf8')));
+  const hash = createHash('sha256').update(script).digest('base64');
+  assert.ok(page.headers.get('content-security-policy').includes(`script-src 'sha256-${hash}';`));
   const api=async(path,body,extra={})=>{const response=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${app.token}`,...(body?{'Content-Type':'application/json'}:{}),...extra},body:body?JSON.stringify(body):undefined});return{status:response.status,body:await response.text()}};
   assert.equal((await fetch(base+'/api/state')).status,401);
   assert.equal((await api('/api/register',{name:'web',inviteCode:secret()},{Origin:'https://foreign.example'})).status,403);

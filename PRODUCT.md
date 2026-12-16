@@ -16,7 +16,7 @@ adaptive
 
 ## Brand Commitments
 
-保留 Codex Pocket 名称与品牌图标。当前视觉方向按用户指定的 Glisse 采用苹果液态玻璃风格，实际平台规则记录在 DESIGN.md；旧版 dsh-TUI 方向另存于 docs/design-history/0.9.21/。
+保留 Codex Pocket 名称与品牌图标。当前方向参考 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)，把折射和按压反馈用于导航、筛选及操作区，聊天和代码以长时间阅读为先。平台能力与降级规则见 DESIGN.md；旧版 dsh-TUI 方向另存于 docs/design-history/0.9.21/。
 
 ## Evidence on Hand
 

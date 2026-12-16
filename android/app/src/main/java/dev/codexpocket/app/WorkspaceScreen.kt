@@ -1,8 +1,6 @@
 package dev.codexpocket.app
 
 import androidx.compose.foundation.*
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -116,22 +114,22 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
     var menu by remember{mutableStateOf(false)}
     val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val compactSearch=keyboardOpen&&searching
-    val largeText=LocalDensity.current.fontScale>1.2f
+    val largeText=LocalDensity.current.fontScale>1.2f || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp<356
     fun closeSearch(){focus.clearFocus();searching=false;updateSearch("")}
     val allThreads=model.threads.filter{it.optBoolean("archived")==model.showArchived}.filter{!activeOnly||threadActivity(it).actionable}
     fun matches(t:JSONObject)=matchesWorkspaceSearch(t,model.projects,query)
     Column(Modifier.fillMaxSize()){
-        if(!compactSearch)Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
+        if(!compactSearch)Row(Modifier.fillMaxWidth().padding(start=12.dp,end=8.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
             val searchAction=if(searching)"收起搜索"else"展开搜索"
-            Surface(onClick={if(searching)closeSearch()else searching=true},color=Color.Transparent,
-                contentColor=MaterialTheme.colorScheme.onSurfaceVariant,shape=MaterialTheme.shapes.small,
-                modifier=Modifier.weight(1f).heightIn(min=48.dp).semantics{contentDescription=searchAction;role=Role.Button}){
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Surface(onClick={if(searching)closeSearch()else searching=true},color=MaterialTheme.colorScheme.surface.copy(alpha=.64f),
+                contentColor=MaterialTheme.colorScheme.onSurfaceVariant,shape=RoundedCornerShape(24.dp),
+                modifier=Modifier.weight(1f).padding(end=8.dp).heightIn(min=48.dp).semantics{contentDescription=searchAction;role=Role.Button}){
+                Row(Modifier.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     PocketIcon(if(searching)"返回"else"搜索",Modifier.size(18.dp))
                     Text(if(searching)"收起"else if(largeText)"搜索"else"搜索项目或对话",style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
-            FilledTonalButton(onClick=onCreate,enabled=model.connected&&!model.busy&&model.pendingOperation==null,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=12.dp),modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="新建对话"}){
+            PocketPrimaryButton(onClick=onCreate,enabled=model.connected&&!model.busy&&model.pendingOperation==null,modifier=Modifier.semantics{contentDescription="新建对话"}){
                 PocketIcon("新增",Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("新建",style=MaterialTheme.typography.labelLarge)
             }
             Box{
@@ -143,16 +141,17 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(16.dp).padding(3.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        val weights=remember(largeText){WorkspaceFilter.entries.map{if(largeText)it.label.length.toFloat().coerceAtLeast(2.4f) else if(it==WorkspaceFilter.PENDING)1.25f else 1f}}
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)
+            .liquidSelection(weights){pager.currentPage+pager.currentPageOffsetFraction}.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
             WorkspaceFilter.entries.forEach{option->
                 val count=allThreads.count{option.matches(threadActivity(it))&&matches(it)}
                 val countLabel=if(option!=WorkspaceFilter.ALL&&count==0&&!model.runtimeStatusAvailable)"—"else"$count"
-                val selection by animateColorAsState(if(filter==option)MaterialTheme.colorScheme.surface.copy(alpha=.92f)else Color.Transparent,animationSpec=spring(stiffness=500f),label="筛选玻璃选中态")
-                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(option.ordinal)}},color=selection,contentColor=if(filter==option)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,shape=MaterialTheme.shapes.medium,modifier=Modifier.weight(if(largeText)option.label.length.toFloat()else if(option==WorkspaceFilter.PENDING)1.25f else 1f).heightIn(min=if(largeText)72.dp else 48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
+                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(option.ordinal)}},color=Color.Transparent,contentColor=if(filter==option)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,shape=RoundedCornerShape(50),modifier=Modifier.weight(weights[option.ordinal]).heightIn(min=if(largeText)64.dp else 48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
                     if(largeText)Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                         Text(option.label,Modifier.fillMaxWidth(),textAlign=TextAlign.Center,style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
                         Text(countLabel,style=MaterialTheme.typography.bodySmall)
-                    }else Column(horizontalAlignment=Alignment.CenterHorizontally){
+                    }else Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                         Row(Modifier.padding(horizontal=6.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                             Text(option.label,Modifier.weight(1f,false),style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
                             Text(countLabel,style=MaterialTheme.typography.bodySmall)

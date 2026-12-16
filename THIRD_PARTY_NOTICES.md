@@ -59,7 +59,35 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## Glisse optical glass
+## Liquid Glass UI
+
+来源：https://github.com/bilalgursen/liquid-glass/tree/eb79ea775ff7f099145a2731c4468dc756337fbf/src/components/liquid-glass 。桌面 `liquid-glass.js` 来自 `controls/glass/physics.ts` 与 `refractionMap.ts`，去除类型、封装为本地脚本。`GlassTabs`、`GlassLens`、`GlassButton` 的交互适配为原生 DOM 与 Compose 控件；Android 着色器移植圆角折射公式，颜色参考 `tokens.ts`。未引入 React、UI SDK 或远程脚本。
+
+```text
+MIT License
+
+Copyright (c) 2026 Bilal Abdullah Gürşen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Glisse optical glass （历史版本）
 
 桌面玻璃折射使用 Glisse 的 `lens.ts`、`spring.ts`、`svg.ts`，移除 TypeScript 类型并封装为 `glass-optics.js`。来源：0kzh/glisse，固定提交 `91ea5e93786588b57c952ba28add1a4192caecc0`。Android 绘制为本项目独立实现；不依赖 React。
 

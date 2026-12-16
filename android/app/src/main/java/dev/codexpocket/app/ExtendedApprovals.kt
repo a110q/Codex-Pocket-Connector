@@ -62,7 +62,7 @@ internal fun supportsForm(schema:JSONObject)=supportsSimpleForm(normalizedForm(s
             Text(if(permission)"需要目录或网络权限"else"${params.optString("serverName","工具")} 需要你的操作",fontWeight=FontWeight.SemiBold,fontSize=14.sp)
             val reason=params.optString(if(permission)"reason"else"message");if(reason.isNotBlank()&&reason!="null")Text(reason,fontSize=12.sp,maxLines=2)
             if(!supported)Text("此类官方身份验证或专用控件需要在电脑完成。",fontSize=12.sp)
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {Button(onClick={details=true},enabled=enabled){Text(if(supported)"查看并处理"else"查看详情")};TextButton(onClick={model.respondApproval(request,"decline");details=false},enabled=enabled){Text("拒绝")}}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {PocketPrimaryButton(onClick={details=true},enabled=enabled){Text(if(supported)"查看并处理"else"查看详情")};TextButton(onClick={model.respondApproval(request,"decline");details=false},enabled=enabled){Text("拒绝")}}
         }
     }
     if(details) {

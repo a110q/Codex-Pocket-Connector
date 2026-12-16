@@ -49,7 +49,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
             val bubbleWidth=minOf(maxWidth*.9f,560.dp)
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
                 Surface(color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape=RoundedCornerShape(topStart=16.dp,topEnd=16.dp,bottomStart=16.dp,bottomEnd=6.dp),modifier=Modifier.widthIn(max=bubbleWidth)){
+                    shape=RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=22.dp,bottomEnd=8.dp),modifier=Modifier.widthIn(max=bubbleWidth)){
                     Column(Modifier.padding(horizontal=14.dp,vertical=10.dp)){
                         Text("你",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(2.dp))
@@ -79,7 +79,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
         }
         else->Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(Modifier.fillMaxWidth().heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("Codex",fontSize=13.sp,fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Codex",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick={scope.launch{clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Codex",text)))}},modifier=Modifier.size(48.dp).semantics{contentDescription="复制回复"}){
                     CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("复制",Modifier.size(14.dp))}
@@ -190,7 +190,7 @@ private fun executionState(message:JSONObject):ExecutionState {
 
 @Composable fun ComposerSettings(settings:JSONObject,enabled:Boolean,onOpen:(String)->Unit){
     val model=settings.optString("model").takeIf{it.isNotBlank()&&it!="null"}?:"默认模型"
-    Surface(onClick={onOpen("model")},enabled=enabled,color=Color.Transparent,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="打开模型与权限设置面板"}){
+    Surface(onClick={onOpen("model")},enabled=enabled,color=Color.Transparent,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="打开模型与权限设置面板"}){
         Row(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
             PocketIcon("运行配置",Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))

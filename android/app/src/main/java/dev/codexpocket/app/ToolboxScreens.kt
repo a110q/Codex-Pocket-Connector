@@ -45,7 +45,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         ToolSystemBars()
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()){
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){if(section!="home")PocketAction("返回","返回工具目录"){section="home"}else Spacer(Modifier.width(8.dp));Text(if(section=="home")"工作空间工具"else toolSections.find{it.first==section}?.second.orEmpty(),Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭","关闭工具面板",onClick=onClose)}
+            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).pocketGlass(24.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){if(section!="home")PocketAction("返回","返回工具目录"){section="home"}else Spacer(Modifier.width(8.dp));Text(if(section=="home")"工作空间工具"else toolSections.find{it.first==section}?.second.orEmpty(),Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭","关闭工具面板",onClick=onClose)}
             if(model.selected==null&&section in listOf("files","git"))ToolProjectPicker(model,project){project=it}
             if(!model.connected)Text("连接电脑后才能读取或更改状态",Modifier.padding(16.dp),color=MaterialTheme.colorScheme.error)
             model.error?.let{ErrorBanner(it){model.error=null}}
@@ -166,7 +166,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         ToolBadge("推理")
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(skillDisplayName(skill),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);ToolPill(skillSource(skill))}
-                        Switch(skill.optBoolean("enabled"),{enabled->model.toolMutation("skill.set",JSONObject(args.toString()).put("path",skill.getString("path")).put("enabled",enabled)){revision++}},enabled=!model.busy&&model.pendingOperation==null&&model.connected)
+                        PocketSwitch(skill.optBoolean("enabled"),{enabled->model.toolMutation("skill.set",JSONObject(args.toString()).put("path",skill.getString("path")).put("enabled",enabled)){revision++}},enabled=!model.busy&&model.pendingOperation==null&&model.connected)
                     }
                     Text(skill.optJSONObject("interface")?.optString("shortDescription")?.takeIf{it.isNotBlank()&&it!="null"}?:skill.optString("description"),fontSize=12.sp,lineHeight=19.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -208,7 +208,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     ToolBadge("工具")
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(plugin.optJSONObject("interface")?.optString("displayName")?.takeIf{it.isNotBlank()&&it!="null"}?:plugin.optString("name"),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);ToolPill(if(plugin.optBoolean("installed"))if(plugin.optBoolean("enabled"))"已启用"else"已停用"else"未安装",positive=plugin.optBoolean("installed")&&plugin.optBoolean("enabled"))}
-                    if(pluginCanManage(plugin))Switch(plugin.optBoolean("enabled"),{enabled->model.toolMutation("plugin.set",JSONObject(args.toString()).put("pluginId",plugin.getString("id")).put("enabled",enabled)){revision++}},enabled=model.connected&&!model.busy&&model.pendingOperation==null)
+                    if(pluginCanManage(plugin))PocketSwitch(plugin.optBoolean("enabled"),{enabled->model.toolMutation("plugin.set",JSONObject(args.toString()).put("pluginId",plugin.getString("id")).put("enabled",enabled)){revision++}},enabled=model.connected&&!model.busy&&model.pendingOperation==null)
                 }
                 plugin.optJSONObject("interface")?.optString("description")?.takeIf{it.isNotBlank()&&it!="null"}?.let{Text(it,fontSize=12.sp,lineHeight=19.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -232,7 +232,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
         item{Text("由电脑连接器执行。电脑需保持运行，离线期间不补发。",fontSize=12.sp,lineHeight=18.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         if(data.optJSONArray("jobs").objects().isEmpty())item{ToolCard{Text("还没有定时任务",fontSize=16.sp,fontWeight=FontWeight.Medium);Text("设置时间和指令，让电脑按计划开始工作。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}}
         items(data.optJSONArray("jobs").objects(),key={it.optString("id")}){job->Surface(color=MaterialTheme.colorScheme.surfaceContainerLow,shape=RoundedCornerShape(12.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Row(verticalAlignment=Alignment.CenterVertically){Text(job.optString("name"),Modifier.weight(1f),fontWeight=FontWeight.SemiBold);Switch(job.optBoolean("enabled"),{enabled->model.toolMutation("automation.save",JSONObject(job.toString()).put("enabled",enabled)){revision++}},enabled=!model.busy&&model.pendingOperation==null)}
+            Row(verticalAlignment=Alignment.CenterVertically){Text(job.optString("name"),Modifier.weight(1f),fontWeight=FontWeight.SemiBold);PocketSwitch(job.optBoolean("enabled"),{enabled->model.toolMutation("automation.save",JSONObject(job.toString()).put("enabled",enabled)){revision++}},enabled=!model.busy&&model.pendingOperation==null)}
             Text(if(job.optBoolean("enabled"))"下次执行：${remoteTime(job.optLong("nextAt"))}"else"已暂停",fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
             Text(job.optString("prompt"),fontSize=14.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
             val history=job.optJSONArray("history").objects()

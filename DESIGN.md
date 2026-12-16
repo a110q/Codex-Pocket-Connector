@@ -2,29 +2,29 @@
 name: Codex Pocket
 description: 面向电脑连接和手机远程操作的工作界面。连续列表承载内容，局部玻璃标记导航、筛选与输入。
 colors:
-  bg: '#f6f8fc'
+  bg: '#f4f5f8'
   bg-dark: '#10141c'
   paper: '#fff'
   paper-dark: '#1d2430'
-  ink: '#1d2530'
+  ink: '#1d1d1f'
   ink-dark: '#edf2f8'
-  muted: '#535f70'
+  muted: '#505968'
   muted-dark: '#b3c0d2'
-  blue: '#005bbd'
+  blue: '#005cbf'
   blue-dark: '#82b9ff'
-  focus: '#0071e3'
+  focus: '#0874da'
   focus-dark: '#82b9ff'
   on-blue: '#fff'
   on-blue-dark: '#0d2442'
-  line: '#d9e1ec'
+  line: '#263e601c'
   line-dark: '#a0b1cb30'
-  hover: '#eaf1f9'
+  hover: '#ffffff85'
   hover-dark: '#ffffff12'
-  input: '#fff'
+  input: '#ffffff9c'
   input-dark: '#10182480'
-  pale: '#dfeeff8c'
+  pale: '#458de415'
   pale-dark: '#699de022'
-  green: '#246c4f'
+  green: '#166648'
   green-dark: '#95d6b3'
   error: '#a93245'
   error-dark: '#ffb5c3'
@@ -34,21 +34,24 @@ colors:
   error-line-dark: '#915365'
   success-bg: '#e6f2ed'
   success-bg-dark: '#223e32'
-  glass: '#e2edfbad'
+  glass: '#f9fafc66'
   glass-dark: '#20273285'
-  glass-solid: '#ffffffe0'
+  glass-solid: '#ffffffce'
   glass-solid-dark: '#2b3443e6'
-  rim: '#ffffffd6'
+  rim: '#ffffffef'
   rim-dark: '#ffffff38'
-  rim-low: '#ffffff2e'
+  rim-low: '#ffffff5c'
   rim-low-dark: '#ffffff0a'
-  drop: '#33456214'
+  drop: '#22365314'
   drop-dark: '#0000002e'
   blue-hover: '#0065ce'
   blue-hover-dark: '#a6cfff'
-  selected: '#085dd9ed'
-  selected-dark: '#2167d6f2'
-  on-selected: '#fff'
+  selected: '#ffffffd6'
+  selected-dark: '#495669ce'
+  on-selected: '#02458f'
+  on-selected-dark: '#f5f5f7'
+  well: '#18233d0c'
+  well-dark: '#00000032'
   cloud-tile-top: '#2887fa'
   cloud-tile: '#115edb'
   cloud-mode-ink: '#0c5bc5'
@@ -102,13 +105,13 @@ typography:
     fontWeight: 600
 rounded:
   field: 10px
-  text-button: 10px
-  navigation: 10px
-  control: 10px
+  text-button: 24px
+  navigation: 24px
+  control: 24px
   panel: 0px
-  mode-list: 8px
-  mode-highlight: 6px
-  mode-icon: 12px
+  mode-list: 28px
+  mode-highlight: 22px
+  mode-icon: 34%
   sidebar: 0px
 spacing:
   gap-4: 4px
@@ -127,17 +130,17 @@ components:
     textColor: '{colors.on-blue}'
     typography: '{typography.button}'
     rounded: '{rounded.control}'
-    padding: 10px 18px
+    padding: 10px 20px
   button-primary-hover:
     backgroundColor: '{colors.blue-hover}'
   button-secondary:
-    backgroundColor: '{colors.paper}'
+    backgroundColor: '{colors.glass}'
     textColor: '{colors.ink}'
     typography: '{typography.button}'
     rounded: '{rounded.control}'
-    padding: 10px 18px
+    padding: 10px 20px
   button-secondary-hover:
-    backgroundColor: '{colors.hover}'
+    backgroundColor: '{colors.glass-solid}'
   button-text:
     backgroundColor: transparent
     textColor: '{colors.muted}'
@@ -162,13 +165,13 @@ components:
     backgroundColor: '{colors.selected}'
     textColor: '{colors.on-selected}'
   status:
-    backgroundColor: transparent
+    backgroundColor: '{colors.glass}'
     textColor: '{colors.muted}'
     typography: '{typography.compact}'
-    rounded: 0px
-    padding: 0px
+    rounded: 22px
+    padding: 6px 13px
   status-online:
-    backgroundColor: transparent
+    backgroundColor: '{colors.glass}'
     textColor: '{colors.green}'
   card:
     backgroundColor: transparent
@@ -176,7 +179,7 @@ components:
     rounded: '{rounded.panel}'
     padding: 24px 0
   connection-modes:
-    backgroundColor: '{colors.paper}'
+    backgroundColor: '{colors.glass}'
     textColor: '{colors.ink}'
     rounded: '{rounded.mode-list}'
 ---
@@ -187,16 +190,16 @@ components:
 
 **先看清正在操作哪台电脑，再决定下一步。**
 
-电脑连接器 0.9.25.2 / build 79，安卓界面沿用 0.9.25。电脑端首先选择连接方式，再连接 Codex、配对手机。手机端先找到电脑、项目和对话，再阅读、发送或处理待确认事项。页面标题用任务名称，品牌标识只占一行。连接方式按使用条件解释，不做营销式大标题、重复版本号或同等醒目的多张按钮卡。
+电脑连接器与 Android 0.9.26 / build 84。电脑端首先选择连接方式，再连接 Codex、配对手机。手机端先找到电脑、项目和对话，再阅读、发送或处理待确认事项。页面标题用任务名称，品牌标识只占一行。连接方式按使用条件解释，不做营销式大标题、重复版本号或同等醒目的多张按钮卡。
 
 - 保留中文、品牌图标、系统字体和已有的原生组件。用段落间距和细分隔线划分内容，不把每组文字都装进玻璃卡片。
 - 蓝色用于主要动作、焦点和选中项。连接、等待、出错等状态同时提供文字。状态未知不能写成已连接、零条任务或操作成功。
-- 保留 Glisse 作为操作层的局部材质，不模糊文字、聊天记录或表格。平台能力不同，不要求呈现相同的折射。
+- 采用 Liquid Glass 的边缘折射、滑动选中和按压回弹。变化只落在用户正在操作的控件上，文字、聊天记录、代码、表格和二维码保持清晰。平台能力不同，不要求呈现相同的折射。
 - Web 使用 px，Android 使用 dp / sp。本文与当前实现为准；`.impeccable/design.json` 的外观样例、原生数值与截图摘要记录的是旧版，不能用于验收新版。更早历史见 `docs/design-history/0.9.21/`。
 
-参数依据 `connector.html`、`glass-optics.js` 及 Android 的 `DesignSystem.kt`、`LiquidGlass.kt`、`ConnectionScreens.kt`、`WorkspaceScreen.kt`、`ChatComponents.kt`、`MainActivity.kt`。Glisse 固定提交为 `91ea5e93786588b57c952ba28add1a4192caecc0`，MIT 版权及许可保留在 `glass-optics.js` 与 `THIRD_PARTY_NOTICES.md`；Android 为独立原生实现。玻璃实现无新增运行依赖。
+参考 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass/tree/eb79ea775ff7f099145a2731c4468dc756337fbf)。电脑连接器的 `liquid-glass.js` 复用 `physics.ts` 与 `refractionMap.ts`，由 `connector-server.mjs` 本地注入并校验脚本摘要；不加载远程资源。`connector.html` 和 `manager.html` 使用原生界面元素，Android 的 `LiquidGlass.kt` 与 `DesignSystem.kt` 适配 Compose，无需 React。MIT 许可保留在本地脚本、`THIRD_PARTY_NOTICES.md` 及 Android 资源 `assets/liquid-glass-LICENSE.txt`。
 
-本版见 [电脑连接器截图](design/review/0.9.25.2/) 和 [验收记录](docs/verification-0.9.25.2.md)。手机界面见 [0.9.25](docs/verification-0.9.25.md)。历史截图、来源和评审结论只对应当时构建。
+本版见 [双端截图](design/review/0.9.26/) 和 [验收记录](docs/verification-0.9.26.md)。历史截图、来源和评审结论只对应当时构建。
 
 ## Colors
 
@@ -204,7 +207,7 @@ components:
 
 ### Primary
 
-- **操作蓝：** `blue` 用于主按钮和文字操作，`on-blue` 为其前景。当前步骤和辅助页用 `selected` 与 `on-selected` 反白显示。`focus` 标记键盘焦点，输入错误时焦点框改用 `error`。
+- **操作蓝：** `blue` 用于主按钮、当前步骤编号和文字操作，`on-blue` 为其前景。当前步骤在 `well` 轨道上用 `selected` 与 `on-selected` 显示，亮色为白底深蓝字，暗色为灰蓝底白字。`focus` 标记键盘焦点，输入错误时焦点框改用 `error`。
 - **浅蓝强调面：** `pale` 用于提示与步骤标记，不替代玻璃底层材质。
 
 ### 连接方式
@@ -217,7 +220,7 @@ YAML 的 `cloud-`、`lan-`、`selfhost-` 对应 HTML 中各 `data-mode`。`tile-
 
 - **冷银底 / 蓝黑底：** `bg` 承载页面，`paper` 用于较实工作面及降级。
 - **墨色正文 / 冰白正文：** `ink` 承载主要信息，`muted` 承载说明，不降低整块文字透明度来制造玻璃感。
-- **清透玻璃 / 实感玻璃：** `glass` 为侧栏底色，`glass-solid` 用于未选中导航悬停、浮层和聚焦输入。次按钮使用工作面底色与细边。
+- **清透玻璃 / 实感玻璃：** `glass` 用于侧栏、连接列表、状态和次按钮，`glass-solid` 用于悬停、浮层和聚焦输入。
 - **连续亮边 / 弱下沿：** `rim` 与 `rim-low` 形成边缘，`drop` 为阴影颜色；`line` 为分隔及描边，`input` 与 `hover` 保留独立角色。
 
 ### 状态色
@@ -240,19 +243,19 @@ YAML 的 `cloud-`、`lan-`、`selfhost-` 对应 HTML 中各 `data-mode`。`tile-
 
 ## Layout
 
-桌面侧栏宽 224px，贴左边并从顶部吸附；主区最大宽度 936px，内边距 48px 48px 36px。标题和状态共用一行，可换行。连接方式共用一个工作面，行高至少 100px，图标底 46px、图形 26px，行标题 16px、说明 14px。分隔线从文字列开始。自建中继表单在原处展开。
+桌面侧栏宽 248px，贴左边并从顶部吸附；主区最大宽度 936px，内边距 48px 48px 36px。标题和状态共用一行，可换行。连接方式共用一个工作面，行高至少 100px，图标底 46px、图形 26px，行标题 16px、说明 14px。分隔线从文字列开始。自建中继表单在原处展开。
 
 - 不超过 1000px：侧栏 204px，主区内边距 32px 24px。
 - 不超过 820px：顶部三步横排，账号、更新和诊断收入“更多”。退出辅助页回到原步骤；Esc 收起菜单并恢复焦点。
 - 不超过 600px：使用短步骤名，连接行至少 88px，图标底 38px、图形 22px、说明 13px；配对区改为上下排列，长路径、设备信息和动作允许换行。主区留白 16px。宽度不超过 360px 时隐藏步骤序号，保留当前步骤文字。
 
-Android 连接页外边距 20dp / 16dp，连接方式整行点击。工作空间顶栏外边距 12dp / 4dp、最小高度 56dp，按顺序摆放标题、电脑切换、工具、设置。下一行放搜索、新建和更多；筛选条横向外边距 12dp、内边距 3dp。项目和对话连续排列，对话行最小高度 52dp。长标题允许两行后省略，保留时间、状态及管理入口。图标、筛选与发送保留至少 48dp 点击区域。
+Android 连接页外边距 20dp / 16dp，连接方式整行点击。工作空间顶栏外边距 12dp / 4dp、最小高度 56dp，按顺序摆放标题、电脑切换、工具、设置。下一行放搜索、新建和更多；筛选条横向外边距 12dp、内边距 4dp。项目和对话连续排列，对话行最小高度 52dp。长标题允许两行后省略，保留时间、状态及管理入口。图标、筛选与发送保留至少 48dp 点击区域。
 
 聊天顶栏横向外边距 8dp，可用宽度小于 370dp 或字体缩放大于 1.2 时，非输入状态将电脑信息另起一行。聊天配置行在字体缩放大于 1.2 时改为两行。模型与权限面板在字体缩放大于 1.25 时用单列，避免宽度不足时把选项截断。
 
 0.9.22.4 起，键盘弹出时收起聊天中的独立电脑信息行，将模型与权限入口移到顶栏图标，发送和附件入口仍在输入区；电脑管理也可从会话菜单进入。同时存在连接异常和待确认操作时，用一条“连接未就绪 · 操作待确认”提示，点击查看完整原因及恢复动作，不抹去待确认结果。
 
-工作空间在键盘弹出或大字模式下，电脑切换保留为图标。搜索输入期间收起新建和更多的操作行，并在搜索框左侧保留“收起搜索”按钮；收起后原操作行恢复。搜索空态不放装饰图标，纵向留白（12dp），保留原文字大小。字体缩放大于（1.2）时筛选最小高度为（72dp），按标签字数分配宽度，数量放在标签下方保持可见；不缩小字号，空间更窄时仍允许换行。搜索空结果用“换个关键词或筛选试试。”，避免说明过长挤入键盘区域。保留系统状态栏、导航栏及键盘留白。空态和错误态使用真实状态文案。
+工作空间在键盘弹出或大字模式下，电脑切换保留为图标。搜索输入期间收起新建和更多的操作行，并在搜索框左侧保留“收起搜索”按钮；收起后原操作行恢复。搜索空态不放装饰图标，纵向留白（12dp），保留原文字大小。字体缩放大于 1.2 或屏宽小于 356dp 时，单项最小高度 64dp，加上轨道内边距共 72dp，按标签字数分配宽度，数量放在标签下方保持可见；不缩小字号，空间更窄时仍允许换行。搜索空结果用“换个关键词或筛选试试。”，避免说明过长挤入键盘区域。保留系统状态栏、导航栏及键盘留白。空态和错误态使用真实状态文案。
 
 工作空间按 `Scaffold` 已分配的实际边距扣除系统留白，避免键盘和底部导航栏重复占位。对话内搜索在键盘展开时，将顶栏、标题区和搜索框的上下内边距收至 4dp。按 320 × 640dp、1.5 倍字号和中文键盘复核：两种搜索的空结果标题及下一步提示都应完整可见，多行输入时仍能点发送。
 
@@ -262,43 +265,43 @@ Android 连接页外边距 20dp / 16dp，连接方式整行点击。工作空间
 
 ### Web 玻璃
 
-侧栏模糊 24px。选中的步骤和当前辅助页按钮模糊 16px、饱和度 1.12；弹窗模糊 32px、遮罩 6px。连接列表、状态文字、图标和表单段落不叠加玻璃。
+桌面侧栏模糊 24px、连接方式列表 22px，状态与图标使用半透明色和内侧亮边。三步导航的选中底片单独模糊 7px，按钮文字和焦点框绘制在其上方。弹窗模糊 32px、遮罩 6px。
 
-SVG 折射仅用于选中的 `.nav` 和 `.text-button`，要求 Chromium、模块存在、控件可见且未启用减少动态 / 透明度、强对比或强制颜色。WKWebView / Safari 保留 CSS 磨砂。
+仅在 Chromium 的三步导航底片上使用 SVG 位移图，按选项尺寸生成并复用。圆角轮廓内的位移随边缘比例的八次方增强，强度为 0.053，中心接近无位移。WKWebView / Safari 保留 CSS 磨砂和滑动。辅助页使用静态选中样式。
 
-镜片采用源码参数：强度（1.35）、色散（0.3）、相对深度（0.25）、深度上限（28）、初始更新量（0.65）；其余选项见 `connector.html`。尺寸、状态、主题、字体就绪等事件合并安排适配，页面隐藏时不安排新帧；没有持续运行的光学动画循环。
+首帧和尺寸变化时直接写入选中项的位置、宽高，再启用独立底片，防止原生窗口尚未可见时出现空白。切换步骤时，位置以弹簧参数 ω=25、ζ=0.82 跟随当前按钮；按压使用上游 PRESS（ω=16、ζ=0.6）。静止或隐藏时不持续绘制。
 
-Web 减少动态时取消 CSS 动画、过渡与位移并停用镜片；减少透明度或提高对比时使用较实底色、移除滤镜；不支持 backdrop-filter 时使用较实底色；强制颜色模式使用系统色与可见边框。光学初始化失败时释放镜片，保留 CSS 材质。
+Web 减少动态时使用静态选中样式，取消过渡和按压动画；减少透明度或提高对比时使用实色、移除模糊；强制颜色模式使用系统色与可见边框。无脚本、组件不支持或位移图不可用时，仍通过样式和编号保留选中提示。
 
 ### Android 玻璃
 
-`PocketBackdrop` 只将绘制的纯色背景记录到共享 `GraphicsLayer`，`pocketGlass` 按窗口坐标采样。列表、正文和控件没有进入这份采样，因此不是任意页面内容的完整 backdrop。绘制顺序为裁切、背景采样、色层、内容和亮边，不模糊自身文字。
+`PocketBackdrop` 只将绘制的冷银或石墨渐变背景记录到共享 `GraphicsLayer`，`pocketGlass` 按窗口坐标采样。列表、正文和控件没有进入这份采样，因此不是任意页面内容的完整 backdrop。绘制顺序为裁切、背景采样、色层、内容和亮边，不模糊自身文字。
 
-- **API 33+：** 模糊与 `RuntimeShader` 串联，产生圆角边缘的采样偏移。
+- **API 33+：** 模糊后串联 `RuntimeShader`，以与桌面相同的圆角距离、八次方衰减及 0.053 强度偏移背景采样。
 - **API 31 / 32：** 使用 `BlurEffect`，保留磨砂与亮边。
 - **API 29 / 30：** 无上述 RenderEffect，保留共享背景、半透明色层与亮边。
 
-基础模糊（22dp）；普通玻璃亮 / 暗色层透明度（0.55 / 0.64），`strong` 为（0.86 / 0.88）；亮边宽（0.8dp）、内缩（0.65dp）。Android `surfaceTint` 为透明，不推测 Material 默认阴影或弹窗效果。源码未显示与 Web 相同的减少透明度 / 强对比偏好分支，不作为原生已实现能力。
+基础模糊（8dp）；普通玻璃亮 / 暗色层透明度（0.52 / 0.63），`strong` 为（0.86 / 0.90）；亮边宽（0.8dp）、内缩（0.65dp）。Android `surfaceTint` 为透明，不推测 Material 默认阴影或弹窗效果。源码未显示与 Web 相同的减少透明度 / 强对比偏好分支，不作为原生已实现能力。
 
 ### 投影与动作
 
-Web 投影主要用于选中的导航、主按钮、二维码与浮层。Web 状态过渡（0.2s）、按压缩放（0.98）；连接行不缩放，底色过渡 0.16s，按下增加内描边，箭头悬停右移 3px。自建中继展开后箭头向下。Android 筛选选中底色使用 `spring(stiffness=500f)`，不填写未显式设置的阻尼、时长或全局按压缩放。
+Web 主次按钮、连接方式图标在按压时放大 2.5%，松开后按弹簧轨迹回到原位。连接行的点击区域不动，悬停箭头右移 3px，自建中继展开时箭头向下。Android 的 `liquidPress` 使用阻尼比 0.6、刚度 256，通过绘制层缩放，保持布局和点击范围。点击、拖动和回弹不延后业务操作。
 
 **The Capability Rule.** 折射只描述源码实际启用的对象与运行条件；共享背景采样不能写成完整内容 backdrop，也不能承诺所有平台效果相同。
 
 ## Shapes
 
-Web 输入、文字按钮、步骤导航、主次按钮统一使用 10px 圆角。侧栏和内容段落贴边，步骤编号为圆形，二维码白底容器圆角 12px，更新弹窗 18px。键盘焦点外框 2px、外移 3px，连接行焦点框内移以免被相邻行遮挡。
+Web 输入与证书文本框使用 10px 圆角，文字按钮、步骤和主次按钮使用 24px。步骤编号为圆形，二维码保留白底，更新弹窗 18px。键盘焦点外框 2px、外移 3px，连接行焦点框内移以免被相邻行遮挡。
 
-连接列表外框圆角 8px，图标底圆角 12px。高亮圆角 6px，四周内缩 6px，不贴外框、不盖分隔线，整行仍能点击。宽度不超过 600px 时，图标底圆角 10px，高亮内缩 4px。
+连接列表外框圆角 28px，图标底圆角为边长的 34%。高亮圆角 22px，四周内缩 6px，不贴外框、不盖分隔线，整行仍能点击。宽度不超过 600px 时，高亮内缩 4px。
 
-Android 主题圆角依次为 6dp、10dp、12dp、18dp、22dp。连接面板、搜索和筛选选中项 12dp，工作空间和聊天顶栏 18dp，筛选外框 16dp，聊天输入容器 28dp。用户消息上方两角与左下角 16dp、右下角 6dp；宽度不超过可用宽度的 90% 和 560dp。聊天输入聚焦改用 2dp 主色描边。
+Android 主题圆角依次为 8dp、14dp、18dp、24dp、28dp。连接方式面板、工作空间和聊天顶栏 26dp，筛选和主题选择以高度的一半作圆角；聊天输入容器 28dp。用户消息上方两角与左下角 22dp、右下角 8dp；宽度不超过可用宽度的 90% 和 560dp。
 
 ## Components
 
 ### 按钮
 
-Web 主按钮蓝底，次按钮使用工作面底色与细边，最小高度 46px。保留悬停、焦点、按压和禁用样式，禁用透明度 0.45，步骤导航禁用透明度 0.68，仍能读清下一步。主按钮悬停改变颜色与投影，次按钮用 hover 底色；侧栏文字按钮默认透明，当前页用蓝底白字。
+Web 主按钮蓝底，次按钮为玻璃底配内侧亮边，最小高度 46px。保留悬停、焦点、按压和禁用样式，禁用透明度 0.45，步骤导航禁用透明度 0.68。侧栏文字按钮默认透明，辅助页与步骤使用相同的选中配色。
 
 Android `PocketAction` 是 48dp 原生图标按钮，保留中文操作名与禁用语义。0.9.25.6 起，聊天页将电脑连接状态与任务进度分开显示。正常轮询显示「定时更新」；有运行、等待、排队、停止等明确状态时优先显示任务状态。读取失败时才显示重试提示，离线时标明上次状态。
 
@@ -308,7 +311,7 @@ Android `PocketAction` 是 48dp 原生图标按钮，保留中文操作名与禁
 
 ### 标签与筛选
 
-Web 连接状态使用圆点和文字，在线时用成功色，不再套胶囊。Android 为“全部 / 运行中 / 待我处理”三段筛选，选中底色为 `surface` 的（0.92）透明度，携带选中语义与数量，并与横向分页联动。工作空间与任务动态使用同一项目／对话名称匹配规则，去除搜索词首尾空格；筛选及项目数量按匹配结果计算。项目归属按电脑与项目 ID 判断，同名项目不跨电脑混合；不将名称搜索称为聊天正文全文搜索。
+Web 连接状态在独立的玻璃底上同时显示圆点和文字。Android 的“全部 / 运行中 / 待我处理”与外观选择共用 `liquidSelection`。选中底片按实际各项宽度和阅读方向插值，筛选直接读取分页位置；拖动、回弹和点击都不另存选中索引，保留数量和选中语义。工作空间与任务动态使用同一项目／对话名称匹配规则，去除搜索词首尾空格；筛选及项目数量按匹配结果计算。项目归属按电脑与项目 ID 判断，同名项目不跨电脑混合；不将名称搜索称为聊天正文全文搜索。
 
 ### 卡片与容器
 
@@ -316,7 +319,7 @@ Web 内容段落用上下分隔线和纵向 24px 留白，窄屏为 16px。Andro
 
 ### 输入与字段
 
-Web 输入框保留输入底色和细线，聚焦切换较实玻璃与蓝边，键盘焦点外框仍可见。Android 工作空间搜索圆角（12dp）、最小高度（52dp），普通 / 聚焦底色透明度（0.65 / 0.80）；聊天输入使用 `strong` 玻璃，保留附件、草稿、发送与停止的真实状态。错误通过实际文案与状态色呈现。中继地址和证书错误保留在该表单中；本机服务不可达和保存后的连接故障使用全局错误。证书文件由中文按钮打开真实原生选择器，文件名通过文本节点呈现；取消选择不改变已读入内容。
+Web 输入框保留输入底色和细线，聚焦切换较实玻璃与蓝边，键盘焦点外框仍可见。Android 工作空间搜索入口圆角 24dp，展开后的输入圆角 18dp、最小高度（52dp），普通 / 聚焦底色透明度（0.65 / 0.80）；聊天输入使用 `strong` 玻璃，单行提示与 48dp 发送按钮垂直居中，保留附件、草稿、发送与停止的真实状态。错误通过实际文案与状态色呈现。中继地址和证书错误保留在该表单中；本机服务不可达和保存后的连接故障使用全局错误。证书文件由中文按钮打开真实原生选择器，文件名通过文本节点呈现；取消选择不改变已读入内容。
 
 ### 操作结果与风险提示
 
@@ -354,7 +357,7 @@ Web 输入框保留输入底色和细线，聚焦切换较实玻璃与蓝边，�
 - **Do** 使用对应平台和明暗主题的颜色角色，并保留中文、Codex Pocket 名称与品牌图标。
 - **Do** 让导航、搜索、筛选和输入承担玻璃质感，保持长篇正文清楚、二维码白底。
 - **Do** 保留 Web 的键盘焦点、禁用状态以及减少动态、减少透明度和强对比处理。
-- **Do** 按实际浏览器与 Android API 分级核对效果，并保留 Glisse 的来源和 MIT 许可。
+- **Do** 按实际浏览器与 Android API 分级核对效果，并保留 bilalgursen/liquid-glass 的来源和 MIT 许可。
 
 ### Don't:
 

@@ -44,15 +44,15 @@
 
 ## 下载安装
 
-**Android、Windows、macOS 统一为 0.9.25.6（构建号 83）。请同时升级手机和电脑连接器。** Mac 上已打开的 Codex 可以保持运行。电脑停止任务后，手机会在原聊天页保留回复，显示「任务已停止」和电脑提供的用时。黑色 ▶ 可直接继续原对话。
+**Android、Windows、macOS 统一为 0.9.26（构建号 84）。建议手机和电脑连接器一起升级。** 本版更新连接页、工作空间、聊天和设置，加入跟随滑动的筛选效果，调整深色模式、小屏和大字号布局。[界面预览与实测](docs/verification-0.9.26.md)。
 
-若 ▶ 置灰，请按聊天页提示操作。电脑独占对话时，可能要在电脑原对话中启动已排队的消息，无需重发。详见[发送与确认步骤](docs/USER_GUIDE.md#电脑在线但原对话无法发送)、[停止与继续验收](docs/verification-0.9.25.6.md)和[下载校验值](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.6/SHA256SUMS.txt)。
+Mac 上已打开的 Codex 可以保持运行。任务停止后，黑色 ▶ 可直接继续；若按钮置灰，请按提示在电脑原对话中继续或启动排队消息，无需重发。详见[发送与确认步骤](docs/USER_GUIDE.md#电脑在线但原对话无法发送)和[下载校验值](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.26/SHA256SUMS.txt)。
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.6/Codex-Pocket-0.9.25.6.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.6/Codex-Pocket-Connector-0.9.25.6-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.6/Codex-Pocket-Connector-0.9.25.6-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.25.6/Codex-Pocket-Connector-0.9.25.6-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.26/Codex-Pocket-0.9.26.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.26/Codex-Pocket-Connector-0.9.26-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.26/Codex-Pocket-Connector-0.9.26-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.26/Codex-Pocket-Connector-0.9.26-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 

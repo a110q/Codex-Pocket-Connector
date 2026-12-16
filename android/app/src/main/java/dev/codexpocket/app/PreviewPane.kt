@@ -57,7 +57,7 @@ import org.json.JSONObject
     var menu by remember{mutableStateOf(false)}
     Surface(modifier.padding(horizontal=10.dp,vertical=7.dp),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
         Column {
-            Row(Modifier.fillMaxWidth().padding(start=14.dp,end=2.dp).heightIn(min=54.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().pocketGlass(18.dp).padding(start=14.dp,end=2.dp).heightIn(min=54.dp),verticalAlignment=Alignment.CenterVertically){
                 CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon(when(kind){"browser"->"网页";"image"->"图片";else->"文件"},Modifier.size(20.dp))}
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)){

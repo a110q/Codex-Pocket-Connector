@@ -841,6 +841,9 @@ class UiRedesignTest {
     @Test fun longModelAndMultilineInputKeepSendReachableWithKeyboard(){
         peer.settings.put("model","gpt-6.1-sol-a-very-long-model-name-for-layout")
         chat();compose.onNodeWithContentDescription("打开模型与权限设置面板").assertIsDisplayed()
+        val hint=compose.onNodeWithText("发送消息，或补充任务要求…",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+        val send=compose.onNodeWithContentDescription("发送").fetchSemanticsNode().boundsInRoot
+        if(hint.height<send.height*.75f)Assert.assertEquals("单行提示和发送按钮垂直对齐",send.center.y,hint.center.y,2f)
         compose.onNodeWithContentDescription("聊天输入框").performClick().performTextInput("第一行指令\n第二行补充\n第三行条件\n第四行说明\n第五行结果\n第六行仍可编辑")
         compose.onNodeWithContentDescription("发送").assertIsDisplayed().assertIsEnabled()
         shot("10-multiline-keyboard")

@@ -79,7 +79,7 @@ import org.json.JSONObject
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=16.dp,bottom=16.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                Button(onClick={if(changed)model.updateSettings(modelId?.takeIf{it!=original.optString("model")},effort?.takeIf{it!=original.optString("reasoningEffort")},permission?.takeIf{it!=original.optString("permissionMode")});onDismiss()},enabled=!model.busy&&model.connected&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text(if(changed)"保存设置"else"完成设置",fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
+                PocketPrimaryButton(onClick={if(changed)model.updateSettings(modelId?.takeIf{it!=original.optString("model")},effort?.takeIf{it!=original.optString("reasoningEffort")},permission?.takeIf{it!=original.optString("permissionMode")});onDismiss()},enabled=!model.busy&&model.connected&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(if(changed)"保存设置"else"完成设置",fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
             }
         }
     }

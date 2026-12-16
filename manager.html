@@ -11,6 +11,14 @@ button{color:var(--on-blue);background:var(--blue);padding:10px 16px;min-height:
 button.secondary{background:var(--paper);color:var(--ink);border-color:var(--line)}button:hover:not(:disabled),button:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 textarea{display:block;width:100%;height:84px;font:13px/1.6 monospace;resize:vertical;border:1px solid var(--line);background:var(--paper);border-radius:10px;padding:12px;margin:12px 0}
 #error,#action-error,#reset{color:var(--error)}#pending{border-color:var(--blue)}#expires{display:block}
+body{min-height:100vh;background:linear-gradient(134deg,#ccdfef,#f3f7fb 46%,#e1e6f1) fixed}
+.card:first-of-type{border:0}h1{margin-bottom:16px}.tag{padding:4px 12px;background:#ffffff73;border-radius:20px}
+button{border-radius:24px;font-weight:600;box-shadow:inset 0 1px 1px #ffffff52,0 4px 10px #22365315}
+button.secondary,textarea{background:#ffffffad;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+textarea,img{border-radius:18px}img{box-shadow:0 6px 18px #22365314}
+@media(prefers-color-scheme:dark){body{background:linear-gradient(134deg,#26374c,#17181c 60%,#212330) fixed}button.secondary,textarea,.tag{background:#ffffff12}}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){body{background:var(--bg)}button.secondary,textarea,.tag{background:var(--paper);backdrop-filter:none;-webkit-backdrop-filter:none}}
+@media(prefers-reduced-motion:no-preference){button{transition:transform .18s}button:active:enabled{transform:scale(1.025)}}
 @media(max-width:640px){.grid{grid-template-columns:minmax(0,1fr);gap:4px}main{margin:16px auto;padding:0 16px}h1{font-size:22px}}
 </style><main><div class="brand">Codex Pocket</div><h1>配对手机</h1><div id="error" role="alert"></div><div id="action-error" role="alert"></div><div class="card"><b id="name">正在读取电脑状态…</b><div id="status"></div></div><div class="card" id="pending" hidden><b id="pendingName"></b><p id="fingerprint"></p><button id="approve">允许这台手机连接</button> <button id="decline" class="secondary">拒绝</button></div><div class="card grid"><div><img id="qr" hidden alt="手机配对二维码"><small id="expires"></small></div><div id="instructions" hidden><h2>在 Android 手机上扫码</h2><ol><li>安装 Codex Pocket APK。</li><li>打开 App，点击“扫码连接”。</li><li>扫描配对二维码，再在电脑上允许连接。</li></ol><p>也可以将下面的配对内容粘贴到 App。</p><textarea id="link" readonly aria-label="配对内容"></textarea><button id="copy" disabled class="secondary">复制配对内容</button></div></div><div class="card"><b>管理设备</b><p>重新生成配对码会撤销旧手机的访问权限。</p><button id="reset" class="secondary" disabled>撤销手机并生成新配对码</button></div><small>电脑需要保持开机、联网，且桌面 Codex 正在运行。配对信息包含连接密钥，请只交给你自己的手机。</small></main>
 <script>

@@ -3,6 +3,7 @@ package dev.codexpocket.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
@@ -53,20 +55,20 @@ object PocketPalette {
         primary=Color(0xFF82B9FF),onPrimary=Color(0xFF172C50),primaryContainer=Color(0xFF2B3D58),onPrimaryContainer=Color(0xFFDFE9FB),
         secondary=Color(0xFF82B9FF),onSecondary=Color(0xFF172C50),secondaryContainer=Color(0xFF2A3549),onSecondaryContainer=Color(0xFFDFE9FB),
         tertiary=Color(0xFFD8B270),tertiaryContainer=Color(0xFF3B3020),onTertiaryContainer=Color(0xFFEBD3A5),
-        background=Color(0xFF10141C),onBackground=Color(0xFFF1F4F9),surface=Color(0xFF1D2430),onSurface=Color(0xFFF1F4F9),
+        background=Color(0xFF17181C),onBackground=Color(0xFFF5F5F7),surface=Color(0xFF2A2C31),onSurface=Color(0xFFF5F5F7),
         surfaceVariant=Color(0xFF293346),onSurfaceVariant=Color(0xFFAAB2C2),outline=Color(0xFF8895AB),outlineVariant=Color(0xFF39465A),
         surfaceContainerLowest=Color(0xFF10141C),surfaceContainerLow=Color(0xFF1D2430),surfaceContainer=Color(0xFF242B3A),surfaceContainerHigh=Color(0xFF293346),surfaceContainerHighest=Color(0xFF39465A),
         error=Color(0xFFFFB4AC),errorContainer=Color(0xFF402522),onErrorContainer=Color(0xFFFFDAD4),surfaceTint=Color.Transparent
     )else lightColorScheme(
-        primary=Color(0xFF005BBD),onPrimary=Color.White,primaryContainer=Color(0xFFEDF3FF),onPrimaryContainer=Color(0xFF27478C),
+        primary=Color(0xFF005CBF),onPrimary=Color.White,primaryContainer=Color(0xFFDCEBFE),onPrimaryContainer=Color(0xFF153B68),
         secondary=Color(0xFF005BBD),onSecondary=Color.White,secondaryContainer=Color(0xFFEEF3FC),onSecondaryContainer=Color(0xFF005BBD),
         tertiary=Color(0xFF896320),tertiaryContainer=Color(0xFFFCF3E1),onTertiaryContainer=Color(0xFF725315),
-        background=Color(0xFFF0F3F8),onBackground=Color(0xFF1D2533),surface=Color.White,onSurface=Color(0xFF1D2533),
+        background=Color(0xFFF4F5F8),onBackground=Color(0xFF1D1D1F),surface=Color.White,onSurface=Color(0xFF1D1D1F),
         surfaceVariant=Color(0xFFE8EEF5),onSurfaceVariant=Color(0xFF535F70),outline=Color(0xFF758298),outlineVariant=Color(0xFFD9E1EC),
         surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF0F3F8),surfaceContainer=Color(0xFFE8EEF5),surfaceContainerHigh=Color(0xFFE7EDF6),surfaceContainerHighest=Color(0xFFD9E1EC),
         error=Color(0xFFAD3E4C),errorContainer=Color(0xFFFFF1F1),onErrorContainer=Color(0xFF903442),surfaceTint=Color.Transparent
     )
-    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(18.dp),extraLarge=RoundedCornerShape(22.dp)),typography=Typography(
+    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(8.dp),small=RoundedCornerShape(14.dp),medium=RoundedCornerShape(18.dp),large=RoundedCornerShape(24.dp),extraLarge=RoundedCornerShape(28.dp)),typography=Typography(
         bodyLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=15.sp,lineHeight=24.sp),
         bodyMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,lineHeight=22.sp),
         bodySmall=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=12.sp,lineHeight=18.sp),
@@ -135,15 +137,34 @@ object PocketPalette {
 }
 
 @Composable fun PocketAction(kind:String,label:String=kind,enabled:Boolean=true,onClick:()->Unit){
-    IconButton(onClick=onClick,enabled=enabled,modifier=Modifier.size(48.dp).semantics{contentDescription=label}){PocketIcon(kind)}
+    val touch=remember{MutableInteractionSource()}
+    IconButton(onClick=onClick,enabled=enabled,interactionSource=touch,modifier=Modifier.size(48.dp).liquidPress(touch).semantics{contentDescription=label}){PocketIcon(kind)}
+}
+
+@Composable internal fun PocketPrimaryButton(onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable RowScope.()->Unit){
+    val touch=remember{MutableInteractionSource()}
+    Button(onClick=onClick,modifier=modifier.heightIn(min=48.dp).liquidPress(touch),enabled=enabled,
+        interactionSource=touch,shape=RoundedCornerShape(50),elevation=ButtonDefaults.buttonElevation(3.dp,1.dp),
+        border=androidx.compose.foundation.BorderStroke(1.dp,Brush.verticalGradient(listOf(Color.White.copy(alpha=.50f),Color.Transparent))),content=content)
+}
+
+@Composable internal fun PocketSwitch(checked:Boolean,onCheckedChange:(Boolean)->Unit,enabled:Boolean=true){
+    val source=remember{MutableInteractionSource()}
+    val c=MaterialTheme.colorScheme
+    Switch(checked,onCheckedChange,enabled=enabled,interactionSource=source,
+        modifier=Modifier.liquidPress(source).heightIn(min=48.dp),
+        colors=SwitchDefaults.colors(checkedThumbColor=Color.White,checkedTrackColor=Color(0xFF086BC9),
+            uncheckedTrackColor=c.surfaceContainerHighest,uncheckedThumbColor=c.onSurfaceVariant,uncheckedBorderColor=c.outlineVariant))
 }
 
 @Composable internal fun PocketSection(title:String){
-    Text(title,Modifier.fillMaxWidth().padding(top=12.dp,bottom=4.dp),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(title,Modifier.fillMaxWidth().padding(start=4.dp,top=14.dp,bottom=4.dp),style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurface)
 }
 
 @Composable internal fun PocketSearchField(value:String,label:String,modifier:Modifier=Modifier,onChange:(String)->Unit){
-    OutlinedTextField(value,onChange,modifier.fillMaxWidth(),singleLine=true,shape=MaterialTheme.shapes.medium,
+    val colors=MaterialTheme.colorScheme
+    OutlinedTextField(value,onChange,modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(28.dp),
+        colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=colors.surface.copy(alpha=.6f),focusedContainerColor=colors.surface,unfocusedBorderColor=colors.outlineVariant),
         label={Text(label,style=MaterialTheme.typography.bodyMedium)},leadingIcon={PocketIcon("搜索",Modifier.size(20.dp))},
         trailingIcon=if(value.isEmpty())null else {{PocketAction("关闭","清空搜索"){onChange("")}}})
 }
@@ -154,8 +175,9 @@ object PocketPalette {
 
 
 @Composable internal fun PocketIconTile(kind:String,modifier:Modifier=Modifier,tint:Color=MaterialTheme.colorScheme.primary,filled:Boolean=false){
-    Surface(modifier.size(42.dp),shape=RoundedCornerShape(10.dp),color=if(filled)tint else tint.copy(alpha=.09f),contentColor=if(filled)MaterialTheme.colorScheme.onPrimary else tint){
-        Box(contentAlignment=Alignment.Center){PocketIcon(kind,Modifier.size(22.dp))}
+    Surface(modifier.size(42.dp),shape=RoundedCornerShape(14.dp),color=if(filled)tint else tint.copy(alpha=.10f),contentColor=if(filled)Color.White else tint){
+        val gleam=Brush.linearGradient(listOf(Color.White.copy(alpha=if(filled).22f else .10f),Color.Transparent))
+        Box(Modifier.background(gleam),contentAlignment=Alignment.Center){PocketIcon(kind,Modifier.size(22.dp))}
     }
 }
 

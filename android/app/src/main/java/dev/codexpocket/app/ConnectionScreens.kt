@@ -1,6 +1,7 @@
 package dev.codexpocket.app
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,12 +25,12 @@ import androidx.compose.ui.unit.sp
             onBack?.let{PocketAction("关闭","返回工作空间",onClick=it)}
         }
         Text("选择连接方式",style=MaterialTheme.typography.titleLarge)
-        Surface(shape=MaterialTheme.shapes.medium,color=colors.surface){
+        PocketGlassPanel(Modifier.fillMaxWidth(),radius=26.dp){
             Column{
                 ConnectionModeCard("公网连接","跨网络使用，需登录已批准的账号。","网页",onCloud)
-                HorizontalDivider(Modifier.padding(start=50.dp),color=colors.outlineVariant)
+                HorizontalDivider(Modifier.padding(start=68.dp,end=16.dp),color=colors.outlineVariant)
                 ConnectionModeCard("局域网直连","手机和电脑在同一网络，无需账号审批。","局域网",onLan)
-                HorizontalDivider(Modifier.padding(start=50.dp),color=colors.outlineVariant)
+                HorizontalDivider(Modifier.padding(start=68.dp,end=16.dp),color=colors.outlineVariant)
                 ConnectionModeCard("自建中继","电脑配置中继，手机扫码加入。","中继",onSelfHost)
             }
         }
@@ -43,20 +44,22 @@ import androidx.compose.ui.unit.sp
 
 @Composable private fun ConnectionModeCard(title:String,description:String,icon:String,onClick:()->Unit){
     val colors=MaterialTheme.colorScheme
-    Surface(onClick=onClick,modifier=Modifier.fillMaxWidth(),color=Color.Transparent){
-        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.Top){
-            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant){PocketIcon(icon,Modifier.padding(top=2.dp).size(22.dp))}
+    val tint=when(icon){"网页"->Color(0xFF1160D7);"局域网"->Color(0xFF007E72);else->Color(0xFFCA510E)}
+    val touch=remember{MutableInteractionSource()}
+    Surface(onClick=onClick,interactionSource=touch,modifier=Modifier.fillMaxWidth(),color=Color.Transparent,contentColor=colors.onSurface){
+        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=18.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+            PocketIconTile(icon,Modifier.liquidPress(touch),tint,filled=true)
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(title,style=MaterialTheme.typography.titleMedium)
                 Text(description,style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
             }
-            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant){PocketIcon("展开",Modifier.padding(top=2.dp).size(18.dp))}
+            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant){PocketIcon("展开",Modifier.size(18.dp))}
         }
     }
 }
 
 @Composable fun ConnectionSetupHeader(title:String,onBack:()->Unit){
-    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(start=8.dp,end=20.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(26.dp).heightIn(min=56.dp).padding(start=4.dp,end=20.dp),verticalAlignment=Alignment.CenterVertically){
         PocketAction("返回","返回选择连接方式",onClick=onBack)
         Text(title,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
     }
@@ -95,7 +98,7 @@ import androidx.compose.ui.unit.sp
             }
         }
         Column(Modifier.padding(start=24.dp,end=24.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Button(onClick=onScan,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=MaterialTheme.shapes.medium){
+            PocketPrimaryButton(onClick=onScan,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){
                 PocketIcon("扫码",Modifier.size(22.dp));Spacer(Modifier.width(10.dp));Text(if(local)"扫码连接电脑"else"扫码配置服务",fontSize=16.sp,fontWeight=FontWeight.SemiBold)
             }
             if(!local&&currentService!=null&&onUseCurrent!=null)OutlinedButton(onClick=onUseCurrent,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=MaterialTheme.shapes.medium){Text("使用已配对电脑")}
