@@ -9,7 +9,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -69,12 +71,13 @@ import java.time.format.DateTimeFormatter
     }
 }
 
-internal fun threadTime(thread:JSONObject):String{
+internal fun threadTime(thread:JSONObject,completedAt:Long?=null):String{
     val raw=thread.optString("updatedAt").ifBlank{thread.optString("recencyAt")}
     return try{
-        val instant=raw.toLongOrNull()?.let{Instant.ofEpochMilli(if(it<100000000000L)it*1000 else it)}?:Instant.parse(raw)
+        val instant=Instant.ofEpochMilli(completedAt?:threadTimestamp(raw)?:return "")
         val date=instant.atZone(ZoneId.systemDefault());val today=LocalDate.now()
-        when(date.toLocalDate()){today->date.format(DateTimeFormatter.ofPattern("HH:mm"));today.minusDays(1)->"昨天";else->date.format(DateTimeFormatter.ofPattern("M月d日"))}
+        val time=date.format(DateTimeFormatter.ofPattern("HH:mm"))
+        when(date.toLocalDate()){today->time;today.minusDays(1)->if(completedAt!=null)"昨天 $time" else "昨天";else->date.format(DateTimeFormatter.ofPattern("M月d日"))}
     }catch(_:Exception){""}
 }
 
@@ -87,13 +90,7 @@ internal fun threadBelongsToProject(thread:JSONObject,project:JSONObject):Boolea
 }
 
 private enum class WorkspaceFilter(val label:String){
-    ALL("全部"),RUNNING("运行中"),PENDING("待我处理");
-
-    fun matches(activity:ThreadActivity)=when(this){
-        ALL->true
-        RUNNING->activity==ThreadActivity.RUNNING
-        PENDING->activity.needsUserAction
-    }
+    ALL("全部"),RUNNING("运行中"),PENDING("待我处理"),COMPLETED("刚完成")
 }
 
 internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,query:String):Boolean {
@@ -103,21 +100,44 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
     }
 }
 
-@Composable fun ThreadList(model:PocketModel,onNew:()->Unit,onProjectNew:(String)->Unit,activeOnly:Boolean=false,onCreate:()->Unit={},onOpenPending:(JSONObject)->Unit={model.openThread(it)}){
+// Archive has one fewer page. Replace the pager and its lazy item provider together,
+// so a pending measurement of page four never indexes the three archive filters.
+@Composable fun ThreadList(model:PocketModel,onNew:()->Unit,onProjectNew:(String)->Unit,activeOnly:Boolean=false,onCreate:()->Unit={},onOpenPending:(JSONObject)->Unit={model.openThread(it)})=key(model.showArchived){
     val search=if(activeOnly)model.taskSearch else model.projectSearch
     val query=search.trim()
     val focus=LocalFocusManager.current
     fun updateSearch(v:String){if(activeOnly)model.taskSearch=v else model.projectSearch=v}
     var searching by rememberSaveable(activeOnly){mutableStateOf(search.isNotBlank())}
-    val pager=key(model.showArchived){rememberPagerState(pageCount={WorkspaceFilter.entries.size})}
+    val filters=remember{WorkspaceFilter.entries.filterNot{model.showArchived && it==WorkspaceFilter.COMPLETED}}
+    val pager=rememberPagerState(pageCount={filters.size})
     val pagerScope=rememberCoroutineScope()
-    val filter=WorkspaceFilter.entries[pager.currentPage]
+    val filter=filters[pager.currentPage]
     var menu by remember{mutableStateOf(false)}
     val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val compactSearch=keyboardOpen&&searching
-    val largeText=LocalDensity.current.fontScale>1.2f || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp<356
+    val width=LocalConfiguration.current.screenWidthDp
+    val fontScale=LocalDensity.current.fontScale
+    val largeText=fontScale>1.2f || width<356
     fun closeSearch(){focus.clearFocus();searching=false;updateSearch("")}
-    val allThreads=model.threads.filter{it.optBoolean("archived")==model.showArchived}.filter{!activeOnly||threadActivity(it).actionable}
+    var now by remember(model.threads){mutableLongStateOf(System.currentTimeMillis())}
+    val available=model.threads.filter{it.optBoolean("archived")==model.showArchived}
+    val allThreads=if(activeOnly)available.filter{threadActivity(it).actionable} else available
+    val completed=remember(model.threads,now,model.showArchived){
+        available.mapNotNull{thread->thread.recentCompletionAt(now)?.let{thread to it}}
+            .sortedByDescending{it.second}.toMap()
+    }
+    // Age out the oldest result even when no further socket updates arrive.
+    LaunchedEffect(model.threads,completed){
+        val oldest=completed.values.lastOrNull()?:return@LaunchedEffect
+        delay(oldest+COMPLETION_WINDOW_MS-System.currentTimeMillis())
+        now=System.currentTimeMillis()
+    }
+    fun rows(option:WorkspaceFilter)=when(option){
+        WorkspaceFilter.ALL->allThreads
+        WorkspaceFilter.RUNNING->allThreads.filter{threadActivity(it)==ThreadActivity.RUNNING}
+        WorkspaceFilter.PENDING->allThreads.filter{threadActivity(it).needsUserAction}
+        WorkspaceFilter.COMPLETED->completed.keys.toList()
+    }
     fun matches(t:JSONObject)=matchesWorkspaceSearch(t,model.projects,query)
     Column(Modifier.fillMaxSize()){
         if(!compactSearch)Row(Modifier.fillMaxWidth().padding(start=12.dp,end=8.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
@@ -142,14 +162,15 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                 }
             }
         }
-        val weights=remember(largeText){WorkspaceFilter.entries.map{if(largeText)it.label.length.toFloat().coerceAtLeast(2.4f) else if(it==WorkspaceFilter.PENDING)1.25f else 1f}}
+        val stackCounts=largeText || (filters.size==4 && (fontScale>1.05f || width<380 || available.size>=100))
+        val weights=remember(filters){filters.map{it.label.length.toFloat().coerceAtLeast(2.4f)}}
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)
             .liquidSelection(weights){pager.currentPage+pager.currentPageOffsetFraction}.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
-            WorkspaceFilter.entries.forEach{option->
-                val count=allThreads.count{option.matches(threadActivity(it))&&matches(it)}
+            filters.forEachIndexed{index,option->
+                val count=rows(option).count(::matches)
                 val countLabel=if(option!=WorkspaceFilter.ALL&&count==0&&!model.runtimeStatusAvailable)"—"else"$count"
-                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(option.ordinal)}},color=Color.Transparent,contentColor=if(filter==option)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,shape=RoundedCornerShape(50),modifier=Modifier.weight(weights[option.ordinal]).heightIn(min=if(largeText)64.dp else 48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
-                    if(largeText)Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                Surface(onClick={pagerScope.launch{pager.animateScrollToPage(index)}},color=Color.Transparent,contentColor=if(filter==option)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,shape=RoundedCornerShape(50),modifier=Modifier.weight(weights[index]).heightIn(min=if(stackCounts)60.dp else 48.dp).semantics{contentDescription="筛选${option.label}对话";selected=filter==option;role=Role.Tab;stateDescription=if(filter==option)"已选中"else"未选中"}){
+                    if(stackCounts)Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                         Text(option.label,Modifier.fillMaxWidth(),textAlign=TextAlign.Center,style=MaterialTheme.typography.labelLarge,fontWeight=if(filter==option)FontWeight.SemiBold else FontWeight.Normal)
                         Text(countLabel,style=MaterialTheme.typography.bodySmall)
                     }else Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
@@ -164,15 +185,16 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
         model.runtimeStatusNotice?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp).testTag("runtime-status-notice"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         if(model.connected)model.projectListIssue?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         if(searching)TextField(search,::updateSearch,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=8.dp).heightIn(min=52.dp).semantics{contentDescription="搜索项目或对话"},placeholder={Text("搜项目名或对话名",fontSize=14.sp)},leadingIcon={if(compactSearch)PocketAction("返回","收起搜索",onClick=::closeSearch)else PocketIcon("搜索",Modifier.size(20.dp))},trailingIcon={if(search.isNotBlank())PocketAction("关闭","清空搜索"){updateSearch("")}},singleLine=true,shape=MaterialTheme.shapes.medium,colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.80f),unfocusedContainerColor=MaterialTheme.colorScheme.surface.copy(alpha=.65f),focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
-        HorizontalPager(pager,modifier=Modifier.weight(1f).fillMaxWidth().testTag("workspace-pages"),verticalAlignment=Alignment.Top,key={WorkspaceFilter.entries[it].name}){page->
-            val pageFilter=WorkspaceFilter.entries[page]
-            val threads=allThreads.filter{pageFilter.matches(threadActivity(it))}
+        HorizontalPager(pager,modifier=Modifier.weight(1f).fillMaxWidth().testTag("workspace-pages"),verticalAlignment=Alignment.Top,key={filters[it].name}){page->
+            val pageFilter=filters[page]
+            val threads=rows(pageFilter)
+            val flat=activeOnly||pageFilter==WorkspaceFilter.COMPLETED
             val openThread:(JSONObject)->Unit=if(pageFilter==WorkspaceFilter.PENDING)onOpenPending else model::openThread
-            val visible=model.projects.filter{p->
+            val visible=if(flat)emptyList() else model.projects.filter{p->
                 val children=threads.filter{threadBelongsToProject(it,p)}
                 (pageFilter==WorkspaceFilter.ALL||children.isNotEmpty())&&(query.isEmpty()||p.label().contains(query,true)||children.any(::matches))
             }
-            val standalone=threads.filter{thread->model.projects.none{threadBelongsToProject(thread,it)}}.filter(::matches)
+            val standalone=if(flat)emptyList() else threads.filter{thread->model.projects.none{threadBelongsToProject(thread,it)}}.filter(::matches)
             val list=rememberLazyListState()
             val lastChat=if(!activeOnly && !model.showArchived && pageFilter==WorkspaceFilter.ALL && !searching && query.isEmpty())model.recentThread else null
             val resumeKey=lastChat?.let(::threadIdentity)
@@ -204,10 +226,15 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                             HorizontalDivider(Modifier.padding(horizontal=8.dp),color=MaterialTheme.colorScheme.outlineVariant)
                         }
                 }
-                if(activeOnly){
+                if(flat){
                     val shown=threads.filter(::matches)
-                    if(shown.isEmpty())item{WorkspaceEmpty(pageFilter,search,true,model.runtimeStatusAvailable,keyboardOpen)}
-                    items(shown,key={it.optString("hostId")+it.optString("id")}){WorkspaceThread(it,model,false){openThread(it)}}
+                    if(shown.isEmpty())item{WorkspaceEmpty(pageFilter,search,activeOnly,model.runtimeStatusAvailable,keyboardOpen)}
+                    else if(pageFilter==WorkspaceFilter.COMPLETED)item(key="completion-window"){
+                        Text("最近 24 小时",Modifier.padding(horizontal=8.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    items(shown,key=::threadIdentity){thread->
+                        WorkspaceThread(thread,model,false,if(pageFilter==WorkspaceFilter.COMPLETED)completed[thread] else null){openThread(thread)}
+                    }
                 }else{
                     visible.forEach{project->
                         val id=project.optString("projectId");val children=threads.filter{threadBelongsToProject(it,project)&&matches(it)}
@@ -234,6 +261,11 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
 }
 
 @Composable private fun WorkspaceEmpty(filter:WorkspaceFilter,search:String,activeOnly:Boolean,runtimeAvailable:Boolean,keyboardOpen:Boolean){
+    if(search.isBlank() && filter==WorkspaceFilter.COMPLETED){
+        EmptyState(if(runtimeAvailable)"最近 24 小时没有完成的对话" else "暂无已确认完成的对话",
+            "Codex 回复完成后，对话会在这里保留 24 小时，点开就能接着聊。",compact=keyboardOpen)
+        return
+    }
     if(search.isBlank()&&!runtimeAvailable&&(activeOnly||filter!=WorkspaceFilter.ALL)){
         EmptyState("正在确认对话状态","状态同步后，运行中和等待处理的对话会显示在这里。",compact=keyboardOpen)
         return
@@ -292,7 +324,7 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun WorkspaceThread(thread:JSONObject,model:PocketModel,nested:Boolean,onOpen:()->Unit){
+@Composable private fun WorkspaceThread(thread:JSONObject,model:PocketModel,nested:Boolean,completedAt:Long?=null,onOpen:()->Unit){
     var menu by remember{mutableStateOf(false)};var deleting by remember{mutableStateOf(false)};var rename by remember{mutableStateOf(false)}
     val activity=threadActivity(thread);val running=activity==ThreadActivity.RUNNING
     val deleteBlock=model.threadManagementBlock()
@@ -306,6 +338,10 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                 if(activity.actionable){ThreadActivityMarker(activity,model.connected);Spacer(Modifier.width(8.dp))}
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     Text(thread.label(),style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    if(completedAt!=null){
+                        val project=model.projects.firstOrNull{threadBelongsToProject(thread,it)}?.label()?:"独立对话"
+                        Text(project,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
                     if(managementLabel!=null)Text(managementLabel,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     else if(activity.actionable)Text((if(model.connected)""else"上次状态 · ")+activity.label,style=MaterialTheme.typography.bodySmall,color=accent)
                     if(managementLabel==null && model.connected)model.progressFor(thread)?.let{progress->
@@ -313,7 +349,7 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                     }
                 }
                 if(model.hasUnseenCompletion(thread)){Spacer(Modifier.width(8.dp));CompletionDot("${thread.label()}：任务已完成，未查看")}
-                val time=threadTime(thread)
+                val time=threadTime(thread,completedAt)
                 if(time.isNotBlank()){Spacer(Modifier.width(10.dp));Text(time,style=MaterialTheme.typography.bodySmall,color=PocketPalette.muted)}
             }
         }

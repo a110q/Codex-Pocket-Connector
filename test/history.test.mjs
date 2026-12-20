@@ -3,6 +3,23 @@ import assert from 'node:assert/strict';
 import { HistoryStore } from '../history.mjs';
 import { normalizeSnapshot, DesktopAdapter } from '../desktop-adapter.mjs';
 
+test('phone history preserves receipt identity from queue through dequeue, live tail and older pages', () => {
+  const store = new HistoryStore();
+  const input = [{ type: 'text', text: '好' }];
+  const clientUserMessageId = 'phone-1';
+  const queuedMessages = [{ id: 'queued', text: '好', clientUserMessageId }];
+  const queued = store.put(normalizeSnapshot({ id: 'qa', turns: [] }, { queuedMessages }));
+  assert.equal(queued.messages[0].clientUserMessageId, clientUserMessageId);
+  const turn = { id: 'turn', params: { input, clientUserMessageId }, status: 'completed', completedAt: 1_800_000_000,
+    items: [{ id: 'canonical', type: 'userMessage', content: input }] };
+  const live = store.put(normalizeSnapshot({ id: 'qa', turns: [turn] }, { queuedMessages }));
+  assert.deepEqual(live.messages.map(m => [m.id, m.clientUserMessageId, m.text]), [['canonical', 'phone-1', '好']]);
+  assert.equal(live.thread.lastTurnCompletedAt, 1_800_000_000_000);
+  const items = Array.from({ length: 40 }, (_, n) => ({ id: `reply-${n}`, type: 'agentMessage', text: '回复' }));
+  const tail = store.put(normalizeSnapshot({ id: 'qa', turns: [turn, { id: 'next', items }] }));
+  assert.equal(store.page({ threadId: 'qa', before: tail.history.before }).messages[0].clientUserMessageId, clientUserMessageId);
+});
+
 test('all desktop-visible tool classes remain in order; only reasoning summaries leave the adapter', () => {
   const types=['commandExecution','fileChange','mcpToolCall','dynamicToolCall','collabAgentToolCall','functionCallOutput','subAgentActivity','webSearch','imageView','imageGeneration','plan','contextCompaction','modelChanged','futureVisibleTool'];
   const snapshot=normalizeSnapshot({id:'qa',turns:[{id:'turn',items:types.map((type,id)=>({id,type,status:'completed',arguments:{query:'中文'},result:{output:'result'},text:'visible'})).concat([

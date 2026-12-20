@@ -99,6 +99,35 @@ test('lost queue acknowledgment reconciles by original id with just one write',a
   assert.deepEqual(messages.map(m=>m.clientUserMessageId),['id1','id2']);
 });
 
+test('only a successfully completed last turn exposes its completion time in milliseconds', () => {
+  const read = (status, completedAt) => normalizeSnapshot({ id: 'qa', turns: [{ id: 'last', status, completedAt }] }).thread;
+  for (const at of [1_800_000_000, 1_800_000_000_000]) assert.equal(read('completed', at).lastTurnCompletedAt, 1_800_000_000_000);
+  for (const status of ['inProgress', 'failed', 'interrupted']) assert.equal(read(status, 1_800_000_000).lastTurnCompletedAt, undefined);
+  assert.equal(read('completed', null).lastTurnCompletedAt, undefined);
+});
+
+test('a queued input keeps its turn client id only on its original message, not a later steer', () => {
+  const input = [{ type: 'text', text: '好' }];
+  const item = { type: 'userMessage', id: 'actual-1', content: input };
+  const turn = { id: 'turn-1', params: { input, clientUserMessageId: 'phone-1' } };
+  const queuedMessages = [{ id: 'queue-1', clientUserMessageId: 'phone-1', text: '好' }];
+  const read = items => normalizeSnapshot({ id: 'qa', turns: [{ ...turn, items }] }, { queuedMessages }).messages;
+  assert.deepEqual(read([item]).map(m => [m.id, m.clientUserMessageId]), [['actual-1', 'phone-1']]);
+  const second = { ...item, id: 'actual-2' };
+  assert.deepEqual(read([item, second]).map(m => m.clientUserMessageId), ['phone-1', undefined]);
+  assert.deepEqual(read([item, { ...second, clientId: 'phone-1' }]).map(m => m.clientUserMessageId), [undefined, 'phone-1']);
+  assert.deepEqual(read([{ ...item, clientId: 'other' }, second]).map(m => m.clientUserMessageId), ['other', undefined]);
+  assert.deepEqual(read([{ ...item, type: 'steeringUserMessage' }]).map(m => m.clientUserMessageId), ['phone-1', undefined]);
+});
+
+test('multiple desktop id aliases still replace only the matching queue and steering placeholders', () => {
+  const item = { type: 'userMessage', id: 'accepted', clientId: 'older-id', clientUserMessageId: 'phone-id', text: '好' };
+  const pending = { type: 'steeringUserMessage', id: 'steering', clientUserMessageId: 'older-id', text: '好' };
+  const queuedMessages = [{ id: 'one', clientUserMessageId: 'older-id', text: '好' }, { id: 'two', clientUserMessageId: 'new-id', text: '好' }];
+  const result = normalizeSnapshot({ id: 'qa', turns: [{ id: 't', items: [pending, item] }] }, { queuedMessages });
+  assert.deepEqual(result.messages.map(m => [m.id, m.clientUserMessageId]), [['accepted', 'phone-id'], ['two', 'new-id']]);
+});
+
 for (const unavailable of [missing, unknown]) {
   test(`optional project/list ${unavailable.name}: keep current desktop membership and re-probe on reconnect`, async t => {
     const { server, adapter } = fixture(t);

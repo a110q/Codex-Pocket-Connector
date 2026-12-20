@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.padding(14.dp)) { Text("有一条操作等待确认",fontWeight=FontWeight.SemiBold);Text(explanation,fontSize=12.sp);Row { TextButton(onClick={model.confirmPending()},enabled=model.connected&&!model.busy){Text("重新确认")};TextButton(onClick={confirm=true}){Text("已查看，清除记录")} } }
     }
     }
-    if(details)AlertDialog(onDismissRequest={details=false},title={Text("操作结果待确认")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){if(includeConnection){Text(model.status);if(!model.connected)ConnectionRecoveryHelp(model,onActionFinished={details=false})};Text(explanation);model.error?.let{Text(it,fontSize=12.sp)};Text("清除记录不会停止电脑上的任务，请先核对会话中的实际结果。",fontSize=12.sp)}},confirmButton={TextButton(onClick={model.confirmPending();details=false},enabled=model.connected&&!model.busy){Text("重新确认")}},dismissButton={Row{TextButton(onClick={details=false;confirm=true},enabled=!model.busy){Text("已查看，清除记录")};TextButton(onClick={details=false}){Text("返回")}}})
+    if(details)AlertDialog(onDismissRequest={details=false},title={Text("操作结果待确认")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){if(pendingMessage)Text(op.sendPreview(),maxLines=2,overflow=TextOverflow.Ellipsis);if(includeConnection){Text(model.status);if(!model.connected)ConnectionRecoveryHelp(model,onActionFinished={details=false})};Text(explanation);model.error?.let{Text(it,fontSize=12.sp)};Text("清除记录不会停止电脑上的任务，请先核对会话中的实际结果。",fontSize=12.sp)}},confirmButton={TextButton(onClick={model.confirmPending();details=false},enabled=model.connected&&!model.busy){Text("重新确认")}},dismissButton={Row{TextButton(onClick={details=false;confirm=true},enabled=!model.busy){Text("已查看，清除记录")};TextButton(onClick={details=false}){Text("返回")}}})
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("清除待确认记录？")},text={Text("请先在会话中检查这次操作是否已经执行。清除记录不会停止或撤销电脑上的任务。")},confirmButton={TextButton(onClick={model.clearPendingAfterInspection();confirm=false}){Text("已检查，清除")}},dismissButton={TextButton(onClick={confirm=false}){Text("返回检查")}})
 }
 
@@ -396,11 +396,15 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val pendingMessage=model.pendingOperation?.takeIf{it.isChatSend() && it.targetsThread(thread)}
     val receipt=model.sendReceipt?.takeIf{it.first==threadIdentity(thread)}?.second
     val delivered=receipt?.let{r->messages.lastOrNull(r::matches)}
-    val receiptPreview=when{
-        pendingMessage!=null && messages.none{it.optString("role")=="user" && it.optString("clientUserMessageId")==pendingMessage.optString("id")} -> pendingMessage.sendPreview()
-        receipt!=null && delivered==null -> receipt.preview
-        else -> null
+    // History is the only source of message bodies. A queue id may disappear
+    // before an older connector publishes the final message without a client id.
+    var showAck by remember(receipt){mutableStateOf(receipt!=null && android.os.SystemClock.elapsedRealtime()<receipt.statusUntil)}
+    LaunchedEffect(receipt,delivered!=null){
+        if(receipt!=null && delivered==null)kotlinx.coroutines.delay(receipt.statusUntil-android.os.SystemClock.elapsedRealtime())
+        showAck=false
     }
+    val showReceipt=(pendingMessage!=null && !model.connected) ||
+        (receipt!=null && delivered==null && (receipt.rejected || showAck))
     val settings=snapshot?.optJSONObject("thread")?.optJSONObject("settings")?:JSONObject()
     val history=snapshot?.optJSONObject("history")
     val hasLater=history?.optBoolean("hasLater")==true
@@ -426,7 +430,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             currentRequest?.let{add("approval:"+it.optString("id"))}
             if(showProgress)add("task-progress")
             if(taskFailed)add("task-error")
-            if(receiptPreview!=null)add("send-receipt")
+            if(showReceipt)add("send-receipt")
         }
     }
     val pendingIndex=currentRequest?.let{rowKeys.indexOf("approval:"+it.optString("id"))}?:-1
@@ -667,15 +671,12 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 }
             }
             if(!hasLater&&taskFailed)item(key="task-error"){TaskErrorCard(taskError){message->model.showMessage(message,if(message.optBoolean("hasDetail"))"detail"else"text")}}
-            if(!hasLater && receiptPreview!=null)item(key="send-receipt"){
-                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    Text(receiptPreview,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    when{
-                        pendingMessage!=null->ReceiptLine(if(model.connected && model.busy)"正在发送" else "送达待核对，暂勿重发",pending=true)
-                        receipt?.rejected==true->ReceiptLine("未发送",rejected=true)
-                        receipt?.queued==true->ReceiptLine("已加入电脑队列",pending=true)
-                        else->ReceiptLine("电脑已接收")
-                    }
+            if(!hasLater && showReceipt)item(key="send-receipt"){
+                when{
+                    pendingMessage!=null->ReceiptLine("送达待核对，暂勿重发",pending=true)
+                    receipt?.rejected==true->ReceiptLine("未发送",rejected=true)
+                    receipt?.queued==true->ReceiptLine("已加入电脑队列",pending=true)
+                    else->ReceiptLine("电脑已接收")
                 }
             }
 

@@ -66,7 +66,9 @@ test('completion is confirmed without writer inspection and survives a fresh rea
   assert.equal(reader.availability, 'partial');
   await appendFile(file, event('task_complete'));
   const fresh = new RolloutRuntime({ codexHome: root, readRuntimeWriters: async files => { assert.deepEqual(files, []); return new Map(); } });
-  assert.equal((await fresh.read(catalog)).get('qa').status, 'idle');
+  assert.deepEqual((await fresh.read(catalog)).get('qa'), {
+    status: 'idle', lastTurnId: 'turn-1', lastTurnStatus: 'completed', lastTurnCompletedAt: Date.parse(at),
+  });
   assert.equal(fresh.availability, 'available');
 });
 

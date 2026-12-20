@@ -522,12 +522,43 @@ class ThreadStatusTest {
         Thread.sleep(600);compose.waitForIdle()
         Assert.assertEquals(ThreadActivity.IDLE,threadActivity(model.snapshot!!.getJSONObject("thread")))
     }
+    @Test fun completionWindowFollowsRuntimeEvidenceNotListEditsOrOldEvents(){
+        val now=System.currentTimeMillis()
+        val end=now-90_000L
+        val observed=runtimeEvent(2,"idle","idle")
+        observed.getJSONArray("threads").getJSONObject(0).put("lastTurnId","done").put("lastTurnStatus","completed").put("lastTurnCompletedAt",end)
+        observed.getJSONArray("threads").getJSONObject(1).put("lastTurnId","abort").put("lastTurnStatus","interrupted")
+        start();show()
+        peer.event(observed)
+        until{activity("run")==ThreadActivity.IDLE && activity("web")==ThreadActivity.IDLE}
+        fun row()=model.threads.first{it.getString("id")=="run"}
+        Assert.assertEquals(end,row().recentCompletionAt(now))
+        Assert.assertNotNull(row().recentCompletionAt(end+COMPLETION_WINDOW_MS-1))
+        Assert.assertNull(row().recentCompletionAt(end+COMPLETION_WINDOW_MS))
+        Assert.assertEquals(1,model.threads.count{it.recentCompletionAt(now)!=null})
+        catalog=catalog.map{if(it.optString("id") in listOf("run","web"))JSONObject(it.toString()).put("status","idle").put("updatedAt",now) else it}
+        peer.event(runtimeEvent(1))
+        compose.runOnUiThread{model.refresh()}
+        until{row().optLong("updatedAt")==now}
+        Assert.assertEquals(end,row().recentCompletionAt(now))
+        compose.onNodeWithContentDescription("工作空间选项").performClick()
+        compose.onNodeWithText("任务动态").performClick()
+        compose.onNodeWithContentDescription("筛选刚完成对话").assertTextContains("1").performClick()
+        compose.onNodeWithText("重构手机工作空间").assertIsDisplayed()
+        peer.event(runtimeEvent(3,"waitingForApproval","failed"))
+        until{activity("run")==ThreadActivity.APPROVAL && activity("web")==ThreadActivity.ERROR}
+        compose.onNodeWithContentDescription("筛选刚完成对话").assertTextContains("0")
+        compose.onNodeWithText("重构手机工作空间").assertDoesNotExist()
+        Assert.assertFalse(peer.actions.contains("thread.read"))
+    }
     @Test fun completionDotsSurviveRestartShowOnCollapsedProjectsAndClearOnlyWhenRead(){
         start();val displayed=mutableStateOf(model)
         compose.setContent{PocketTheme("light"){PocketApp(displayed.value,{},null,{})}}
         Assert.assertFalse(model.hasUnseenCompletion(catalog.first{it.getString("id")=="idle"}))
         push("run","idle",2)
         until{model.hasUnseenCompletion(catalog.first{it.getString("id")=="run"})}
+        val at=model.threads.first{it.optString("id")=="run"}.recentCompletionAt(System.currentTimeMillis())
+        Assert.assertNotNull(at)
         compose.onNodeWithContentDescription("重构手机工作空间：任务已完成，未查看",useUnmergedTree=true).assertIsDisplayed()
         compose.onNodeWithText("codex_android").performClick()
         compose.onNodeWithContentDescription("codex_android：1 个任务刚完成，未查看",useUnmergedTree=true).assertIsDisplayed()
@@ -541,6 +572,7 @@ class ThreadStatusTest {
         Assert.assertFalse(model.hasUnseenCompletion(catalog.first{it.getString("id")=="run"}))
         compose.runOnUiThread{model.stop();model=PocketModel(context,filename)}
         Assert.assertFalse("已查看状态没有持久化",model.hasUnseenCompletion(catalog.first{it.getString("id")=="run"}))
+        Assert.assertEquals(at,model.threads.first{it.optString("id")=="run"}.recentCompletionAt(System.currentTimeMillis()))
     }
     @Test fun completionWhileViewingDoesNotLeaveUnreadDotButBackgroundCompletionDoes(){
         start()
@@ -549,6 +581,7 @@ class ThreadStatusTest {
         push("run","idle",2)
         until{activity("run")==ThreadActivity.IDLE}
         Assert.assertFalse(model.hasUnseenCompletion(catalog.first{it.getString("id")=="run"}))
+        Assert.assertNotNull(model.threads.first{it.optString("id")=="run"}.recentCompletionAt(System.currentTimeMillis()))
         push("run","active",3);until{activity("run")==ThreadActivity.RUNNING}
         compose.runOnUiThread{model.stop()}
         catalog=catalog.map{JSONObject(it.toString()).put("status","idle")}
@@ -724,6 +757,21 @@ class ThreadStatusTest {
         archiveRelease.countDown()
         until { model.threads.size == 1 && model.threads.first().optString("id") == "archived" }
         Assert.assertTrue(model.showArchived)
+    }
+
+    @Test fun recentCompletionsNeverFollowAnIdenticalThreadIdToAnotherComputer(){
+        other=ConnectionRecoveryTest.Peer("thread-completion-other-abcdefghijklmnop").also{next->
+            next.extra={action,_->if(action=="threads.list") JSONObject().put("threads",JSONArray().put(thread("run","另一台电脑的对话","idle","pocket"))) else null}
+        }
+        start();push("run","idle",2)
+        fun recent()=model.threads.firstOrNull{it.optString("id")=="run"}?.recentCompletionAt(System.currentTimeMillis())
+        until{recent()!=null};val first=recent()
+        compose.runOnUiThread{Assert.assertTrue(model.switchComputer(other!!.profile.getString("hostId")))}
+        until{model.connected && model.threads.size==1}
+        Assert.assertNull(recent())
+        compose.runOnUiThread{Assert.assertTrue(model.switchComputer(peer.profile.getString("hostId")))}
+        until{model.connected && model.threads.size==5}
+        Assert.assertEquals(first,recent())
     }
 
     @Test fun statusCachesAndSocketEventsNeverLeakAcrossComputers() {

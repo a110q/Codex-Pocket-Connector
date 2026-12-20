@@ -219,6 +219,7 @@ export class RolloutRuntime {
       else if (event?.type === 'turn_aborted' || event?.type === 'shutdown_complete') { status = 'idle'; lastTurnStatus = 'interrupted'; }
       else incomplete = true;
       result.set(id, { status, ...(event?.turnId ? { lastTurnId: event.turnId } : {}), ...(lastTurnStatus ? { lastTurnStatus } : {}),
+        ...(lastTurnStatus === 'completed' && Number.isFinite(event.at) ? { lastTurnCompletedAt: event.at } : {}),
         ...(status === 'active' ? { activeTurnId: event.turnId } : {}), ...(status === 'unknown' ? { runtimeInvalidated: true } : {}) });
     }
     // A start plus live writer proves an unfinished turn, but cannot distinguish

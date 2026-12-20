@@ -81,11 +81,16 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     private var completedChats by mutableStateOf(saved.optJSONArray("completedChats")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}.orEmpty())
     fun hasUnseenCompletion(thread:JSONObject)=threadIdentity(thread) in completedChats
-    private fun observeCompletion(previous:JSONObject?,next:JSONObject){
+    private fun observeCompletion(previous:JSONObject?,next:JSONObject):JSONObject{
+        if(previous===next)return next
+        // Always derive this local field here, never accept it from a remote row.
+        val record=completionRecord(previous,next,System.currentTimeMillis())
+        next.put("pocketCompletion",record)
         val key=threadIdentity(next);val activity=threadActivity(next)
         val viewing=foreground&&selected?.let(::threadIdentity)==key
-        if(activity.inFlight||viewing)completedChats=completedChats-key
-        else if(previous!=null&&threadActivity(previous).inFlight&&activity==ThreadActivity.IDLE&&next.optString("lastTurnStatus") !in listOf("interrupted","stopped","cancelled"))completedChats=completedChats+key
+        if(activity.actionable||viewing||next.optBoolean("archived"))completedChats=completedChats-key
+        else if(record!=null&&previous!=null&&threadActivity(previous).inFlight)completedChats=completedChats+key
+        return next
     }
     private val threadBackStack = mutableListOf<Pair<JSONObject,JSONObject?>>()
     var error by mutableStateOf<String?>(null)
@@ -319,7 +324,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private data class SummaryUpdate(val metadata:JSONObject,val version:Long,val source:String,val stream:String,val revision:Long?)
     private val summaryUpdates=mutableMapOf<String,SummaryUpdate>()
     private val summaryRuntime=mutableMapOf<String,JSONObject>()
-    private val runtimeFields=listOf("status","threadRuntimeStatus","activeFlags","activeTurnId","lastTurnId","lastTurnStatus","runtimeInvalidated")
+    private val runtimeFields=listOf("status","threadRuntimeStatus","activeFlags","activeTurnId","lastTurnId","lastTurnStatus","lastTurnCompletedAt","runtimeInvalidated")
     private var runtimeStream=""
     private var runtimeRevision=-1L
     private val retiredRuntimeStreams=mutableSetOf<String>()
@@ -582,16 +587,16 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                     if((threads+listOfNotNull(selected)).any{threadIdentity(it)==key&&it.optString("managementStatus")=="pending"&&it.optString("managementAction")==action})
                         applyThreadManagement(key,action,invalidateList=false)
                 }
+                val previous=threads.associateBy(::threadIdentity)
                 val refreshed=(r?.optJSONArray("pinnedThreads").objects()+r?.optJSONArray("threads").objects())
                     .filter{it.optString("kind","codex")=="codex"}.map(::normalizeLocalThreadHost).distinctBy(::threadIdentity).map{thread->
                         // A list reply that was already in flight must not erase
                         // a newer running/completed event received on the socket.
-                        val update=summaryUpdates[threadIdentity(thread)]?.takeIf{it.version>version}
-                        reconcileSummaryRuntime(if(update==null)thread else mergeSummary(thread,update.metadata))
+                        val key=threadIdentity(thread)
+                        val update=summaryUpdates[key]?.takeIf{it.version>version}
+                        observeCompletion(previous[key],reconcileSummaryRuntime(if(update==null)thread else mergeSummary(thread,update.metadata)))
                     }
                 if(refreshed.size!=threads.size||refreshed.zip(threads).any{(next,old)->next.toString()!=old.toString()}){
-                    val previous=threads.associateBy(::threadIdentity)
-                    refreshed.forEach{observeCompletion(previous[threadIdentity(it)],it)}
                     threads=refreshed
                     selected?.let{current->threads.find{threadIdentity(it)==threadIdentity(current)}?.let{selected=mergeSummary(JSONObject(current.toString()).apply{remove("managementStatus");remove("managementAction");remove("managementReason")},it)}}
                     if(syncOpenThreadRuntime())refreshSelectedSnapshot(force=true)
@@ -669,7 +674,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             JSONObject().put("status","unknown").put("runtimeInvalidated",true).also{summaryRuntime[key]=it}
         }else if(activity!=ThreadActivity.UNKNOWN){
             JSONObject().put("status",activity.wireStatus).also{value->
-                listOf("activeTurnId","lastTurnId","lastTurnStatus").forEach{field->if(thread.has(field))value.put(field,thread.opt(field))}
+                listOf("activeTurnId","lastTurnId","lastTurnStatus","lastTurnCompletedAt").forEach{field->if(thread.has(field))value.put(field,thread.opt(field))}
+                val status=(thread.optJSONObject("status")?:thread.optJSONObject("threadRuntimeStatus"))?.optString("type")?:thread.optString("status")
+                if(status in listOf("completed","interrupted","stopped","cancelled"))value.put("lastTurnStatus",status)
                 if(!activity.inFlight)value.remove("activeTurnId")
                 summaryRuntime[key]=value
             }
@@ -698,7 +705,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         (runtimeFields+listOf("updatedAt","recencyAt")).forEach{field->if(normalized.has(field))metadata.put(field,normalized.opt(field))}
         thread.optString("title").takeIf{it.isNotBlank()&&it!="null"&&it!="Untitled"}?.let{metadata.put("title",it)}
         summaryUpdates[key]=SummaryUpdate(metadata,++summaryVersion,source,stream,revision)
-        threads=threads.map{if(threadIdentity(it)==key)mergeSummary(it,metadata).also{next->observeCompletion(it,next)}else it}
+        threads=threads.map{if(threadIdentity(it)==key)observeCompletion(it,mergeSummary(it,metadata))else it}
         selected?.takeIf{threadIdentity(it)==key}?.let{selected=mergeSummary(it,metadata)}
         return true
     }
@@ -1000,7 +1007,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 val key=args.optString("hostId","local")+":"+args.optString("threadId")
                 val queued=result.optBoolean("queued")
                 val serverId=result.turnIdOrNull(if(queued)"queuedSubmissionId" else "messageId")
-                sendReceipt=key to SendReceipt(op.getString("id"),serverId,queued,problem!=null,op.sendPreview())
+                sendReceipt=key to SendReceipt(op.getString("id"),serverId,queued,problem!=null)
             }
             if(message)connectionLog.record(when{
                 problem!=null->"chat.send.rejected"
@@ -1159,6 +1166,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private fun applyThreadManagement(key:String,action:String,invalidateList:Boolean=true){
         if(invalidateList){threadListRequest=null;threadListQueued=false}
         summaryUpdates.remove(key);summaryRuntime.remove(key)
+        completedChats=completedChats-key
         progressByThread=progressByThread-key
         if(sendReceipt?.first==key)sendReceipt=null
         threadBackStack.removeAll{threadIdentity(it.first)==key}

@@ -2,6 +2,7 @@ package dev.codexpocket.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 
 internal enum class ThreadActivity(val label: String, val wireStatus: String) {
     RUNNING("运行中", "active"),
@@ -56,6 +57,47 @@ internal fun threadActivity(thread: JSONObject, requests: JSONArray? = null): Th
 internal fun threadIdentity(thread: JSONObject) = normalizeLocalThreadHost(thread).optString("hostId", "local") + ":" + thread.optString("id")
 
 internal fun JSONObject.turnIdOrNull(field: String) = optString(field).takeIf { it.isNotBlank() && it != "null" }
+
+internal const val COMPLETION_WINDOW_MS = 24 * 60 * 60 * 1000L
+
+internal fun threadTimestamp(raw: String): Long? {
+    val number = raw.toLongOrNull()
+    if (number != null) return if (number in 1 until 100_000_000_000L) number * 1000 else number
+    return runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
+}
+
+// Local evidence lives in the encrypted, per-computer thread list, independently
+// of the unread dot. Only an observed end or an explicit success can create it.
+internal fun completionRecord(previous: JSONObject?, next: JSONObject, now: Long): JSONObject? {
+    if (next.optBoolean("archived") || next.optBoolean("runtimeInvalidated")) return null
+    val turn = next.turnIdOrNull("lastTurnId")
+    val prior = previous?.optJSONObject("pocketCompletion")?.takeIf {
+        turn == null || it.turnIdOrNull("turnId") == null || it.turnIdOrNull("turnId") == turn
+    }
+    val activity = threadActivity(next)
+    if (activity == ThreadActivity.UNKNOWN) return prior
+    if (activity != ThreadActivity.IDLE) return null
+    val outcome = next.turnIdOrNull("lastTurnStatus")
+    if (outcome != null && outcome != "completed") return null
+
+    // Legacy idle-only updates must not move an old result to the top on every
+    // poll, rename or visit. Prefer the real end time even when it has expired.
+    val at = when {
+        outcome == "completed" && next.optLong("lastTurnCompletedAt") > 0 -> next.optLong("lastTurnCompletedAt")
+        prior != null -> prior.getLong("at")
+        previous != null && threadActivity(previous).inFlight -> now
+        outcome == "completed" -> threadTimestamp(next.optString("updatedAt")) ?: return null
+        else -> return null
+    }
+    if (at <= 0 || at > now + 5 * 60_000L) return null
+    return JSONObject().put("at", at).put("turnId", turn ?: prior?.turnIdOrNull("turnId"))
+}
+
+internal fun JSONObject.recentCompletionAt(now: Long): Long? {
+    val at = optJSONObject("pocketCompletion")?.optLong("at") ?: return null
+    return at.takeIf { it > now - COMPLETION_WINDOW_MS && !optBoolean("archived") &&
+        optString("managementStatus") != "pending" && threadActivity(this) == ThreadActivity.IDLE }
+}
 
 internal fun stoppedTurnId(snapshot: JSONObject?): String? {
     val thread = snapshot?.optJSONObject("thread") ?: return null

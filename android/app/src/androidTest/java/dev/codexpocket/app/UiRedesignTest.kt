@@ -161,6 +161,68 @@ class UiRedesignTest {
         compose.runOnUiThread{model.updateAppearance("dark")}
         shot("redesign-workspace-dark")
     }
+    @Test fun completedChatsAreNewestFirstSearchableAndReopenTheOriginalThread(){
+        val now=System.currentTimeMillis()
+        fun finish(index:Int,at:Long)=peer.threads.getJSONObject(index).put("status","idle")
+            .put("lastTurnStatus","completed").put("lastTurnId","done-$index").put("lastTurnCompletedAt",at)
+        finish(1,now-3600_000)
+        finish(6,now-60_000)
+        finish(8,now-COMPLETION_WINDOW_MS).put("updatedAt",now)
+        peer.threads.getJSONObject(2).put("status","interrupted")
+        compose.runOnUiThread{model.refresh()}
+        until{model.threads.count{it.recentCompletionAt(System.currentTimeMillis())!=null}==2}
+        val tab=compose.onNodeWithContentDescription("筛选刚完成对话")
+        tab.assertTextContains("2").performClick().assertIsSelected()
+        compose.onNodeWithText("最近 24 小时").assertIsDisplayed()
+        compose.onNodeWithText("生成销售数据图表").assertDoesNotExist()
+        compose.onNodeWithText("图片预览优化").assertDoesNotExist()
+        compose.onNodeWithText("模型切换与访问权限设置").assertDoesNotExist()
+        fun top(title:String)=compose.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        Assert.assertTrue(top("添加博客文章页面")<top("重新设计手机界面"))
+        finish(0,now);peer.publish()
+        until{model.hasUnseenCompletion(peer.threads.getJSONObject(0))}
+        tab.assertTextContains("3")
+        Assert.assertTrue(top("修复自动重连")<top("添加博客文章页面"))
+        shot("just-completed")
+        compose.onNodeWithContentDescription("展开搜索").performClick()
+        compose.onNodeWithContentDescription("搜索项目或对话").performTextInput("个人网站")
+        tab.assertTextContains("1")
+        compose.onNodeWithText("添加博客文章页面").assertIsDisplayed()
+        compose.onNodeWithText("修复自动重连").assertDoesNotExist()
+        compose.onNodeWithContentDescription("收起搜索").performClick()
+        compose.onNodeWithText("修复自动重连").performClick()
+        until{model.selected?.optString("id")=="ui-0" && !model.loadingThread}
+        compose.onNodeWithContentDescription("返回项目").performClick()
+        tab.assertIsSelected().assertTextContains("3")
+        Assert.assertFalse(model.hasUnseenCompletion(peer.threads.getJSONObject(0)))
+        compose.onNodeWithText("修复自动重连").performClick()
+        until{!model.loadingThread}
+        compose.onNodeWithContentDescription("聊天输入框").performTextInput("接着检查网络")
+        compose.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
+        until{model.pendingOperation==null && peer.calls.any{it.optString("action")=="message.send"}}
+        val sent=peer.calls.single{it.optString("action")=="message.send"}.getJSONObject("args")
+        Assert.assertEquals("ui-0",sent.getString("threadId"));Assert.assertEquals("接着检查网络",sent.getString("text"))
+        peer.threads.getJSONObject(0).put("status","running").put("lastTurnStatus","inProgress").put("lastTurnId","next")
+        peer.publish();until{threadActivity(model.threads.first())==ThreadActivity.RUNNING}
+        compose.onNodeWithContentDescription("返回项目").performClick()
+        tab.assertIsSelected().assertTextContains("2")
+        compose.onNodeWithText("修复自动重连").assertDoesNotExist()
+        compose.onNodeWithContentDescription("筛选运行中对话").performClick()
+        compose.onNodeWithText("修复自动重连").assertIsDisplayed()
+        finish(0,System.currentTimeMillis()).put("lastTurnId","next");peer.publish()
+        until{threadActivity(model.threads.first())==ThreadActivity.IDLE}
+        tab.assertTextContains("3").performClick()
+        Assert.assertTrue(top("修复自动重连")<top("添加博客文章页面"))
+        compose.onNodeWithContentDescription("工作空间选项").performClick()
+        compose.onNodeWithText("已归档").performClick()
+        compose.onNodeWithContentDescription("筛选全部对话").assertIsSelected()
+        tab.assertDoesNotExist()
+        compose.onNodeWithContentDescription("工作空间选项").performClick()
+        compose.onNodeWithText("返回全部对话").performClick()
+        compose.onNodeWithContentDescription("筛选全部对话").assertIsSelected()
+        tab.performClick().assertIsSelected()
+        compose.onNodeWithText("修复自动重连").assertIsDisplayed()
+    }
     @Test fun largeTextSearchKeepsFeedbackAndFiltersAboveTheKeyboard(){
         compose.runOnUiThread{testFontScale=1.5f}
         compose.onNodeWithContentDescription("展开搜索").performClick()
@@ -174,11 +236,11 @@ class UiRedesignTest {
         Assert.assertTrue("Search keyboard must be visible",ime>0)
         val viewportBottom=compose.activity.window.decorView.height-ime
         shot("large-text-search-keyboard")
-        for(label in listOf("筛选全部对话","筛选运行中对话","筛选待我处理对话")){
+        for(label in listOf("筛选全部对话","筛选运行中对话","筛选待我处理对话","筛选刚完成对话")){
             val bounds=compose.onNodeWithContentDescription(label).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow()
             Assert.assertTrue("Filter must remain tappable above IME: $label $bounds",bounds.height>=48*context.resources.displayMetrics.density&&bounds.bottom<=viewportBottom)
         }
-        for(label in listOf("全部","运行中","待我处理")){
+        for(label in listOf("全部","运行中","待我处理","刚完成")){
             compose.onNodeWithText(label,useUnmergedTree=true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult){action->
                 val layouts=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
                 Assert.assertTrue(action(layouts))
@@ -397,6 +459,11 @@ class UiRedesignTest {
         compose.onNodeWithTag("workspace-pages").performTouchInput{swipeLeft()}
         compose.onNodeWithContentDescription("筛选待我处理对话").assertIsSelected()
         compose.onNodeWithText("重新设计手机界面").assertIsDisplayed()
+        compose.onNodeWithTag("workspace-pages").performTouchInput{swipeLeft()}
+        compose.onNodeWithContentDescription("筛选刚完成对话").assertIsSelected()
+        compose.onNodeWithText("最近 24 小时没有完成的对话").assertIsDisplayed()
+        compose.onNodeWithTag("workspace-pages").performTouchInput{swipeRight()}
+        compose.onNodeWithContentDescription("筛选待我处理对话").assertIsSelected()
         compose.onNodeWithTag("workspace-pages").performTouchInput{swipeRight()}
         compose.onNodeWithContentDescription("筛选运行中对话").assertIsSelected()
         compose.onNodeWithContentDescription("筛选全部对话").performClick()
@@ -920,6 +987,50 @@ class UiRedesignTest {
         Assert.assertEquals(2,peer.calls.count{it.optString("action").startsWith("message.s")})
         compose.onNodeWithText("任务状态已变化，重新选择发送方式").performClick()
         compose.onNodeWithContentDescription("发送").assertIsEnabled()
+    }
+    @Test fun queueReceiptNeverRepeatsMessageAndIntentionalSecondSendSurvives(){
+        peer.active=true;peer.sendModes=true;chat()
+        val input=compose.onNodeWithContentDescription("聊天输入框")
+        fun submit(count:Int):String {
+            input.performTextInput("好")
+            compose.onNodeWithText("排队发送").performClick()
+            compose.onNodeWithContentDescription("发送").performClick()
+            until{peer.calls.count{it.optString("action")=="message.submit"}==count}
+            val id=peer.calls.last{it.optString("action")=="message.submit"}.getString("id")
+            until{model.sendReceipt?.second?.let{it.id==id && it.queued}==true && !model.loadingThread}
+            return id
+        }
+        fun message(n:Int)=JSONObject().put("id","actual-$n").put("role","user").put("type","userMessage")
+            .put("turnId","turn-$n").put("text","好")
+        fun messageIds()=model.snapshot?.optJSONArray("messages").objects().filter{it.optString("text")=="好"}.map{it.getString("id")}
+        val first=submit(1)
+        compose.onNodeWithText("已加入电脑队列").assertIsDisplayed()
+        // Older connectors can deliver the canonical row without the phone id.
+        peer.messages.put(message(1));peer.publish()
+        until{model.snapshot?.optJSONArray("messages").objects().any{it.optString("id")=="actual-1"}}
+        Assert.assertEquals(listOf("actual-1"),messageIds())
+        compose.onNodeWithTag("chat-history").performScrollToNode(hasText("好"))
+        compose.onAllNodesWithText("好").assertCountEquals(1)
+        shot("queue-once")
+        val second=submit(2);Assert.assertNotEquals(first,second)
+        val tail=peer.messages.length()
+        peer.messages.put(message(2).put("id","queue-2").put("turnId","queued").put("type","queuedUserMessage").put("clientUserMessageId",second));peer.publish()
+        until{model.snapshot?.optJSONArray("messages").objects().any{it.optString("id")=="queue-2"}}
+        Assert.assertEquals(listOf("actual-1","queue-2"),messageIds())
+        compose.onNodeWithTag("chat-history").performScrollToNode(hasText("已排队 · 等待电脑处理"))
+        compose.onNodeWithText("已加入电脑队列").assertDoesNotExist()
+        shot("queue-second-keyboard")
+        // The IME + progress card can leave space for only one lazy row on a 320dp phone.
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithTag("chat-history").performScrollToNode(hasText("已排队 · 等待电脑处理"))
+        compose.onAllNodesWithText("好").assertCountEquals(2)
+        peer.messages.put(tail,message(2).put("clientUserMessageId",second));peer.publish()
+        until{model.snapshot?.optJSONArray("messages").objects().any{it.optString("id")=="actual-2"}}
+        Assert.assertEquals(listOf("actual-1","actual-2"),messageIds())
+        compose.onNodeWithTag("chat-history").performScrollToNode(hasText("电脑已接收"))
+        compose.onAllNodesWithText("好").assertCountEquals(2)
+        compose.onNodeWithText("已加入电脑队列").assertDoesNotExist()
+        Assert.assertEquals(2,peer.calls.count{it.optString("action").startsWith("message.s")})
     }
     @Test fun pendingReconnectQueriesOriginalIdOnlyAndPreservesNextDraft(){
         peer.receipts=true;peer.ignoreMessages=true;compose.runOnUiThread{model.reconnectNow()}

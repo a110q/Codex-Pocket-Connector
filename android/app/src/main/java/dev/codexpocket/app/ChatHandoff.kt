@@ -13,7 +13,8 @@ internal enum class SubmissionMode(val wire: String, val label: String) {
     STEER("steer", "立即补充"), QUEUE("queue", "排队发送")
 }
 
-internal data class SendReceipt(val id: String, val serverId: String?, val queued: Boolean, val rejected: Boolean, val preview: String) {
+internal data class SendReceipt(val id: String, val serverId: String?, val queued: Boolean, val rejected: Boolean) {
+    val statusUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
     fun matches(message: JSONObject): Boolean {
         if (rejected || message.optString("role") != "user") return false
         val client = message.turnIdOrNull("clientUserMessageId")

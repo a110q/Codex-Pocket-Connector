@@ -411,12 +411,20 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
   const turns = orderedTurns(state); const messages = []; const artifacts = []; const diffs = [];
   const userItems = turns.flatMap(turn => turn.items ?? []).filter(item => item.type === 'userMessage');
   const userIds = new Set(userItems.map(item => item.id).filter(Boolean));
-  const userClientIds = new Set(userItems.map(item => item.clientId ?? item.clientUserMessageId).filter(Boolean));
+  // A queue and the accepted row can use different aliases for the same id.
+  // Keep every explicit identity for matching, but expose only the preferred one.
+  const messageClientIds = item => [item.serverClientUserMessageId, item.clientUserMessageId, item.clientId].filter(id => typeof id === 'string' && id.length);
+  const explicitClientIds = new Set(userItems.flatMap(messageClientIds));
+  const userClientIds = new Set(explicitClientIds);
   for (const turn of turns) if (turn.params?.clientUserMessageId) userClientIds.add(turn.params.clientUserMessageId);
   const settings = normalizeThreadSettings(state);
   for (const turn of turns) {
     const turnId = turn.turnId ?? turn.id;
     const items = turn.items ?? [];
+    // Some desktop versions keep the original submission id only on the
+    // turn after dequeue. Never copy it onto a steer or override an item id.
+    const initialUser = items.find(item => item.type === 'userMessage');
+    const initialId = turn.params?.clientUserMessageId;
     const hasUserItem = items.some(item => item.type === 'userMessage' && (userItemText(item) || item.content?.some(part => part.type === 'localImage')));
     const delegationTexts = new Map(items.filter(item => item.type === 'functionCallOutput').map(item => [item, appToolUserText(item, turn.params?.turnTrigger)]).filter(([, text]) => text));
     if (!hasUserItem) {
@@ -431,10 +439,11 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
         // A desktop steering placeholder can survive in an older turn after
         // the accepted user message appears in canonical history. Match only
         // server/client identity; identical text can be two real submissions.
-        if (item.type === 'steeringUserMessage' && (userIds.has(item.serverUserMessageId) || userClientIds.has(item.serverClientUserMessageId ?? item.clientUserMessageId))) continue;
+        const clientIds = messageClientIds(item);
+        if (item.type === 'steeringUserMessage' && (userIds.has(item.serverUserMessageId) || clientIds.some(id => userClientIds.has(id)))) continue;
         const text = userItemText(item);
         const input = userMessage(text, [...(item.content ?? []), ...(item.input ?? [])]);
-        const clientId = item.serverClientUserMessageId ?? item.clientUserMessageId ?? item.clientId;
+        const clientId = clientIds[0] ?? (item === initialUser && !explicitClientIds.has(initialId) ? initialId : undefined);
         if (text || input.attachments?.length) messages.push({ ...base, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input, detail: JSON.stringify(item, null, 2) });
       } else if (delegationTexts.has(item)) {
         messages.push({ ...base, role: 'user', text: delegationTexts.get(item), source: 'desktop-app-tool-input' });
@@ -474,6 +483,7 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
   messages.forEach((message, order) => { message.key = `${message.turnId}:${message.id}`; message.order = order; });
   const activeTurn = [...turns].reverse().find(turn => turn.status === 'inProgress');
   const last = turns.at(-1);
+  const completedAt = last?.status === 'completed' ? last.completedAt : null;
   const stopped = stoppedTurn(last, live);
   const unconfirmed = !live && stoppedStatuses.has(last?.status) && !stopped;
   return {
@@ -482,6 +492,7 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
       status: state.threadRuntimeStatus?.type ?? state.status ?? (activeTurn ? 'active' : 'idle'),
       ...(state.threadRuntimeStatus ? { threadRuntimeStatus: state.threadRuntimeStatus } : {}),
       model: settings.model, reasoningEffort: settings.reasoningEffort, settings, currentPermissions: state.currentPermissions ?? null, updatedAt: state.updatedAt,
+      ...(Number.isFinite(completedAt) && completedAt > 0 ? { lastTurnCompletedAt: completedAt < 1e11 ? completedAt * 1000 : completedAt } : {}),
       lastTurnId: last?.turnId ?? last?.id ?? null, lastTurnStatus: unconfirmed ? 'unknown' : last?.status ?? null, activeTurnId: activeTurn?.turnId ?? activeTurn?.id ?? null },
     messages, requests: (state.requests ?? []).map(request => ({ id: request.id, method: request.method, params: request.params })),
     tokenUsage: state.latestTokenUsageInfo ?? state.tokenUsage ?? null,
