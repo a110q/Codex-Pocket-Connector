@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -297,15 +298,23 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun PendingCard(model: PocketModel, compact:Boolean=false, includeConnection:Boolean=false) {
-    if(model.pendingOperation==null)return
-    var details by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
+    val op=model.pendingOperation?:return
+    val pendingMessage=op.isChatSend() && model.selected?.let(op::targetsThread)==true
+    var details by remember(op.optString("id")) { mutableStateOf(false) }
+    var confirm by remember(op.optString("id")) { mutableStateOf(false) }
     val explanation=model.pendingStatus.ifBlank{"断线或超时后会自动查询执行结果。请先查看会话，避免重复发送。"}
     if(compact){
         Surface(color=MaterialTheme.colorScheme.tertiaryContainer,shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth().padding(vertical=4.dp)){
             Row(Modifier.padding(start=12.dp,end=4.dp).heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
                 if(model.busy&&model.connected){CircularProgressIndicator(Modifier.size(12.dp),strokeWidth=1.5.dp);Spacer(Modifier.width(8.dp))}
-                Text(if(includeConnection&&!model.connected)"连接未就绪 · 操作待确认"else if(!model.connected)"上次操作待确认，草稿可继续编辑"else if(model.busy)"正在确认操作结果…"else"上次操作结果待确认",Modifier.weight(1f),fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                val hint=when{
+                    !model.connected->"连接未就绪 · 操作待确认"
+                    pendingMessage && model.busy->"正在等待电脑接收…"
+                    pendingMessage->"送达待核对，暂勿重发"
+                    model.busy->"正在确认操作结果…"
+                    else->"上次操作结果待确认"
+                }
+                Text(hint,Modifier.weight(1f),fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                 TextButton(onClick={details=true}){Text("查看",fontSize=12.sp)}
             }
         }
@@ -371,7 +380,27 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val previewExpanded = (model.previewExpanded || editingAddress) && !previewCollapsed
     val browserFullscreen = previewExpanded && model.previewKind == "browser"
     BackHandler(enabled=browserFullscreen){focus.clearFocus();model.expandPreview(false)}
-    val requests=pendingThreadRequests(snapshot?.optJSONArray("requests"));val activeId=snapshot?.optJSONObject("thread")?.optString("activeTurnId");val active=activity.inFlight&&(!activeId.isNullOrBlank()&&activeId!="null")
+    val requests=pendingThreadRequests(snapshot?.optJSONArray("requests")).sortedByDescending(::isApprovalRequest)
+    var requestId by rememberSaveable{mutableStateOf<String?>(null)}
+    val currentRequest=requests.firstOrNull{it.optString("id")==requestId}?:requests.firstOrNull()
+    val activeId=runtimeThread.turnIdOrNull("activeTurnId");val active=activity.inFlight && activeId!=null
+    val modes=model.submissionModes()
+    var pickedMode by rememberSaveable{mutableStateOf<SubmissionMode?>(null)}
+    var pickedTurn by rememberSaveable{mutableStateOf<String?>(null)}
+    val mode=pickedMode?:modes.firstOrNull()
+    val expiredChoice=pickedMode!=null && (pickedTurn!=activeId || pickedMode !in modes)
+    val hasContent=model.draft.isNotBlank()||model.imagesFor(thread.getString("id")).isNotEmpty()||model.filesFor(thread.getString("id")).isNotEmpty()
+    LaunchedEffect(model.sendReceipt){
+        model.sendReceipt?.takeIf{it.first==threadIdentity(thread) && !it.second.rejected}?.let{pickedMode=null;pickedTurn=null}
+    }
+    val pendingMessage=model.pendingOperation?.takeIf{it.isChatSend() && it.targetsThread(thread)}
+    val receipt=model.sendReceipt?.takeIf{it.first==threadIdentity(thread)}?.second
+    val delivered=receipt?.let{r->messages.lastOrNull(r::matches)}
+    val receiptPreview=when{
+        pendingMessage!=null && messages.none{it.optString("role")=="user" && it.optString("clientUserMessageId")==pendingMessage.optString("id")} -> pendingMessage.sendPreview()
+        receipt!=null && delivered==null -> receipt.preview
+        else -> null
+    }
     val settings=snapshot?.optJSONObject("thread")?.optJSONObject("settings")?:JSONObject()
     val history=snapshot?.optJSONObject("history")
     val hasLater=history?.optBoolean("hasLater")==true
@@ -381,7 +410,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val continueOnComputer=snapshot?.optBoolean("live",true)==false || queued
     val queueUnavailable=snapshot?.optBoolean("queueUnavailable")==true
     val showStopped=stoppedId!=null && (!accepted || queued) && model.connected && model.chatSyncIssue==null
-    val showProgress=activity==ThreadActivity.RUNNING || model.chatSyncIssue!=null || showStopped || (accepted && !queued)
+    val showProgress=model.connected && (activity==ThreadActivity.RUNNING || model.chatSyncIssue!=null || showStopped || (accepted && !queued))
     val historyNotice=history!=null||history?.optBoolean("hasEarlier")==true||(snapshot!=null&&snapshot.optBoolean("historyComplete")!=true)||snapshot?.optString("source")=="desktop-history-summary"
     val lastText=messages.lastOrNull()?.optString("text")?.length?:0
     val rowKeys=buildList<String>{
@@ -394,14 +423,13 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
         if(hasLater)add("history-footer")
         if(!hasLater){
             if(artifacts.isNotEmpty()||changes!=null)add("artifacts")
-            requests.forEach{add("approval:"+it.optString("id"))}
+            currentRequest?.let{add("approval:"+it.optString("id"))}
             if(showProgress)add("task-progress")
             if(taskFailed)add("task-error")
+            if(receiptPreview!=null)add("send-receipt")
         }
     }
-    // The workspace labels a mixed queue as waiting for approval. Match that label when locating the card.
-    val nextRequest=requests.firstOrNull{activity==ThreadActivity.APPROVAL&&isApprovalRequest(it)}?:requests.firstOrNull()
-    val pendingIndex=nextRequest?.let{rowKeys.indexOf("approval:"+it.optString("id"))}?:-1
+    val pendingIndex=currentRequest?.let{rowKeys.indexOf("approval:"+it.optString("id"))}?:-1
     val pendingInView by remember(list){derivedStateOf{
         list.layoutInfo.visibleItemsInfo.any{it.key.toString().startsWith("approval:")}
     }}
@@ -523,7 +551,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 Row(verticalAlignment=Alignment.CenterVertically){
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon("文件夹",Modifier.size(12.dp))}
                     Spacer(Modifier.width(5.dp));Text(project?.label()?:snapshot?.optJSONObject("thread")?.optString("cwd")?.takeIf{it.isNotBlank()&&it!="null"}?.substringAfterLast('/')?:"独立对话",Modifier.weight(1f,false),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    if(snapshot!=null){
+                    if(snapshot!=null && (model.connected || model.pendingOperation==null)){
                         val stale=!model.connected || model.chatSyncIssue!=null
                         val stateColor=when{stale->PocketPalette.muted;activity.waiting->MaterialTheme.colorScheme.tertiary;activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.primary}
                         val taskLabel=when{
@@ -569,7 +597,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
         }
         if(connectionDetails)ConnectionDetailsDialog(model){connectionDetails=false}
         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-        if(!keyboardOpen||model.pendingOperation==null)ChatConnectionNotice(model)
+        if(model.pendingOperation==null)ChatConnectionNotice(model)
         threadManagementLabel(thread)?.let{label->
             Text(if(thread.optString("managementStatus")=="pending"&&thread.optString("managementReason")!="verifying")"$label · 电脑连接器会自动处理" else label,
                 Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -604,6 +632,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                         model.locatedSearchResult?.takeIf{it.optString("key")==messageKey(message)}?.let{hit->SearchLocationNotice(hit,model::showSearchOriginal,model::clearSearchLocation)}
                         MessageCard(message,model::openLink,onDetail={mode->model.showMessage(message,mode)},onRelated=model::openAgentThread,imageSupport=MarkdownImageSupport("${model.profile?.optString("hostId")}:${thread.optString("id")}:${model.connected}",model::inlineImageBitmap,model::openLink),onCodeInteraction={followLatest=false},images={MessageImages(message.optJSONArray("attachments").objects().filter{it.optString("type")=="image"},model.connected,model::attachmentBitmap,model::preview);MessageFiles(message.optJSONArray("attachments").objects(),model.connected,model::preview)})
+                        if(message===delivered && message.optString("type")!="queuedUserMessage")ReceiptLine("电脑已接收")
                     }
                 }
             }
@@ -617,7 +646,14 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             if(!hasLater&&(artifacts.isNotEmpty()||changes!=null))item(key="artifacts"){
                 key(thread.optString("id")){ChatDeliverables(artifacts,changes,model.connected,onPreview={file->focus.clearFocus();model.preview(file)},onAll={focus.clearFocus();showResults=true},onExpanded={followLatest=false;revealDeliverables=true})}
             }
-            if(!browserFullscreen&&!hasLater)items(requests,key={"approval:"+it.optString("id")}){ApprovalCard(it,model)}
+            if(!browserFullscreen&&!hasLater && currentRequest!=null)item(key="approval:"+currentRequest.optString("id")){
+                Column{
+                    if(requests.size>1)RequestPicker(requests,currentRequest){ requestId=it;revealPending() }
+                    key(currentRequest.optString("method"),currentRequest.optJSONObject("params")?.toString()){
+                        ApprovalCard(currentRequest,model)
+                    }
+                }
+            }
             if(!hasLater&&showProgress)item(key="task-progress"){
                 when {
                     showStopped -> StoppedTask(snapshot?.optJSONObject("stoppedTurn")?.optLong("durationMs",-1L),when {
@@ -627,10 +663,21 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         else -> null
                     })
                     accepted && model.connected && model.chatSyncIssue==null -> Text("已发送“继续”，等待电脑处理。",fontSize=13.sp,color=PocketPalette.muted)
-                    else -> LiveTaskProgress(activity,model.connected,model.chatSyncIssue,messages){model.refreshSelectedSnapshot(force=true)}
+                    else -> LiveTaskProgress(activity,model.connected,model.chatSyncIssue,messages,activeId){model.refreshSelectedSnapshot(force=true)}
                 }
             }
             if(!hasLater&&taskFailed)item(key="task-error"){TaskErrorCard(taskError){message->model.showMessage(message,if(message.optBoolean("hasDetail"))"detail"else"text")}}
+            if(!hasLater && receiptPreview!=null)item(key="send-receipt"){
+                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Text(receiptPreview,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    when{
+                        pendingMessage!=null->ReceiptLine(if(model.connected && model.busy)"正在发送" else "送达待核对，暂勿重发",pending=true)
+                        receipt?.rejected==true->ReceiptLine("未发送",rejected=true)
+                        receipt?.queued==true->ReceiptLine("已加入电脑队列",pending=true)
+                        else->ReceiptLine("电脑已接收")
+                    }
+                }
+            }
 
         }
             if(requests.isNotEmpty()&&!pendingInView&&!model.loadingThread&&!focusPendingAction&&!jumpToPending){
@@ -645,7 +692,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
         snackbar?.let{SnackbarHost(it,Modifier.fillMaxWidth().padding(horizontal=14.dp))}
         if(!editingAddress&&!browserFullscreen)Column(Modifier.fillMaxWidth()){
 
-            PendingCard(model,compact=true,includeConnection=keyboardOpen)
+            PendingCard(model,compact=true,includeConnection=true)
             FileMentionSuggestions(model){tools="files"}
             OutgoingImageStrip(model,thread.getString("id"))
             OutgoingFileStrip(model,thread.getString("id"))
@@ -653,6 +700,25 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             model.imageStatus?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)}
             Column(Modifier.padding(horizontal=12.dp).padding(top=8.dp,bottom=if(keyboardOpen)4.dp else 12.dp)){
                 if(!keyboardOpen)ComposerSettings(settings,model.connected&&!model.loadingThread&&!model.busy){section->focus.clearFocus();settingsSection=section;showSettings=true}
+                if(hasContent && model.connected && model.pendingOperation==null && !model.busy){
+                    when{
+                        expiredChoice->TextButton(onClick={pickedMode=null;pickedTurn=null},modifier=Modifier.heightIn(min=48.dp)){
+                            Text("任务状态已变化，重新选择发送方式",style=MaterialTheme.typography.labelMedium)
+                        }
+                        modes.size>1->Row(Modifier.fillMaxWidth().testTag("send-modes").liquidSelection(listOf(1f,1f)){modes.indexOf(mode).toFloat()}.padding(3.dp)){
+                            modes.forEach{option->
+                                Surface(onClick={pickedMode=option;pickedTurn=activeId},color=Color.Transparent,
+                                    modifier=Modifier.weight(1f).heightIn(min=48.dp).semantics{selected=option==mode},shape=RoundedCornerShape(50)){
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                                        PocketIcon(if(option==SubmissionMode.QUEUE)"时钟"else"发送",Modifier.size(15.dp))
+                                        Spacer(Modifier.width(6.dp));Text(option.label,style=MaterialTheme.typography.labelMedium,fontWeight=if(option==mode)FontWeight.SemiBold else FontWeight.Normal)
+                                    }
+                                }
+                            }
+                        }
+                        activity==ThreadActivity.RUNNING->Text(mode?.label?:"由电脑决定补充或排队",Modifier.padding(start=12.dp,bottom=4.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Surface(modifier=Modifier.testTag("chat-composer").pocketGlass(28.dp,strong=true),shape=RoundedCornerShape(28.dp),color=Color.Transparent,
                     border=BorderStroke(if(composerFocused)2.dp else 1.dp,if(composerFocused)MaterialTheme.colorScheme.primary else Color.Transparent)){
@@ -662,16 +728,15 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                             modifier=Modifier.weight(1f).heightIn(min=48.dp,max=136.dp).padding(vertical=6.dp).onFocusChanged{composerFocused=it.isFocused}.semantics{contentDescription="聊天输入框"},maxLines=5,decorationBox={inner->
                                 Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterStart){if(model.draft.isEmpty())Text("发送消息，或补充任务要求…",fontSize=15.sp,lineHeight=22.sp,color=PocketPalette.muted,maxLines=2,overflow=TextOverflow.Ellipsis);inner()}
                             })
-                        val hasContent=model.draft.isNotBlank()||model.imagesFor(thread.getString("id")).isNotEmpty()||model.filesFor(thread.getString("id")).isNotEmpty()
                         val empty=!hasContent && model.referencesFor().isEmpty()
                         val stop=active && empty && snapshot?.optBoolean("live",true)==true && model.chatSyncIssue==null && !hasLater
                         val resume=showStopped && empty && !hasLater && !thread.optBoolean("archived") && thread.optString("managementStatus")!="pending"
                         val ready=model.connected&&!model.busy&&!model.checkingContinuation&&model.pendingOperation==null
-                        val enabled=ready && (hasContent || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
+                        val enabled=ready && ((hasContent && !expiredChoice) || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
                         val kind=when{stop->"停止";resume->"继续";else->"发送"}
                         val actionLabel=when{!resume->kind;continueOnComputer->"请在电脑上继续";queueUnavailable->"正在核对排队消息";else->"继续任务"}
                         val sendTouch=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
-                        Surface(onClick={when{stop->model.stopTurn();resume->stoppedId?.let(model::continueTurn);else->model.send(model.draft)}},enabled=enabled,interactionSource=sendTouch,
+                        Surface(onClick={when{stop->model.stopTurn();resume->stoppedId?.let(model::continueTurn);else->model.sendDraft(model.draft,null,mode,pickedTurn?:activeId)}},enabled=enabled,interactionSource=sendTouch,
                             modifier=Modifier.size(48.dp).liquidPress(sendTouch).semantics{contentDescription=actionLabel},shape=RoundedCornerShape(24.dp),
                             color=when{resume&&enabled->MaterialTheme.colorScheme.onSurface;hasContent&&enabled->MaterialTheme.colorScheme.primary;else->PocketPalette.lavender},
                             contentColor=when{resume&&enabled->MaterialTheme.colorScheme.surface;hasContent&&enabled->MaterialTheme.colorScheme.onPrimary;else->MaterialTheme.colorScheme.primary.copy(alpha=if(enabled)1f else .45f)},
@@ -805,13 +870,45 @@ fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low
     }
 }
 
+@Composable private fun ReceiptLine(label:String,pending:Boolean=false,rejected:Boolean=false){
+    val tint=when{rejected->MaterialTheme.colorScheme.error;pending->MaterialTheme.colorScheme.tertiary;else->MaterialTheme.colorScheme.onSurfaceVariant}
+    Row(Modifier.fillMaxWidth().testTag("send-receipt"),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.End){
+        CompositionLocalProvider(LocalContentColor provides tint){PocketIcon(when{rejected->"关闭";pending->"时钟";else->"检查"},Modifier.size(14.dp))}
+        Spacer(Modifier.width(5.dp));Text(label,color=tint,style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable private fun RequestPicker(requests:List<JSONObject>,current:JSONObject,onSelect:(String)->Unit){
+    var expanded by remember{mutableStateOf(false)}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+        Text("第 ${requests.indexOf(current)+1} 条，共 ${requests.size} 条",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+        TextButton(onClick={expanded=true},modifier=Modifier.heightIn(min=48.dp)){
+            Text("全部请求");Spacer(Modifier.width(4.dp));PocketIcon("下拉",Modifier.size(16.dp))
+        }
+    }
+    if(expanded)AlertDialog(onDismissRequest={expanded=false},title={Text("待处理请求")},text={
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max=400.dp)){
+            items(requests.size){i->
+                val request=requests[i];val params=request.optJSONObject("params")
+                val summary=listOf(params?.optString("command"),params?.optJSONArray("questions")?.optJSONObject(0)?.optString("question"),params?.optString("reason"),params?.optString("message"))
+                    .firstOrNull{!it.isNullOrBlank() && it!="null"}?:if(isApprovalRequest(request))"授权请求"else"等待回答"
+                Row(Modifier.fillMaxWidth().clickable{expanded=false;onSelect(request.optString("id"))}.semantics{selected=request===current}.heightIn(min=56.dp).padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("${i+1}.",Modifier.widthIn(min=28.dp),style=MaterialTheme.typography.labelMedium)
+                    Text(summary,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    if(request===current)PocketIcon("检查",Modifier.size(18.dp))
+                }
+            }
+        }
+    },confirmButton={TextButton(onClick={expanded=false}){Text("返回")}})
+}
+
 @Composable fun ApprovalCard(request:JSONObject,model:PocketModel) {
     if(request.optString("method") in listOf("item/permissions/requestApproval","mcpServer/elicitation/request")){ExtendedApprovalCard(request,model);return}
     val method=request.optString("method");val params=request.optJSONObject("params")?:JSONObject()
     val question=method=="item/tool/requestUserInput"
     val supported=question||method=="item/commandExecution/requestApproval"||method=="item/fileChange/requestApproval"
     var details by remember(request.optString("id")){mutableStateOf(false)}
-    val enabled=model.connected&&!model.busy&&model.pendingOperation==null
+    val enabled=model.canRespond(request)
     Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.30f)),modifier=Modifier.fillMaxWidth()){
         Column(Modifier.padding(horizontal=14.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             val summary=if(question)params.optJSONArray("questions").objects().firstOrNull()?.optString("question").orEmpty()else params.optString("command").ifBlank{params.optString("reason")}

@@ -56,7 +56,7 @@ internal fun supportsForm(schema:JSONObject)=supportsSimpleForm(normalizedForm(s
     val supported=permission||mode=="url"||generic
     var urlOpened by remember(request.optString("id")){mutableStateOf(false)}
     var details by remember(request.optString("id")){mutableStateOf(false)}
-    val enabled=model.connected&&!model.busy&&model.pendingOperation==null
+    val enabled=model.canRespond(request)
     Surface(color=MaterialTheme.colorScheme.tertiaryContainer,shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().padding(vertical=8.dp)) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Text(if(permission)"需要目录或网络权限"else"${params.optString("serverName","工具")} 需要你的操作",fontWeight=FontWeight.SemiBold,fontSize=14.sp)
@@ -170,6 +170,6 @@ internal fun supportsForm(schema:JSONObject)=supportsSimpleForm(normalizedForm(s
         else "「本次会话允许」在当前会话内持续有效。",style=MaterialTheme.typography.bodyMedium)
     if(amendments.any{it is JSONObject})Text("保存规则会影响今后匹配该规则的请求。",color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.bodyMedium)
     amendments.forEach{choice->val label=if(choice is JSONObject){val network=choice.optJSONObject("applyNetworkPolicyAmendment")?.optJSONObject("network_policy_amendment");if(network!=null)"${if(network.optString("action")=="allow")"保存允许规则"else"保存拒绝规则"} · ${network.optString("host")}"else"保存命令前缀规则：${choice.optJSONObject("acceptWithExecpolicyAmendment")?.optJSONArray("execpolicy_amendment")}"}else when(choice.toString()){ "accept"->"允许本次";"acceptForSession"->"本次会话允许";"decline"->"拒绝";"cancel"->"取消请求";else->choice.toString()}
-        OutlinedButton(onClick={model.approve(request,choice);onSubmitted()},enabled=model.connected&&!model.busy&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=MaterialTheme.shapes.medium){Text(label,fontSize=14.sp)}
+        OutlinedButton(onClick={model.approve(request,choice);onSubmitted()},enabled=model.canRespond(request),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=MaterialTheme.shapes.medium){Text(label,fontSize=14.sp)}
     }
 }

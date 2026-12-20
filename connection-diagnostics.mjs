@@ -30,14 +30,14 @@ const codes = new Set([
   'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
   'ERR_SSL_WRONG_VERSION_NUMBER', 'WS_ERR_UNEXPECTED_RSV_1', 'WS_ERR_INVALID_UTF8',
   'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH', 'WS_ERR_UNEXPECTED_MASK', 'WS_ERR_EXPECTED_MASK',
-  'PROCESS_EXIT', 'INVALID_JSON', 'FRAME_TOO_LARGE', 'NO_MODELS',
+  'PROCESS_EXIT', 'INVALID_JSON', 'FRAME_TOO_LARGE', 'NO_MODELS', 'CODEX_PROTOCOL_MISMATCH',
 ]);
 const enums = {
   role: ['desktop', 'mobile'], platform: ['win32', 'darwin', 'linux', 'freebsd', 'openbsd', 'aix', 'sunos'],
   arch: ['x64', 'arm64', 'ia32', 'arm', 'ppc64', 's390x', 'riscv64', 'loong64'],
   stage: ['discovery', 'spawn', 'initialize', 'catalog', 'desktop-ipc', 'stdio', 'shared-socket', 'shared-proxy', 'protocol', 'connect'],
   transport: ['stdio', 'shared-socket', 'shared-proxy'], mode: ['cloud', 'lan', 'selfhost'],
-  method: ['initialize', 'model/list', 'thread/list', 'project/list'],
+  method: ['initialize', 'model/list', 'thread/list', 'project/list', 'thread/turns/list', 'thread/read', 'thread/queue/list'],
   reason: ['replaced', 'authorization-failed', 'heartbeat-timeout', 'transport-error', 'transport-closed',
     'server-stop', 'invalid-frame', 'invalid-json', 'binary-frame', 'backpressure', 'invalid-diagnostic', 'rate-limit'],
   signal: ['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGABRT', 'SIGSEGV', 'SIGILL', 'SIGBUS', 'SIGQUIT', 'SIGHUP', 'SIGPIPE'],

@@ -10,6 +10,7 @@ import { diagnosticError, safeDiagnosticDetails } from './connection-diagnostics
 export { resolveCodexCLI as findCodexCLI } from './codex-installation.mjs';
 import { codexCandidates, validateCodexCLI, codexLaunchError, preferredLaunchError } from './codex-installation.mjs';
 const startupMethods = new Set(['initialize', 'model/list', 'thread/list', 'project/list']);
+export const protocolMismatch = () => Object.assign(new Error('电脑上的 Codex 返回了无法识别的数据，请检查连接器更新后再试。'), { code: 'CODEX_PROTOCOL_MISMATCH', stage: 'protocol' });
 const mutatingRequest = method => /^(turn\/|review\/start|thread\/(start|archive|unarchive|delete|name\/set|settings\/update|queue\/add)|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method);
 
 // JSON-RPC over a private process, the official stdio proxy, or a local socket.
@@ -193,7 +194,13 @@ export class AppServerClient extends EventEmitter {
     const result = []; const seen = new Set(); let cursor;
     do {
       const page = await this.request(method, { ...params, limit: 100, ...(cursor ? { cursor } : {}) });
-      result.push(...(page.data ?? [])); cursor = page.nextCursor;
+      // A missing data field is not an empty page, even on the final request.
+      if (!Array.isArray(page?.data) || (page.nextCursor != null && typeof page.nextCursor !== 'string')) {
+        const error = protocolMismatch();
+        this.diagnostic('appserver.protocol.error', { ...diagnosticError(error), method });
+        throw error;
+      }
+      result.push(...page.data); cursor = page.nextCursor;
       if (cursor && seen.has(cursor)) throw new Error('Codex 分页游标重复，请重新连接。');
       if (cursor) seen.add(cursor);
     } while (cursor);

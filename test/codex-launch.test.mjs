@@ -31,7 +31,7 @@ test('synchronous EPERM advances to a verified candidate and actually initialize
   t.after(() => client.closeAndWait()); client.on('diagnostic', row => diagnostics.push(row));
   await client.connect();
   assert.deepEqual(attempts, [first, second]); assert.equal(confirmed, second);
-  assert(Array.isArray(await client.pages('model/list')));
+  assert.deepEqual((await client.pages('model/list')).map(item => item.model), ['fixture-model']);
   assert(diagnostics.some(row => row.event === 'appserver.spawn.failed' && row.details.code === 'EPERM'));
   assert(!JSON.stringify(diagnostics).includes('PRIVATE-PATH'));
 });

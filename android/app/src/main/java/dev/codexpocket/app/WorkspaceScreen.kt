@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.platform.testTag
@@ -172,7 +173,37 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                 (pageFilter==WorkspaceFilter.ALL||children.isNotEmpty())&&(query.isEmpty()||p.label().contains(query,true)||children.any(::matches))
             }
             val standalone=threads.filter{thread->model.projects.none{threadBelongsToProject(thread,it)}}.filter(::matches)
-            LazyColumn(Modifier.fillMaxSize().then(if(page==pager.currentPage)Modifier else Modifier.clearAndSetSemantics{}).testTag("workspace-list-${pageFilter.name}").navigationBarsPadding(),contentPadding=PaddingValues(start=12.dp,end=12.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            val list=rememberLazyListState()
+            val lastChat=if(!activeOnly && !model.showArchived && pageFilter==WorkspaceFilter.ALL && !searching && query.isEmpty())model.recentThread else null
+            val resumeKey=lastChat?.let(::threadIdentity)
+            var previousResume by remember{mutableStateOf(resumeKey)}
+            // Keep a top-of-list user at the top when search restores the first row. Otherwise
+            // LazyColumn anchors to the first project and hides the newly inserted shortcut.
+            if(previousResume!=resumeKey){
+                val atTop=list.firstVisibleItemIndex==0 && list.firstVisibleItemScrollOffset==0
+                SideEffect{
+                    previousResume=resumeKey
+                    if(atTop && resumeKey!=null)list.requestScrollToItem(0)
+                }
+            }
+            LazyColumn(Modifier.fillMaxSize().then(if(page==pager.currentPage)Modifier else Modifier.clearAndSetSemantics{}).testTag("workspace-list-${pageFilter.name}").navigationBarsPadding(),state=list,contentPadding=PaddingValues(start=12.dp,end=12.dp,bottom=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                lastChat?.let { recent ->
+                        item(key="resume:"+threadIdentity(recent)){
+                            val project=model.projects.firstOrNull{threadBelongsToProject(recent,it)}?.label()?:"独立对话"
+                            Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel="回到上次对话"){
+                                model.recentThread?.takeIf{threadIdentity(it)==threadIdentity(recent)}?.let(model::openThread)
+                            }.testTag("resume-chat").heightIn(min=64.dp).padding(horizontal=8.dp,vertical=8.dp),
+                                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon("时钟",Modifier.size(20.dp))}
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                                    Text("回到上次对话 · $project",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text(recent.label(),style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                }
+                                PocketIcon("前往",Modifier.size(18.dp))
+                            }
+                            HorizontalDivider(Modifier.padding(horizontal=8.dp),color=MaterialTheme.colorScheme.outlineVariant)
+                        }
+                }
                 if(activeOnly){
                     val shown=threads.filter(::matches)
                     if(shown.isEmpty())item{WorkspaceEmpty(pageFilter,search,true,model.runtimeStatusAvailable,keyboardOpen)}
@@ -277,6 +308,9 @@ internal fun matchesWorkspaceSearch(thread:JSONObject,projects:List<JSONObject>,
                     Text(thread.label(),style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                     if(managementLabel!=null)Text(managementLabel,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     else if(activity.actionable)Text((if(model.connected)""else"上次状态 · ")+activity.label,style=MaterialTheme.typography.bodySmall,color=accent)
+                    if(managementLabel==null && model.connected)model.progressFor(thread)?.let{progress->
+                        Text(progress,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    }
                 }
                 if(model.hasUnseenCompletion(thread)){Spacer(Modifier.width(8.dp));CompletionDot("${thread.label()}：任务已完成，未查看")}
                 val time=threadTime(thread)

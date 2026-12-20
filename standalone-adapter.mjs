@@ -7,7 +7,7 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeQueuedMessages, orderedTurns, normalizeProjectMembership, normalizeLocalProjectHost, checkContinuation } from './desktop-adapter.mjs';
-import { AppServerClient } from './app-server-client.mjs';
+import { AppServerClient, protocolMismatch } from './app-server-client.mjs';
 import { localCodexHome, localControlSocket } from './desktop-sharing.mjs';
 import { DesktopOwnerBridge } from './desktop-owner-bridge.mjs';
 import { CompatibleDesktopRuntime } from './desktop-runtime.mjs';
@@ -16,6 +16,10 @@ const modes = { 'read-only': { permissions: ':read-only', approvalPolicy: 'on-re
 const string = (value, label, length = 100000) => { if (typeof value !== 'string' || !value.trim() || value.length > length) throw new Error(`${label}无效`); return value; };
 const writerConflictId = error => /^thread ([\w-]+) already has an active writer[.!]?$/i.exec(error.message)?.[1];
 const writerConflict = error => !!writerConflictId(error);
+// Some Codex versions reject an unknown top-level method while decoding the
+// request enum. Other -32600 errors (including invalid params) are not optional.
+const methodUnavailable = (error, method) => error.code === -32601 ||
+  (error.code === -32600 && error.message?.startsWith(`Invalid request: unknown variant \`${method}\`, expected `));
 const isPendingManagement = entry => entry?.phase === 'waiting' || entry?.phase === 'verify';
 const managementReason = entry => entry.phase === 'verify' ? 'verifying' : entry.reason ?? 'retrying';
 const nativeManagementEvents = new Map([
@@ -37,6 +41,8 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.nextAutomaticReset = 0;
     this.sharedDesktop = null; this.sharedConnecting = null; this.sharedRetryAt = 0; this.sharedGeneration = 0;
     this.sharedThreads = new Set(); this.sharedAttachments = new Map(); this.approvalServers = new Map();
+    this.queueUnsupportedServers = new WeakSet();
+    this.queueWriteUnsupported = new WeakSet();
     this.runtimeReader = options.runtimeReader ?? null; this.runtimeRetryAt = 0;
     this.runtimeCache = new Map(); this.runtimeRefresh = null; this.runtimeTimer = null; this.runtimeMonitoring = false;
     this.runtimeStream = randomUUID(); this.runtimeSequence = 0; this.runtimeGeneration = 0;
@@ -70,8 +76,18 @@ export class StandaloneAdapter extends DesktopAdapter {
     let deadline;
     const initialize = async () => {
       await this.server.connect(); current();
-      const [models] = await Promise.all([this.server.pages('model/list'), this.server.request('thread/list', { limit: 1, useStateDbOnly: true, modelProviders: [] }), this.server.request('project/list', { limit: 1 })]);
+      const [models, , projectListAvailable] = await Promise.all([
+        this.server.pages('model/list'),
+        this.server.request('thread/list', { limit: 1, useStateDbOnly: true, modelProviders: [] }),
+        this.server.request('project/list', { limit: 1 }).then(() => true, error => {
+          if (!methodUnavailable(error, 'project/list')) throw error;
+          return false;
+        }),
+      ]);
       current();
+      this.projectListUnavailable = !projectListAvailable;
+      this.queueUnsupportedServers = new WeakSet();
+      this.queueWriteUnsupported = new WeakSet();
       this.models = models.filter(model => !model.hidden).map(model => ({ id: model.model, reasoningEfforts: model.supportedReasoningEfforts.map(value => value.reasoningEffort) }));
       if (!this.models.length) throw Object.assign(new Error('Codex 尚未提供可用模型，请先登录并配置模型。'), { code: 'NO_MODELS', stage: 'catalog' });
       try { await this.ensureDesktopIpc(); } catch (error) { this.emit('diagnostic', { event: 'desktop.ipc.unavailable', details: { code: error.code, stage: 'desktop-ipc' } }); /* Stored history remains available while the desktop is closed. */ }
@@ -452,6 +468,14 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (catalog.projectAuthority === 'desktop-state') return { projects: catalog.projects.map(normalizeLocalProjectHost),
       catalog: { localComplete: !liveUnavailable && catalog.localComplete === true, live: false, source: 'desktop-visible-projects-state',
         limitations: [...(catalog.limitations ?? []), ...(liveUnavailable ? ['桌面实时项目清单暂不可用，当前显示已保存的本地清单，完整性尚未确认。'] : [])] } };
+    if (this.projectListUnavailable) {
+      // Legacy catalogs can still contain deleted projects. Never revive them.
+      if (catalog.projectAuthority !== 'canonical' || catalog.localComplete !== true) {
+        throw new Error('电脑上的 Codex 暂不提供项目列表，且无法核对本地项目。请打开 Codex 并检查连接器更新。');
+      }
+      return { projects: catalog.projects.map(normalizeLocalProjectHost), catalog: { localComplete: false, live: false,
+        source: 'desktop-local-metadata', limitations: [...(catalog.limitations ?? []), '当前显示电脑已保存的项目，实时项目列表暂不可用。'] } };
+    }
     const values = await this.server.pages('project/list');
     const projects = catalog.projectAuthority === 'canonical' ? [] : [...catalog.projects];
     for (const value of values) {
@@ -567,11 +591,19 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.releaseTimers.set(threadId, timer);
   }
   async storedState(threadId, server = this.serverFor(threadId)) {
-    const { thread } = await server.request('thread/read', { threadId, includeTurns: true });
+    const thread = (await server.request('thread/read', { threadId, includeTurns: true }))?.thread;
     // Paginated histories explicitly require the turns endpoint. Do not silently
     // present an empty metadata response as complete history.
-    let turns = thread.turns ?? [];
-    if (thread.historyMode === 'paginated') turns = await server.pages('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc' });
+    if (!thread || thread.id !== threadId || ![undefined, 'legacy', 'paginated'].includes(thread.historyMode) ||
+        (thread.historyMode !== 'paginated' && !Array.isArray(thread.turns))) {
+      const error = protocolMismatch();
+      this.emit('diagnostic', { event: 'appserver.protocol.error', details: { method: 'thread/read', code: error.code, stage: error.stage } });
+      throw error;
+    }
+    const turns = thread.historyMode === 'paginated'
+      ? await server.pages('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc' })
+      : thread.turns;
+    if (!Array.isArray(turns)) throw protocolMismatch();
     const old = this.states.get(threadId) ?? {};
     const state = { ...old, ...thread, title: thread.name || old.title || thread.preview || '新对话', turns, threadRuntimeStatus: thread.status, turnsPagination: { hasLoadedOldest: true }, requests: [...this.approvals.values()].filter(r => r.params.threadId === threadId), latestModel: thread.model ?? old.latestModel, latestReasoningEffort: thread.reasoningEffort ?? old.latestReasoningEffort };
     this.states.set(threadId, state); return state;
@@ -603,34 +635,45 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     // Read the queue before history. If the writer consumes an item between
     // the two reads, normalizeSnapshot keeps only the canonical message.
+    const server = this.serverFor(threadId);
     const queue = shared || this.ownedThreads.has(threadId) || this.canUseDesktopQueue()
       ? await this.readServerQueuedMessages(threadId, 'local') : [];
     const state = await this.storedState(threadId);
     const live = this.ownedThreads.has(threadId) || (shared && this.sharedThreads.has(threadId) && !!this.sharedDesktop);
     if (!live && options.liveOnly) throw this.ownerUnavailable(threadId);
     const snapshot = normalizeSnapshot(state, { queuedMessages: normalizeQueuedMessages(queue), live });
+    if (live && server === this.serverFor(threadId) && this.activeSubmissionTurn(state)) {
+      snapshot.sendModes = queue !== null && !this.queueWriteUnsupported.has(server) ? ['steer', 'queue'] : ['steer'];
+    }
     if (live && snapshot.stoppedTurn && queue === null) snapshot.queueUnavailable = true;
     return { ...snapshot, tokenUsage:this.extensions.tokens.get(threadId)??null, source: 'codex-app-server', live, ...(!live ? { liveUnavailable: '正在定时读取对话，实时连接会自动重试' } : {}) };
   }
+  get serverQueueUnsupported() { return this.queueUnsupportedServers.has(this.server); }
   canUseDesktopQueue() {
     return (this.options.platform ?? process.platform) === 'darwin' && this.options.sharedDesktop !== false &&
       typeof this.options.privateDesktopRunning === 'function' && !this.serverQueueUnsupported;
   }
   async readServerQueuedMessages(threadId, hostId) {
-    if (!this.ready || hostId !== 'local' || this.serverQueueUnsupported) return null;
+    if (!this.ready || hostId !== 'local') return null;
+    const server = this.serverFor(threadId), unsupported = this.queueUnsupportedServers;
+    if (unsupported.has(server)) return null;
     const messages = [], seen = new Set(); let cursor = null;
     try {
       do {
         // Listing a queue does not resume the thread or acquire its writer.
-        const page = await this.serverFor(threadId).request('thread/queue/list', { threadId, cursor, limit: 100 }, 3000);
-        if (!Array.isArray(page.data)) return null;
+        const page = await server.request('thread/queue/list', { threadId, cursor, limit: 100 }, 3000);
+        if (!this.ready || unsupported !== this.queueUnsupportedServers || server !== this.serverFor(threadId)) return null;
+        if (!Array.isArray(page?.data) || (page.nextCursor != null && typeof page.nextCursor !== 'string')) return null;
         messages.push(...page.data); cursor = page.nextCursor;
         if (cursor != null && seen.has(cursor)) throw new Error('Repeated queue cursor');
         seen.add(cursor);
       } while (cursor != null);
       return messages;
     } catch (error) {
-      if (error.code === -32601) this.serverQueueUnsupported = true;
+      if (methodUnavailable(error, 'thread/queue/list') && !unsupported.has(server)) {
+        unsupported.add(server);
+        this.emit('diagnostic', { event: 'appserver.request.failed', details: { method: 'thread/queue/list', code: error.code, stage: 'protocol' } });
+      }
       return null;
     }
   }
@@ -675,7 +718,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       item = match(page.data ?? []);
     } catch {}
     if (item) return { threadId, submitted: true, confirmed: true, messageId: item.serverUserMessageId ?? item.id };
-    if (this.canUseDesktopQueue()) {
+    if (this.ownedThreads.has(threadId) || this.sharedThreads.has(threadId) || this.canUseDesktopQueue()) {
       const queue = await this.readServerQueuedMessages(threadId, 'local');
       const queued = queue?.find(m => m.id && m.clientUserMessageId === clientUserMessageId);
       if (queued) return { threadId, queued: true, queuedSubmissionId: queued.id };
@@ -710,19 +753,52 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (!queue || !this.ready || this.ownedThreads.has(threadId) || this.sharedThreads.has(threadId)) throw this.ownerUnavailable(threadId);
     const existing = queue.find(m => m.id && m.clientUserMessageId === clientUserMessageId);
     if (existing) return { threadId, queued: true, queuedSubmissionId: existing.id };
+    return this.addToQueue(this.server, threadId, input, clientUserMessageId);
+  }
+  async addToQueue(server, threadId, input, clientUserMessageId, explicit = false) {
     try {
-      const { queuedSubmission } = await this.server.request('thread/queue/add', { threadId, input, clientUserMessageId });
+      const { queuedSubmission } = await server.request('thread/queue/add', { threadId, input, clientUserMessageId });
       if (queuedSubmission?.id && queuedSubmission.clientUserMessageId === clientUserMessageId) {
         return { threadId, queued: true, queuedSubmissionId: queuedSubmission.id };
       }
     } catch (error) {
+      if (!error.uncertain && methodUnavailable(error, 'thread/queue/add')) {
+        this.queueWriteUnsupported.add(server);
+        if (!explicit) throw this.ownerUnavailable(threadId);
+        throw notSubmitted(new Error('当前 Codex 不支持排队，草稿已保留。请重新选择发送方式。'));
+      }
       if (error.notSubmitted || (!error.uncertain && [-32600, -32601, -32602].includes(error.code))) throw this.ownerUnavailable(threadId);
     }
     const receipt = await this.confirmMessage({ threadId, clientUserMessageId });
     if (receipt) return receipt;
     throw Object.assign(new Error('正在确认电脑是否已接收这条消息，请勿重复发送。'), { uncertain: true });
   }
-  async sendMessageLocked(args) {
+  activeSubmissionTurn(state) {
+    if (state.status?.type !== 'active' || state.canAcceptDirectInput === false || state.ephemeral || state.archived) return null;
+    const last = state.turns.at(-1);
+    return last?.status === 'inProgress' && typeof last.id === 'string' ? last.id : null;
+  }
+  async submitActive(args, input) {
+    const { threadId, expectedTurnId, clientUserMessageId, mode } = args;
+    const server = this.serverFor(threadId);
+    const available = () => this.ready && server === this.serverFor(threadId) && !server.closing &&
+      (this.ownedThreads.has(threadId) || (this.sharedThreads.has(threadId) && this.sharedDesktop === server));
+    // Never acquire another writer, resume the thread or fall back to turn/start.
+    try {
+      if (!available() || !clientUserMessageId || !expectedTurnId || !['queue', 'steer'].includes(mode)) throw this.ownerUnavailable(threadId);
+      if (mode === 'queue') {
+        const queue = await this.readServerQueuedMessages(threadId, 'local');
+        if (!queue || this.queueWriteUnsupported.has(server)) throw new Error('无法确认电脑的排队状态，消息未发送。');
+        const existing = queue.find(m => m.id && m.clientUserMessageId === clientUserMessageId);
+        if (existing) return { threadId, queued: true, queuedSubmissionId: existing.id };
+      }
+      const state = await this.storedState(threadId, server);
+      if (!available() || this.activeSubmissionTurn(state) !== expectedTurnId) throw new Error('当前任务已变化，消息未发送。请核对对话后再发。');
+    } catch (error) { throw notSubmitted(error); }
+    if (mode === 'queue') return this.addToQueue(server, threadId, input, clientUserMessageId, true);
+    return server.request('turn/steer', { threadId, expectedTurnId, input, clientUserMessageId });
+  }
+  async sendMessageLocked(args, explicit = false) {
     let threadId, text;
     try {
       if (!this.ready) throw new Error('Codex 连接已关闭，消息尚未发送。');
@@ -732,6 +808,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     try { args = { ...args, files: [...(args.files ?? []), ...await this.workspace.references(args)] }; } catch (e) { throw notSubmitted(e); }
     const inputText=attachmentText(text,args.files);
     const input = [...(inputText ? [{ type: 'text', text:inputText, text_elements: [] }] : []), ...(args.imagePaths ?? []).map(path => ({ type: 'localImage', path }))];
+    if (explicit) return this.submitActive(args, input);
     const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId);
     let sharedClient = shared ? this.sharedDesktop : null;
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
@@ -1226,6 +1303,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       case 'thread.rename': return this.renameThread(args);
       case 'review.start': return this.startReview(args);
       case 'message.send': return this.sendMessage(args);
+      case 'message.submit': return this.withThread(args.threadId, () => this.sendMessageLocked(args, true));
       case 'thread.create': return this.createThread(args);
       case 'thread.settings.update': return this.updateSettings(args);
       case 'thread.archive': case 'thread.unarchive': case 'thread.delete': return this.manageThread(action, args);

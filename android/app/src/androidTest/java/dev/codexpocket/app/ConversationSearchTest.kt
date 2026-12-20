@@ -63,7 +63,11 @@ class ConversationSearchTest {
     private fun thread(id:String="search-qa")=JSONObject().put("id",id).put("hostId","local").put("title","搜索与历史阅读验证")
     private fun openThread(id:String="search-qa"){
         compose.runOnUiThread{model.openThread(thread(id))}
-        until{!model.loadingThread&&(model.snapshot!=null||model.error!=null)}
+        if(id=="error"){
+            until{!model.loadingThread && model.chatSyncIssue!=null}
+            Assert.assertNull(model.snapshot)
+            compose.onNodeWithText("这条对话暂未更新").assertIsDisplayed()
+        }else until{!model.loadingThread && model.snapshot?.optJSONObject("thread")?.optString("id")==id}
     }
     private fun openSearch(){
         compose.onNodeWithContentDescription("对话更多操作").performClick()

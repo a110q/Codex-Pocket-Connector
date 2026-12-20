@@ -225,12 +225,12 @@ private fun executionState(message:JSONObject):ExecutionState {
     }
 }
 
-@Composable internal fun LiveTaskProgress(activity:ThreadActivity,connected:Boolean,syncIssue:String?,messages:List<JSONObject>,onRefresh:()->Unit){
+@Composable internal fun LiveTaskProgress(activity:ThreadActivity,connected:Boolean,syncIssue:String?,messages:List<JSONObject>,turnId:String?,onRefresh:()->Unit){
     val running=connected&&activity==ThreadActivity.RUNNING
-    val last=messages.lastOrNull{it.optString("role")!="user"&&it.optString("type")!="queuedUserMessage"}
+    val last=messages.lastOrNull{it.optString("turnId")==turnId && it.optString("role") in setOf("assistant","tool")}
     val executing=last?.takeIf{it.optString("status") in listOf("inProgress","running","active")}
     val title=when{!connected->"等待重新连接";syncIssue!=null->"这条对话暂未更新";running&&executing!=null->"正在执行";running->"任务运行中";else->"正在同步最新内容"}
-    val detail=when{!connected->"当前显示已缓存的内容，连接后自动同步。";syncIssue!=null->syncIssue;executing!=null->executing.optString("title").ifBlank{"新的执行结果会自动显示。"};else->"电脑仍在处理，新的回复会自动显示。"}
+    val detail=when{!connected->"当前显示已缓存的内容，连接后自动同步。";syncIssue!=null->syncIssue;else->turnProgress(messages,turnId)?:"电脑仍在处理，新的回复会自动显示。"}
     Surface(Modifier.fillMaxWidth().semantics{contentDescription="任务实时进度"},color=PocketPalette.subtle,shape=RoundedCornerShape(12.dp)){
         Row(Modifier.padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
             if(connected&&syncIssue==null)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=1.8.dp)

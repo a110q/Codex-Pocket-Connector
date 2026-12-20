@@ -17,7 +17,7 @@ import { linkedFilePaths, localFilePath } from './file-links.mjs';
 import { RelayConnection } from './relay-connection.mjs';
 import { CLIENT_DIAGNOSTIC_EVENTS, createDiagnosticLogger, clientDiagnosticInfo, diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
 import { startLanRelay } from './lan.mjs';
-import { CipherChannel, secret, digest, equalHash, validateCommand, MUTATIONS, MAX_FRAME } from './protocol.mjs';
+import { CipherChannel, secret, digest, equalHash, validateCommand, isMessage, MUTATIONS, MAX_FRAME } from './protocol.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const CONFIG = resolve(process.env.POCKET_CONFIG ?? `${ROOT}/.private/companion.json`);
@@ -347,7 +347,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           validateCommand(payload);
           if (payload.action === 'command.status') {
             const command = payload.args;
-            const result = await ledger.inspect(command, command.action === 'message.send' && adapter.confirmMessage ? () => adapter.confirmMessage({ ...command.args, clientUserMessageId: command.id }) : undefined);
+            const result = await ledger.inspect(command, isMessage(command.action) && adapter.confirmMessage ? () => adapter.confirmMessage({ ...command.args, clientUserMessageId: command.id }) : undefined);
             if (link.isCurrent(socket) && channel === requestChannel) send({ type: 'response', id: payload.id, result });
             return;
           }
@@ -375,7 +375,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
             if (['thread.history', 'thread.search', 'message.read'].includes(payload.action)) return history.access(payload.action, payload.args, async () =>
               files.decorate(await adapter.call('thread.read', { threadId: payload.args.threadId, hostId: payload.args.hostId ?? 'local' })));
             let args = payload.args;
-            if (['message.send', 'thread.create'].includes(payload.action)) {
+            if (isMessage(payload.action) || payload.action === 'thread.create') {
               try { args = { ...args, files: fileUploads.resolve(args.fileUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), imagePaths: uploads.resolve(args.imageUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), clientUserMessageId: payload.id }; }
               catch (error) { throw Object.assign(error, { notSubmitted: true }); }
             }
@@ -385,7 +385,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
               return history.put(files.decorate(result));
             }
             return result;
-          }, payload.action === 'message.send' && adapter.confirmMessage ? () => adapter.confirmMessage({ ...payload.args, clientUserMessageId: payload.id }) : undefined);
+          }, isMessage(payload.action) && adapter.confirmMessage ? () => adapter.confirmMessage({ ...payload.args, clientUserMessageId: payload.id }) : undefined);
           if (link.isCurrent(socket) && channel === requestChannel) send({ type: 'response', id: payload.id, result: result ?? {} });
         } catch (e) {
           if (link.isCurrent(socket) && channel === requestChannel) {

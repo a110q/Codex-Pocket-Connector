@@ -851,6 +851,124 @@ class UiRedesignTest {
         compose.waitUntil(5000){compose.onAllNodesWithContentDescription("打开模型与权限设置面板").fetchSemanticsNodes().isNotEmpty()}
         shot("11-long-model-composer")
     }
+    @Test fun handoffUsesCurrentProjectAndOnlyTheLastVerifiedTurn(){
+        peer.active=true
+        peer.threads.getJSONObject(0).put("activeTurnId","qa-active-turn")
+        peer.messages.put(JSONObject().put("id","step").put("turnId","qa-active-turn").put("role","tool").put("type","fileChange").put("status","inProgress").put("text","不放到列表的内容"))
+        chat()
+        compose.onNodeWithText("正在修改文件").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回项目").performClick()
+        compose.onNodeWithTag("resume-chat").assertIsDisplayed().assertTextContains("回到上次对话 · codex_android")
+        compose.onNodeWithText("正在修改文件").assertIsDisplayed()
+        compose.onNodeWithText("不放到列表的内容").assertDoesNotExist()
+        shot("handoff-workspace")
+        compose.onNodeWithContentDescription("展开搜索").performClick()
+        compose.onNodeWithTag("resume-chat").assertDoesNotExist()
+        compose.onNodeWithContentDescription("收起搜索").performClick()
+        compose.onNodeWithTag("resume-chat").performClick()
+        until{model.selected?.optString("id")=="ui-0" && !model.loadingThread}
+        compose.runOnUiThread{model.stop()}
+        Assert.assertEquals("ui-0",SecureStore(context).load().getJSONObject("snapshot").getJSONObject("thread").getString("id"))
+        peer.threads.getJSONObject(0).put("archived",true)
+        compose.runOnUiThread{model.back();model.start()}
+        until{model.connected && model.threads.any{it.optString("id")=="ui-0" && it.optBoolean("archived")}}
+        compose.onNodeWithTag("resume-chat").assertDoesNotExist()
+    }
+    @Test fun largeTypeModesKeepInputAndSendAboveKeyboard(){
+        peer.active=true;peer.sendModes=true;chat()
+        compose.runOnUiThread{testFontScale=1.5f}
+        compose.onNodeWithContentDescription("聊天输入框").performClick().performTextInput("核对变化\n完成后再处理")
+        until{(ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom?:0)>0}
+        compose.onNodeWithText("排队发送").assertIsDisplayed().performClick().assertIsSelected()
+        compose.onNodeWithText("立即补充").assertIsDisplayed()
+        val send=compose.onNodeWithContentDescription("发送").assertIsDisplayed().assertIsEnabled()
+        shot("handoff-large")
+        val insets=ViewCompat.getRootWindowInsets(compose.activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.ime())
+        Assert.assertTrue(insets.bottom>0)
+        val bottom=compose.activity.window.decorView.height-insets.bottom
+        Assert.assertTrue(send.fetchSemanticsNode().boundsInRoot.bottom<=bottom+1)
+        assertTextFullyAboveKeyboard("排队发送",bottom)
+        assertTextFullyAboveKeyboard("立即补充",bottom)
+        send.performClick();until{model.sendReceipt?.second?.queued==true}
+        Assert.assertEquals("queue",peer.calls.single{it.optString("action")=="message.submit"}.getJSONObject("args").getString("mode"))
+    }
+    @Test fun queueAndSteerAreSeparateAndExpiredSelectionCannotFallBack(){
+        peer.active=true;peer.sendModes=true;chat()
+        val input=compose.onNodeWithContentDescription("聊天输入框")
+        input.performClick().performTextInput("本轮结束后再做")
+        compose.onNodeWithText("立即补充").assertIsSelected()
+        compose.onNodeWithText("排队发送").performClick().assertIsSelected()
+        shot("handoff-modes")
+        compose.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
+        until{model.sendReceipt?.second?.queued==true && !model.loadingThread}
+        compose.onNodeWithText("已加入电脑队列").assertIsDisplayed()
+        val sent=peer.calls.single{it.optString("action")=="message.submit"}.getJSONObject("args")
+        Assert.assertEquals("queue",sent.getString("mode"));Assert.assertEquals("qa-active-turn",sent.getString("expectedTurnId"))
+        Assert.assertEquals("本轮结束后再做",sent.getString("text"))
+        shot("handoff-queued")
+        input.performTextInput("补充本轮")
+        compose.onNodeWithText("立即补充").performClick()
+        compose.onNodeWithContentDescription("发送").performClick()
+        until{model.sendReceipt?.second?.queued==false && !model.loadingThread}
+        Assert.assertEquals("steer",peer.calls.last{it.optString("action")=="message.submit"}.getJSONObject("args").getString("mode"))
+        input.performTextInput("保留的草稿")
+        compose.onNodeWithText("排队发送").performClick()
+        peer.active=false;peer.threads.getJSONObject(0).put("status","idle");peer.publish()
+        until{model.submissionModes().isEmpty()}
+        compose.onNodeWithContentDescription("发送").assertIsNotEnabled()
+        Assert.assertEquals("保留的草稿",model.draft)
+        Assert.assertEquals(2,peer.calls.count{it.optString("action").startsWith("message.s")})
+        compose.onNodeWithText("任务状态已变化，重新选择发送方式").performClick()
+        compose.onNodeWithContentDescription("发送").assertIsEnabled()
+    }
+    @Test fun pendingReconnectQueriesOriginalIdOnlyAndPreservesNextDraft(){
+        peer.receipts=true;peer.ignoreMessages=true;compose.runOnUiThread{model.reconnectNow()}
+        until{model.connected};chat()
+        val input=compose.onNodeWithContentDescription("聊天输入框")
+        input.performClick().performTextInput("原始消息")
+        compose.onNodeWithContentDescription("发送").performClick()
+        until{peer.calls.any{it.optString("action")=="message.send"}}
+        val original=peer.calls.single{it.optString("action")=="message.send"}
+        peer.offline();until{!model.connected&&!model.busy}
+        input.performTextInput("下一条草稿")
+        compose.onNodeWithText("送达待核对，暂勿重发").assertIsDisplayed()
+        compose.onNodeWithText("等待重新连接").assertDoesNotExist()
+        shot("handoff-disconnected")
+        peer.messages.put(JSONObject().put("id","received").put("turnId","turn-new").put("role","user").put("text","原始消息").put("clientUserMessageId",original.getString("id")))
+        compose.runOnUiThread{model.reconnectNow()}
+        until{model.connected && model.pendingOperation==null && !model.loadingThread}
+        val queries=peer.calls.filter{it.optString("action")=="command.status"}
+        Assert.assertTrue(queries.isNotEmpty());queries.forEach{val args=it.getJSONObject("args");Assert.assertEquals(original.getString("id"),args.getString("id"));Assert.assertEquals(original.getJSONObject("args").toString(),args.getJSONObject("args").toString())}
+        Assert.assertEquals(1,peer.calls.count{it.optString("action")=="message.send"})
+        Assert.assertEquals("下一条草稿",model.draft)
+        compose.onNodeWithTag("chat-history").performScrollToNode(hasText("电脑已接收"))
+        compose.onNodeWithText("电脑已接收").assertIsDisplayed()
+        compose.onAllNodesWithText("原始消息").assertCountEquals(1)
+        shot("handoff-confirmed")
+        compose.runOnUiThread{model.openThread(peer.threads.getJSONObject(1))};until{!model.loadingThread}
+        compose.onNodeWithTag("send-receipt").assertDoesNotExist()
+    }
+    @Test fun onlyChosenCurrentApprovalCanBeSubmitted(){
+        fun request(i:Int)=JSONObject().put("id","cmd-$i").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command","npm test $i").put("threadId","ui-0").put("cwd","/workspace"))
+        peer.pendingByThread["ui-0"]=JSONArray().put(request(1)).put(request(2)).put(request(3))
+        chat()
+        val stale=model.snapshot!!.getJSONArray("requests").getJSONObject(0)
+        compose.onNodeWithText("第 1 条，共 3 条").assertIsDisplayed()
+        compose.onAllNodesWithText("允许本次").assertCountEquals(1)
+        compose.onNodeWithText("全部请求").performClick()
+        shot("handoff-request-list")
+        compose.onNodeWithText("npm test 2").performClick()
+        compose.onNodeWithText("第 2 条，共 3 条").assertIsDisplayed()
+        shot("handoff-request")
+        compose.onNodeWithText("允许本次").performClick()
+        until{!model.busy && !model.loadingThread && model.snapshot?.optJSONArray("requests")?.length()==2}
+        peer.pendingByThread["ui-0"]=JSONArray().put(request(3));peer.publish()
+        until{model.snapshot?.optJSONArray("requests")?.length()==1}
+        compose.runOnUiThread{model.approve(stale,"accept")}
+        Assert.assertNull(model.pendingOperation)
+        val sent=peer.calls.single{it.optString("action")=="approval.respond"}.getJSONObject("args")
+        Assert.assertEquals("cmd-2",sent.getString("requestId"));Assert.assertEquals("ui-0",sent.getString("threadId"))
+    }
     @Test fun offlinePendingOperationDoesNotCollapseTheComposerBehindTheKeyboard(){
         peer.active=true;chat();peer.ignoreMessages=true
         compose.runOnUiThread{model.send("QA offline layout")}
@@ -977,6 +1095,8 @@ class UiRedesignTest {
         val projects=JSONArray().put(JSONObject().put("projectId","p1").put("title","codex_android").put("path","/workspace/codex_android")).put(JSONObject().put("projectId","p2").put("title","个人网站").put("path","/workspace/website")).put(JSONObject().put("projectId","p3").put("title","数据分析").put("path","/workspace/analysis"))
         val threads=JSONArray()
         val pendingByThread=ConcurrentHashMap<String,JSONArray>()
+        @Volatile var sendModes=false
+        @Volatile var receipts=false
         val messages=JSONArray()
         private val files=mutableMapOf<String,ByteArray>()
         private val artifacts=JSONArray()
@@ -1002,7 +1122,7 @@ class UiRedesignTest {
                 override fun onMessage(webSocket:WebSocket,text:String){
                     val payload=codec.decode(text);val channel=payload.getString("channel")
                     channels[webSocket]=channel
-                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("desktopReady",!clockSkew).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL));return}
+                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("desktopReady",!clockSkew).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL).apply{if(receipts)put("capabilities",JSONObject().put("command.status",true))});return}
                     calls.add(payload)
                     if(ignoreMessages&&payload.optString("action")=="message.send")return
                     workers.execute{
@@ -1029,7 +1149,8 @@ class UiRedesignTest {
         private fun snapshot(id:String):JSONObject{
             val thread=JSONObject((threads.objects().firstOrNull{it.optString("id")==id}?:threads.getJSONObject(0)).toString()).put("id",id).put("settings",JSONObject(settings.toString())).put("cwd","/workspace/codex_android")
             if(active)thread.put("activeTurnId","qa-active-turn")
-            return JSONObject().put("thread",thread).put("messages",JSONArray(messages.toString())).put("artifacts",if(reference)JSONArray()else artifacts).put("historyComplete",true).put("history",JSONObject().put("total",messages.length()).put("hasEarlier",false)).put("requests",pendingByThread[id]?:if(approval)JSONArray().put(JSONObject().put("id","ui-approval").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command",if(reference)"./gradlew :app:testDebugUnitTest --tests \"*ReconnectAckTest\""else"npm test").put("reason","仅用于隔离界面验收").put("cwd","~/Projects/codex_android")))else JSONArray())
+            return JSONObject().apply{if(sendModes&&active)put("live",true).put("sendModes",JSONArray(listOf("steer","queue")))}
+                .put("thread",thread).put("messages",JSONArray(messages.toString())).put("artifacts",if(reference)JSONArray()else artifacts).put("historyComplete",true).put("history",JSONObject().put("total",messages.length()).put("hasEarlier",false)).put("requests",pendingByThread[id]?:if(approval)JSONArray().put(JSONObject().put("id","ui-approval").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command",if(reference)"./gradlew :app:testDebugUnitTest --tests \"*ReconnectAckTest\""else"npm test").put("reason","仅用于隔离界面验收").put("cwd","~/Projects/codex_android")))else JSONArray())
         }
         private fun handle(action:String,args:JSONObject):JSONObject=when(action){
             "projects.list"->JSONObject().put("projects",projects)
@@ -1039,9 +1160,15 @@ class UiRedesignTest {
             "thread.create"->JSONObject().put("threadId","ui-created").put("hostId","local")
             "thread.settings.update"->{listOf("model","reasoningEffort","permissionMode").forEach{if(args.has(it))settings.put(it,args.get(it))};JSONObject().put("verified",true)}
             "message.send"->JSONObject().put("sent",true)
+            "message.submit"->JSONObject().put("queued",args.getString("mode")=="queue").put("threadId",args.getString("threadId"))
+            "command.status"->JSONObject().put("state","done").put("result",JSONObject().put("messageId","received"))
             "turn.stop"->{active=false;JSONObject().put("interrupted",true)}
             "message.read"->JSONObject().put("text","LOCAL UI TEST\n完整工具记录，来自隔离服务。").put("nextOffset",30).put("done",true)
-            "approval.respond"->{approval=false;JSONObject().put("accepted",true)}
+            "approval.respond"->{
+                approval=false
+                pendingByThread.computeIfPresent(args.getString("threadId")){_,list->JSONArray(list.objects().filterNot{it.optString("id")==args.optString("requestId")})}
+                JSONObject().put("accepted",true)
+            }
             "file.read"->{require(args.getString("threadId").startsWith("ui-"));val bytes=files[args.getString("artifactId")]!!;val offset=args.optInt("offset");val end=(offset+192*1024).coerceAtMost(bytes.size);JSONObject().put("data",android.util.Base64.encodeToString(bytes.copyOfRange(offset,end),android.util.Base64.NO_WRAP)).put("total",bytes.size).put("nextOffset",end).put("done",end==bytes.size)}
             "preview.open"->JSONObject().put("previewId","local-ui-preview")
             "preview.connect"->{require(args.getString("host") in listOf("localhost","127.0.0.1")&&args.getInt("port")==website.port);val id=UUID.randomUUID().toString();tcp[id]=Socket("127.0.0.1",website.port).apply{soTimeout=1500};JSONObject().put("socketId",id)}

@@ -422,7 +422,8 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
     if (!hasUserItem) {
       const text = contentText(turn.params?.input) || appToolUserText(turn.params?.toolOutput, turn.params?.turnTrigger);
       const input = userMessage(text, turn.params?.input);
-      if ((text || input.attachments?.length) && ![...delegationTexts.values()].includes(text)) messages.push({ id: `${turnId}:input`, turnId, role: 'user', ...input });
+      const clientId = turn.params?.clientUserMessageId;
+      if ((text || input.attachments?.length) && ![...delegationTexts.values()].includes(text)) messages.push({ id: `${turnId}:input`, turnId, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input });
     }
     for (const [index, item] of items.entries()) {
       const base = { id: item.id ?? `${turnId}:item:${index}`, turnId, type: item.type, status: item.status };
@@ -433,7 +434,8 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
         if (item.type === 'steeringUserMessage' && (userIds.has(item.serverUserMessageId) || userClientIds.has(item.serverClientUserMessageId ?? item.clientUserMessageId))) continue;
         const text = userItemText(item);
         const input = userMessage(text, [...(item.content ?? []), ...(item.input ?? [])]);
-        if (text || input.attachments?.length) messages.push({ ...base, role: 'user', ...input, detail: JSON.stringify(item, null, 2) });
+        const clientId = item.serverClientUserMessageId ?? item.clientUserMessageId ?? item.clientId;
+        if (text || input.attachments?.length) messages.push({ ...base, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input, detail: JSON.stringify(item, null, 2) });
       } else if (delegationTexts.has(item)) {
         messages.push({ ...base, role: 'user', text: delegationTexts.get(item), source: 'desktop-app-tool-input' });
       } else if (item.type === 'agentMessage') {

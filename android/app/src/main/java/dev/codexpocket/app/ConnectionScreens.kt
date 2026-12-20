@@ -27,9 +27,9 @@ import androidx.compose.ui.unit.sp
         Text("选择连接方式",style=MaterialTheme.typography.titleLarge)
         PocketGlassPanel(Modifier.fillMaxWidth(),radius=26.dp){
             Column{
-                ConnectionModeCard("公网连接","跨网络使用，需登录已批准的账号。","网页",onCloud)
+                ConnectionModeCard("公网连接","外出也能用，需登录已批准的账号。","网页",onCloud)
                 HorizontalDivider(Modifier.padding(start=68.dp,end=16.dp),color=colors.outlineVariant)
-                ConnectionModeCard("局域网直连","手机和电脑在同一网络，无需账号审批。","局域网",onLan)
+                ConnectionModeCard("局域网直连","和电脑在同一 Wi-Fi 或局域网，无需账号审批。","局域网",onLan)
                 HorizontalDivider(Modifier.padding(start=68.dp,end=16.dp),color=colors.outlineVariant)
                 ConnectionModeCard("自建中继","电脑配置中继，手机扫码加入。","中继",onSelfHost)
             }

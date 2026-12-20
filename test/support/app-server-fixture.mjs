@@ -5,6 +5,7 @@ for await (const line of lines) {
   if (message.id == null) continue;
   let result;
   if (message.method === 'initialize') result = { platformFamily: 'test' };
+  else if (message.method === 'model/list') result = { data: [{ model: 'fixture-model', supportedReasoningEfforts: [] }], nextCursor: null };
   else if (message.method === 'test/environment') result = Object.fromEntries(['CODEX_THREAD_ID','CODEX_DESKTOP_CONTEXT_THREAD_ID','CODEX_APP_TOOLS_PIPE_PATH'].map(key => [key, process.env[key] ?? null]));
   else if (message.method === 'test/error') { process.stdout.write(JSON.stringify({ id:message.id,error:{code:123,message:'test failure'} })+'\n'); continue; }
   else if (message.method === 'test/timeout') continue;

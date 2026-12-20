@@ -55,6 +55,10 @@ ACTIONS.add('file.resolve');
 ACTIONS.add('thread.search');
 ACTIONS.add('preview.file.open');
 ACTIONS.add('preview.workspace.open');
+// An older connector must reject a mode it cannot honor, not silently send now.
+ACTIONS.add('message.submit');
+MUTATIONS.add('message.submit');
+export const isMessage = action => action === 'message.send' || action === 'message.submit';
 export function validateCommand(command) {
   if (!command || !/^[a-f0-9-]{36}$/i.test(command.id ?? '') || !ACTIONS.has(command.action)) throw new Error('Unsupported request');
   if (!Number.isFinite(command.sentAt) || Math.abs(Date.now() - command.sentAt) > 5 * 60_000) throw new Error('请求已过期，请重新操作');
@@ -63,7 +67,14 @@ export function validateCommand(command) {
     if (!MUTATIONS.has(command.args.action)) throw new Error('Invalid operation receipt request');
     validateCommand({ ...command.args, sentAt: command.sentAt });
   }
-  if (command.action === 'message.send' || command.action === 'thread.create') {
+  if (command.action === 'message.submit') {
+    const { threadId, expectedTurnId, mode, expectedStoppedTurnId, model, thinking } = command.args;
+    if (typeof threadId !== 'string' || !threadId.trim() || typeof expectedTurnId !== 'string' || !expectedTurnId.trim() ||
+        !['queue', 'steer'].includes(mode) || expectedStoppedTurnId !== undefined || model !== undefined || thinking !== undefined) {
+      throw new Error('发送方式或任务标识无效，请刷新对话。');
+    }
+  }
+  if (isMessage(command.action) || command.action === 'thread.create') {
     if (typeof command.args.text !== 'string' || (!command.args.text.trim() && !command.args.imageUploadIds?.length && !command.args.fileUploadIds?.length) || command.args.text.length > 100_000) throw new Error('消息不能为空或过长');
   }
   if (command.args.imageUploadIds !== undefined && (!Array.isArray(command.args.imageUploadIds) || command.args.imageUploadIds.length > 4 || command.args.imageUploadIds.some(id => typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)))) throw new Error('图片上传标识无效');
