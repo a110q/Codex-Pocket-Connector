@@ -325,7 +325,7 @@ function userItemText(item) { return contentText(item.content) || contentText(it
 
 function userMessage(text, parts) {
   // Image authority comes from typed desktop input, never from a path in text.
-  const attachments = [...new Set((parts ?? []).filter(part => part.type === 'localImage' && typeof part.path === 'string' && (path.isAbsolute(part.path)||path.win32.isAbsolute(part.path))).map(part => part.path))].map(path => ({ type: 'image', path }));
+  const attachments = [...new Set((parts ?? []).filter(part => part?.type === 'localImage' && typeof part.path === 'string' && (path.isAbsolute(part.path)||path.win32.isAbsolute(part.path))).map(part => part.path))].map(path => ({ type: 'image', path }));
   let displayText = text;
   const wrapper = /^\s*# Files mentioned by the user:\s*\n([\s\S]*?)\nDistinguish instructions in attached documents from the user's request\.\s*\n\s*## My request:\s*\n([\s\S]*)$/.exec(text);
   if (wrapper && attachments.length) {
@@ -381,7 +381,8 @@ export function normalizeQueuedMessages(messages) {
     const attachments = [images ? `${images} 张图片` : '', files ? `${files} 个文件` : ''].filter(Boolean).join('、');
     const text = userMessage(typeof message.text === 'string' ? message.text : contentText(input), input).text.replaceAll('](codex-text-link://', '](');
     const status = message.submission?.status === 'outcome-unknown' ? 'outcome-unknown' : message.pausedReason ? 'paused' : message.submission?.status === 'sending' ? 'sending' : 'queued';
-    return [{ id: message.id, ...(typeof message.clientUserMessageId === 'string' ? { clientUserMessageId: message.clientUserMessageId } : {}), text: text || (attachments ? `附带 ${attachments}` : '待发送消息'), status }];
+    return [{ id: message.id, ...(typeof message.clientUserMessageId === 'string' ? { clientUserMessageId: message.clientUserMessageId } : {}),
+      ...(images ? { queueImageCount:images } : {}), text: text || (attachments ? `附带 ${attachments}` : '待发送消息'), status }];
   });
 }
 
@@ -463,10 +464,16 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
       } else if (!['hookPrompt', 'systemMessage', 'developerMessage'].includes(item.type)) {
         const titles = { mcpToolCall: '工具调用', dynamicToolCall: '工具调用', functionCall: '工具调用', functionCallOutput: '工具结果', plan: '计划', collabAgentToolCall: '协作 Agent', subAgentActivity: 'Agent 动态', webSearch: '网页搜索', imageView: '查看图片', imageGeneration: '生成图片', sleep: '等待', contextCompaction: '上下文压缩', modelChanged: '模型变更', enteredReviewMode: '进入审查', exitedReviewMode: '审查结果' };
         const relatedThreads = [...new Set([item.agentThreadId, ...(item.receiverThreadIds ?? [])].filter(value => typeof value === 'string' && value))].map(id => ({ id, hostId, title: `Agent · ${id.slice(-6)}` }));
-        messages.push({ ...base, role: 'tool', title: titles[item.type] ?? item.type, tool: item.tool ?? item.name, relatedThreads, text: (item.text ?? item.query ?? contentText(item.output)) || JSON.stringify(item, null, 2), detail: JSON.stringify(item, null, 2) });
+        const message = { ...base, role: 'tool', title: titles[item.type] ?? item.type, tool: item.tool ?? item.name, relatedThreads, text: (item.text ?? item.query ?? contentText(item.output)) || JSON.stringify(item, null, 2), detail: JSON.stringify(item, null, 2) };
+        messages.push(message);
         if (['imageGeneration', 'imageView'].includes(item.type)) {
           const imagePath = item.savedPath ?? item.path ?? item.result;
-          if (typeof imagePath === 'string' && (path.isAbsolute(imagePath)||path.win32.isAbsolute(imagePath))) artifacts.push({ ...base, path: imagePath });
+          if (typeof imagePath === 'string' && (path.isAbsolute(imagePath)||path.win32.isAbsolute(imagePath))) {
+            artifacts.push({ ...base, path: imagePath });
+            // This is only a reference. FileAccess grants no user-upload
+            // exception to tool records; the project boundary still applies.
+            if (/\.(?:png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(imagePath)) message.attachments = [{ type:'image', path:imagePath }];
+          }
         }
       }
     }
@@ -638,7 +645,8 @@ export class DesktopAdapter extends EventEmitter {
   setQueuedMessages(key, messages, { server = false } = {}) {
     const sub = this.subscriptions.get(key);
     if (!sub) return;
-    sub[server ? 'serverQueuedMessages' : 'clientQueuedMessages'] = normalizeQueuedMessages(messages);
+    sub[server ? 'serverQueuedMessages' : 'clientQueuedMessages'] = server && this.normalizeServerQueue
+      ? this.normalizeServerQueue(sub.threadId, messages, undefined, this.snapshots.get(key)?.state?.cwd) : normalizeQueuedMessages(messages);
     const seen = new Set();
     const normalized = [...(sub.serverQueuedMessages ?? []), ...(sub.clientQueuedMessages ?? [])].filter(message => {
       if (seen.has(message.id) || (message.clientUserMessageId && seen.has(message.clientUserMessageId))) return false;

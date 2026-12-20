@@ -43,7 +43,7 @@ const enums = {
   signal: ['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGABRT', 'SIGSEGV', 'SIGILL', 'SIGBUS', 'SIGQUIT', 'SIGHUP', 'SIGPIPE'],
   source: ['desktop-live', 'codex-app-server', 'desktop-history', 'stored-history', 'local'],
 };
-const numbers = new Set(['attempt', 'durationMs', 'uptimeMs', 'pendingCount', 'receivedFrames', 'forwardedFrames',
+const numbers = new Set(['attempt', 'durationMs', 'uptimeMs', 'pendingCount', 'receivedFrames', 'forwardedFrames', 'frameBytes',
   'threads', 'active', 'revision', 'messages', 'suppressed', 'clientBuild', 'nodeMajor', 'port']);
 const booleans = new Set(['desktopReady', 'online', 'peerOnline', 'live', 'recovered']);
 const repeatedEvents = new Set(['desktop.connect.start', 'desktop.connect.failed', 'appserver.spawn',

@@ -16,3 +16,11 @@ internal fun normalizeLocalThreadHost(thread:JSONObject):JSONObject =
 internal fun localProjects(values:List<JSONObject>)=values.map(::normalizeLocalProjectHost).filter{
     it.optString("projectKind","local")=="local"&&it.optString("hostId","local")=="local"
 }
+
+internal fun threadBelongsToProject(thread:JSONObject,project:JSONObject):Boolean {
+    if(normalizeLocalThreadHost(thread).optString("hostId","local")!=normalizeLocalProjectHost(project).optString("hostId","local"))return false
+    if(thread.isNull("projectId")||thread.optString("projectId").isBlank())return false
+    fun ids(value:JSONObject)=listOf("projectId","canonicalProjectId").filterNot{value.isNull(it)}.map{value.optString(it)}.filter{it.isNotBlank()}
+    val projectIds=ids(project)
+    return ids(thread).any{it in projectIds}
+}

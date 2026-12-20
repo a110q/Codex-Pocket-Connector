@@ -1,6 +1,6 @@
 {
   "name": "codex-pocket",
-  "version": "0.9.28",
+  "version": "0.9.29",
   "private": true,
   "type": "module",
   "engines": {
@@ -20,6 +20,6 @@
     "qrcode": "1.5.4",
     "ws": "8.23.2"
   },
-  "pocketVersion": "0.9.28",
-  "pocketBuild": 87
+  "pocketVersion": "0.9.29",
+  "pocketBuild": 88
 }

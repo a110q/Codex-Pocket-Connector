@@ -2,7 +2,7 @@ package dev.codexpocket.app
 
 import androidx.compose.foundation.*
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
@@ -43,8 +43,8 @@ import androidx.compose.ui.window.DialogProperties
             val current=computer.optString("hostId")==currentId
             Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface){
                 Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
-                    PocketIcon("电脑",Modifier.size(23.dp));Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)){Text(computer.computerName(),fontWeight=FontWeight.Medium,maxLines=2);Text((if(current)"当前 · "else"")+(if(PocketConnection.isLanPairing(computer))"局域网直连"else"远程连接")+" · "+(if(current)model.status else"已保存"),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                    PocketIcon("电脑",Modifier.size(22.dp));Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)){Text(computer.computerName(),fontWeight=FontWeight.Medium,maxLines=2);Text((if(current)"当前 · "else"")+(if(PocketConnection.isLanPairing(computer))"局域网直连"else"远程连接")+" · "+(if(current)model.status else"已保存"),fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     if(current)PocketAction("编辑","重命名当前电脑"){renaming=computer}
                     else TextButton(onClick={model.switchComputer(computer.getString("hostId"))},enabled=model.canSwitchComputer){Text("连接")}
                     Box {
@@ -81,7 +81,7 @@ import androidx.compose.ui.window.DialogProperties
 
 @Composable fun UtilityRow(title:String,description:String,icon:String,onClick:()->Unit){
     Surface(onClick=onClick,color=androidx.compose.ui.graphics.Color.Transparent,shape=MaterialTheme.shapes.small){
-        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=6.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){PocketIconTile(icon,Modifier.size(36.dp));Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.labelLarge);if(description.isNotBlank())Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};PocketIcon("展开",Modifier.size(15.dp))}
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=6.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant){PocketIcon(icon,Modifier.size(22.dp))};Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium);if(description.isNotBlank())Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};PocketIcon("展开",Modifier.size(15.dp))}
     }
 }
 
@@ -101,7 +101,7 @@ import androidx.compose.ui.window.DialogProperties
         PocketSection("外观")
         val options=remember{listOf("system" to "跟随系统","light" to "浅色","dark" to "深色")}
         val selected=options.indexOfFirst{it.first==model.appearance}.coerceAtLeast(0)
-        val page=animateFloatAsState(selected.toFloat(),spring(.82f,625f),label="外观选中项")
+        val page=animateFloatAsState(selected.toFloat(),tween(200),label="外观选中项")
         val weights=remember{listOf(1.45f,1f,1f)}
         Row(Modifier.fillMaxWidth().selectableGroup().liquidSelection(weights){page.value}.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
             options.forEachIndexed{index,(id,label)->

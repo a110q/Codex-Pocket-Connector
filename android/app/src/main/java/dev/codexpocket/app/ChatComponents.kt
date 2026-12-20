@@ -39,20 +39,18 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
     }
 }
 
-@Composable fun MessageCard(message:JSONObject,onLink:(String)->Unit,onDetail:(String)->Unit={},onRelated:(JSONObject)->Unit={},imageSupport:MarkdownImageSupport?=null,onCodeInteraction:()->Unit={},images:@Composable ()->Unit={}){
+@Composable fun MessageCard(message:JSONObject,onLink:(String)->Unit,onDetail:(String)->Unit={},onRelated:(JSONObject)->Unit={},imageSupport:MarkdownImageSupport?=null,onCodeInteraction:()->Unit={},showAuthor:Boolean=true,queueControls:@Composable ()->Unit={},images:@Composable ()->Unit={}){
     val role=message.optString("role");val text=message.optString("text")
     val replies=remember(message){questionReplies(message)}
     val clipboard=LocalClipboard.current;val scope=rememberCoroutineScope()
     when(role){
-        "tool","summary"->ToolRecord(message,onDetail,onRelated)
+        "tool","summary"->ToolRecord(message,onDetail,onRelated,images)
         "user"->BoxWithConstraints(Modifier.fillMaxWidth()){
             val bubbleWidth=minOf(maxWidth*.9f,560.dp)
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
                 Surface(color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape=RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=22.dp,bottomEnd=8.dp),modifier=Modifier.widthIn(max=bubbleWidth)){
+                    shape=RoundedCornerShape(topStart=16.dp,topEnd=16.dp,bottomStart=16.dp,bottomEnd=8.dp),modifier=Modifier.widthIn(max=bubbleWidth)){
                     Column(Modifier.padding(horizontal=14.dp,vertical=10.dp)){
-                        Text("你",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.height(2.dp))
                         images()
                         if(replies.isNotEmpty())Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                             replies.forEach { reply->Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
@@ -72,14 +70,15 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
                     }
                     Row(Modifier.padding(top=4.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
                         CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("时钟",Modifier.size(12.dp))}
-                        Spacer(Modifier.width(4.dp));Text(queuedLabel,fontSize=12.sp,lineHeight=17.sp,color=PocketPalette.muted)
+                        Spacer(Modifier.width(4.dp));Text(queuedLabel,Modifier.weight(1f,false),fontSize=13.sp,lineHeight=19.sp,color=PocketPalette.muted)
+                        queueControls()
                     }
                 }
             }
         }
         else->Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(Modifier.fillMaxWidth().heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("Codex",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurface)
+                if(showAuthor)Text("Codex",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick={scope.launch{clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Codex",text)))}},modifier=Modifier.size(48.dp).semantics{contentDescription="复制回复"}){
                     CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("复制",Modifier.size(14.dp))}
@@ -118,6 +117,7 @@ private fun executionState(message:JSONObject):ExecutionState {
 
 @Composable fun ExecutionGroupHeader(records:List<JSONObject>,expanded:Boolean,onToggle:()->Unit){
     val states=records.map(::executionState)
+    val pictures=records.count{it.isImageTool()}
     val running=states.count{it==ExecutionState.RUNNING};val failed=states.count{it==ExecutionState.FAILED}
     val complete=states.all{it==ExecutionState.COMPLETED}
     val status=when{running>0->"运行中";complete->"已完成";failed>0&&states.none{it==ExecutionState.UNKNOWN}->"已结束";else->"查看记录"}
@@ -132,15 +132,16 @@ private fun executionState(message:JSONObject):ExecutionState {
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 Text("执行过程 · ${records.size} 项",fontSize=13.sp,fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(failed>0)Text("$failed 条未成功记录",fontSize=12.sp,color=PocketPalette.muted)
+                if(!expanded && pictures>0)Text("含 $pictures 条图片记录",fontSize=12.sp,color=PocketPalette.muted)
             }
-            Text(status,fontSize=12.sp,color=if(running>0)MaterialTheme.colorScheme.primary else PocketPalette.muted)
+            Text(status,fontSize=13.sp,color=if(running>0)MaterialTheme.colorScheme.primary else PocketPalette.muted)
             Spacer(Modifier.width(10.dp))
             CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon(if(expanded)"上拉"else"下拉",Modifier.size(14.dp))}
         }
     }
 }
 
-@Composable private fun ToolRecord(message:JSONObject,onDetail:(String)->Unit,onRelated:(JSONObject)->Unit){
+@Composable private fun ToolRecord(message:JSONObject,onDetail:(String)->Unit,onRelated:(JSONObject)->Unit,images:@Composable ()->Unit){
     var expanded by remember(message.optString("id")){mutableStateOf(false)}
     val type=message.optString("type");val state=message.optString("status")
     val recordState=executionState(message)
@@ -152,6 +153,7 @@ private fun executionState(message:JSONObject):ExecutionState {
     val icon=when{command!=null||type=="commandExecution"->"终端";type in listOf("fileChange","turnDiff")->"编辑";type.contains("search",true)->"搜索";message.optString("role")=="summary"->"推理";else->"文件"}
     val detail=message.optString("tool").takeIf{it.isNotBlank()&&it!="null"}
     val outcome=when{
+        message.isImageTool() && !failed && !running -> if(expanded)"收起图片" else "展开查看图片"
         running->"正在执行…"
         state=="declined"->"已拒绝"
         state in listOf("cancelled","canceled")->"已取消"
@@ -160,10 +162,10 @@ private fun executionState(message:JSONObject):ExecutionState {
         completed->"已完成"
         else->"点击查看记录"
     }
-    Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),modifier=Modifier.fillMaxWidth()){
+    Surface(color=Color.Transparent,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
         Column{
-            Row(Modifier.fillMaxWidth().clickable{expanded=!expanded}.heightIn(min=60.dp).padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-                Surface(color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.primary,shape=RoundedCornerShape(10.dp),modifier=Modifier.size(34.dp)){Box(contentAlignment=Alignment.Center){PocketIcon(icon,Modifier.size(19.dp))}}
+            Row(Modifier.fillMaxWidth().clickable{expanded=!expanded}.heightIn(min=52.dp).padding(horizontal=6.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon(if(message.isImageTool())"图片"else icon,Modifier.size(20.dp))}
                 Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){
                     Text(title+(command?.let{" · ${it.lineSequence().first().take(100)}"}?:""),fontSize=13.sp,lineHeight=19.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                     Text(if(detail!=null)"$detail · $outcome"else outcome,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -174,9 +176,9 @@ private fun executionState(message:JSONObject):ExecutionState {
             }
             if(expanded){
                 if(message.optBoolean("sourceTruncated"))Text("桌面接口已截断这段输出",Modifier.padding(horizontal=12.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.error)
-                val terminal=command!=null||type=="commandExecution"
-                Surface(color=PocketPalette.subtle,contentColor=MaterialTheme.colorScheme.onSurface,shape=RoundedCornerShape(8.dp),modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp)){
-                    SelectionContainer{Text((command?.let{"> $it\n\n"}?:"")+message.optString("text"),Modifier.padding(12.dp),fontFamily=FontFamily.Monospace,fontSize=12.sp,lineHeight=18.sp,maxLines=18,overflow=TextOverflow.Ellipsis)}
+                if(message.isImageTool())images()
+                else Surface(color=PocketPalette.subtle,contentColor=MaterialTheme.colorScheme.onSurface,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
+                    SelectionContainer{Text((command?.let{"> $it\n\n"}?:"")+message.optString("text"),Modifier.padding(12.dp),fontFamily=FontFamily.Monospace,fontSize=13.sp,lineHeight=19.sp,maxLines=18,overflow=TextOverflow.Ellipsis)}
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                     TextButton(onClick={onDetail(if(message.optBoolean("hasDetail"))"detail" else "text")}){Text("查看完整详情",fontSize=12.sp)}
@@ -206,8 +208,7 @@ private fun executionState(message:JSONObject):ExecutionState {
                 Text(permissionLabel(settings.optString("permissionMode")),fontSize=13.sp,fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.primary)
             }
             }
-            Spacer(Modifier.width(8.dp));Text("调整",fontSize=12.sp,color=PocketPalette.muted)
-            Spacer(Modifier.width(4.dp));CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("上拉",Modifier.size(14.dp))}
+            Spacer(Modifier.width(8.dp));CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("下拉",Modifier.size(16.dp))}
         }
     }
 }

@@ -45,7 +45,7 @@ internal val toolSections=listOf("files" to "项目文件","git" to "代码与 G
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         ToolSystemBars()
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()){
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).pocketGlass(24.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){if(section!="home")PocketAction("返回","返回工具目录"){section="home"}else Spacer(Modifier.width(8.dp));Text(if(section=="home")"工作空间工具"else toolSections.find{it.first==section}?.second.orEmpty(),Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭","关闭工具面板",onClick=onClose)}
+            Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){if(section!="home")PocketAction("返回","返回工具目录"){section="home"}else Spacer(Modifier.width(8.dp));Text(if(section=="home")"工作空间工具"else toolSections.find{it.first==section}?.second.orEmpty(),Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭","关闭工具面板",onClick=onClose)}
             if(model.selected==null&&section in listOf("files","git"))ToolProjectPicker(model,project){project=it}
             if(!model.connected)Text("连接电脑后才能读取或更改状态",Modifier.padding(16.dp),color=MaterialTheme.colorScheme.error)
             model.error?.let{ErrorBanner(it){model.error=null}}

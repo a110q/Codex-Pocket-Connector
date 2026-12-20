@@ -5,7 +5,9 @@ import { attachmentText } from './file-uploads.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { digest } from './protocol.mjs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeQueuedMessages, orderedTurns, normalizeProjectMembership, normalizeLocalProjectHost, checkContinuation } from './desktop-adapter.mjs';
 import { AppServerClient, protocolMismatch } from './app-server-client.mjs';
 import { localCodexHome, localControlSocket } from './desktop-sharing.mjs';
@@ -29,6 +31,25 @@ const managementActions = new Set(['thread.archive', 'thread.unarchive', 'thread
 const missingThread = (error, id) => error.code === -32600 &&
   [`thread not loaded: ${id}`, `no rollout found for thread id ${id}`].includes(error.message);
 const notSubmitted = error => Object.assign(error, { notSubmitted: true, uncertain: false });
+
+// Only typed, project-local queue photos may become preview candidates. Keep
+// clipboard paths, external URLs and private client metadata off the wire.
+function queuedPhoto(part, cwd) {
+  const file = part?.path;
+  if (part?.type !== 'localImage' || typeof file !== 'string' || !path.isAbsolute(file) ||
+      !/\.(?:png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file) || typeof cwd !== 'string' || !path.isAbsolute(cwd)) return false;
+  const inside = (base, target) => {
+    const rel = path.relative(base, target);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
+  if (!inside(cwd, file)) return false;
+  try {
+    const root = realpathSync(cwd);
+    if (root === path.parse(root).root || root === os.homedir() || !inside(root, realpathSync(file))) return false;
+    const stat = lstatSync(file);
+    return stat.isFile() && stat.size <= 100 * 1024 * 1024;
+  } catch { return false; }
+}
 const threadHasActiveWork = state => state.status?.type === 'active' ||
   (state.status?.type !== 'idle' && state.turns?.some(turn => turn.status === 'inProgress')) ||
   state.requests?.some(request => !request.completed);
@@ -43,6 +64,8 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.sharedThreads = new Set(); this.sharedAttachments = new Map(); this.approvalServers = new Map();
     this.queueUnsupportedServers = new WeakSet();
     this.queueWriteUnsupported = new WeakSet();
+    this.largeHistories = new Map();
+    this.queueSessions = new WeakMap();
     this.runtimeReader = options.runtimeReader ?? null; this.runtimeRetryAt = 0;
     this.runtimeCache = new Map(); this.runtimeRefresh = null; this.runtimeTimer = null; this.runtimeMonitoring = false;
     this.runtimeStream = randomUUID(); this.runtimeSequence = 0; this.runtimeGeneration = 0;
@@ -87,6 +110,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       current();
       this.projectListUnavailable = !projectListAvailable;
       this.queueUnsupportedServers = new WeakSet();
+      this.queueSessions = new WeakMap();
       this.queueWriteUnsupported = new WeakSet();
       this.models = models.filter(model => !model.hidden).map(model => ({ id: model.model, reasoningEfforts: model.supportedReasoningEfforts.map(value => value.reasoningEffort) }));
       if (!this.models.length) throw Object.assign(new Error('Codex 尚未提供可用模型，请先登录并配置模型。'), { code: 'NO_MODELS', stage: 'catalog' });
@@ -590,22 +614,72 @@ export class StandaloneAdapter extends DesktopAdapter {
     timer.unref?.();
     this.releaseTimers.set(threadId, timer);
   }
+  // Never rebuild a >64 MiB history in memory by joining all its pages. Read
+  // newest first and bound the work even if the history is changing live.
+  async recentTurns(threadId, server, profile) {
+    const turns = [], seen = new Set(), deferred = new Map();
+    let cursor, bytes = 0, complete = true;
+    let known = profile.deferred.get(cursor), view = known?.view ?? 'full';
+    for (let pages = 0; pages < 8 && turns.length < 40 && bytes < 12 * 1024 * 1024;) {
+      let page;
+      try {
+        page = await server.request('thread/turns/list', { threadId, sortDirection: 'desc',
+          limit: profile.limit, itemsView: view, ...(view === 'summary' ? { deferImages: true } : {}), ...(cursor ? { cursor } : {}) });
+      } catch (error) {
+        if (methodUnavailable(error, 'thread/turns/list')) throw new Error('此对话较大，当前 Codex 不支持分段读取。请更新电脑上的 Codex，其他对话仍可使用。');
+        if (error.code !== 'FRAME_TOO_LARGE') throw error;
+        if (profile.limit > 1) profile.limit = Math.max(1, Math.floor(profile.limit / 4));
+        else if (view === 'full') view = 'summary';
+        else if (view === 'summary') view = 'notLoaded';
+        else throw error;
+        continue;
+      }
+      if (!Array.isArray(page?.data) || (page.nextCursor != null && typeof page.nextCursor !== 'string') ||
+          page.data.some(turn => !turn?.id || !Array.isArray(turn.items))) throw protocolMismatch();
+      // A cursor (especially the first page) can point at a different turn
+      // after a new reply. Do not keep newer turns or adjacent pages in
+      // summary mode just because one previous result was enormous.
+      if (known && page.data[0]?.id !== known.id) {
+        known = null; view = 'full'; continue;
+      }
+      if (view !== 'full' && page.data.length === 1) deferred.set(cursor, {id:page.data[0].id, view});
+      if (view !== 'full' || page.data.some(turn => turn.itemsView && turn.itemsView !== 'full')) complete = false;
+      turns.push(...page.data); pages++; cursor = page.nextCursor;
+      if (!cursor) break;
+      if (seen.has(cursor)) throw protocolMismatch();
+      seen.add(cursor); bytes += Buffer.byteLength(JSON.stringify(page.data));
+      known = profile.deferred.get(cursor); view = known?.view ?? 'full';
+    }
+    if (!turns.length && cursor) throw protocolMismatch();
+    profile.deferred = deferred;
+    return { turns: turns.reverse(), hasLoadedOldest: complete && !cursor };
+  }
   async storedState(threadId, server = this.serverFor(threadId)) {
-    const thread = (await server.request('thread/read', { threadId, includeTurns: true }))?.thread;
+    const profile = this.largeHistories.get(threadId);
+    let thread, turns, hasLoadedOldest = true;
+    try {
+      thread = (await server.request('thread/read', { threadId, includeTurns: !profile }))?.thread;
+      if (!profile && thread?.id === threadId && thread.historyMode === 'paginated') {
+        turns = await server.pages('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc' });
+      }
+    } catch (error) {
+      if (profile || error.code !== 'FRAME_TOO_LARGE') throw error;
+      this.largeHistories.set(threadId, { limit: 8, deferred: new Map() });
+      return this.storedState(threadId, server);
+    }
     // Paginated histories explicitly require the turns endpoint. Do not silently
     // present an empty metadata response as complete history.
     if (!thread || thread.id !== threadId || ![undefined, 'legacy', 'paginated'].includes(thread.historyMode) ||
-        (thread.historyMode !== 'paginated' && !Array.isArray(thread.turns))) {
+        (!profile && thread.historyMode !== 'paginated' && !Array.isArray(thread.turns))) {
       const error = protocolMismatch();
       this.emit('diagnostic', { event: 'appserver.protocol.error', details: { method: 'thread/read', code: error.code, stage: error.stage } });
       throw error;
     }
-    const turns = thread.historyMode === 'paginated'
-      ? await server.pages('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc' })
-      : thread.turns;
+    if (profile) ({ turns, hasLoadedOldest } = await this.recentTurns(threadId, server, profile));
+    else if (thread.historyMode !== 'paginated') turns = thread.turns;
     if (!Array.isArray(turns)) throw protocolMismatch();
     const old = this.states.get(threadId) ?? {};
-    const state = { ...old, ...thread, title: thread.name || old.title || thread.preview || '新对话', turns, threadRuntimeStatus: thread.status, turnsPagination: { hasLoadedOldest: true }, requests: [...this.approvals.values()].filter(r => r.params.threadId === threadId), latestModel: thread.model ?? old.latestModel, latestReasoningEffort: thread.reasoningEffort ?? old.latestReasoningEffort };
+    const state = { ...old, ...thread, title: thread.name || old.title || thread.preview || '新对话', turns, threadRuntimeStatus: thread.status, turnsPagination: { hasLoadedOldest }, requests: [...this.approvals.values()].filter(r => r.params.threadId === threadId), latestModel: thread.model ?? old.latestModel, latestReasoningEffort: thread.reasoningEffort ?? old.latestReasoningEffort };
     this.states.set(threadId, state); return state;
   }
   async readThread(args, options = {}) {
@@ -641,7 +715,11 @@ export class StandaloneAdapter extends DesktopAdapter {
     const state = await this.storedState(threadId);
     const live = this.ownedThreads.has(threadId) || (shared && this.sharedThreads.has(threadId) && !!this.sharedDesktop);
     if (!live && options.liveOnly) throw this.ownerUnavailable(threadId);
-    const snapshot = normalizeSnapshot(state, { queuedMessages: normalizeQueuedMessages(queue), live });
+    const queuedMessages = server === this.serverFor(threadId) ? this.normalizeServerQueue(threadId, queue, state) : [];
+    const snapshot = normalizeSnapshot(state, { queuedMessages, live });
+    if (state.turnsPagination?.hasLoadedOldest === false) {
+      snapshot.historyLimited = true; snapshot.historyComplete = false;
+    }
     if (live && server === this.serverFor(threadId) && this.activeSubmissionTurn(state)) {
       snapshot.sendModes = queue !== null && !this.queueWriteUnsupported.has(server) ? ['steer', 'queue'] : ['steer'];
     }
@@ -649,6 +727,110 @@ export class StandaloneAdapter extends DesktopAdapter {
     return { ...snapshot, tokenUsage:this.extensions.tokens.get(threadId)??null, source: 'codex-app-server', live, ...(!live ? { liveUnavailable: '正在定时读取对话，实时连接会自动重试' } : {}) };
   }
   get serverQueueUnsupported() { return this.queueUnsupportedServers.has(this.server); }
+  controlsQueue(threadId, server) {
+    return this.ready && !server.closing && this.serverFor(threadId) === server &&
+      (this.ownedThreads.has(threadId) || (this.sharedThreads.has(threadId) && this.sharedDesktop === server));
+  }
+  normalizeServerQueue(threadId, queue, state, cwd = state?.cwd) {
+    const server = this.serverFor(threadId);
+    if (!this.queueSessions.has(server)) this.queueSessions.set(server, randomUUID());
+    const byId = new Map((queue ?? []).map(row => [row?.id, row]));
+    return normalizeQueuedMessages(queue).map(message => {
+      const row = byId.get(message.id);
+      if (!row?.clientUserMessageId || !Array.isArray(row.input) || message.status !== 'queued' || state?.archived || state?.ephemeral) return message;
+      const queueVersion = digest(JSON.stringify([this.queueSessions.get(server), threadId, row.id, row.clientUserMessageId, row.input, row.responsesapiClientMetadata]));
+      const queueActions = ['remove'];
+      const photos = row.input.filter(part => part?.type === 'localImage').slice(0, 8).filter(part => queuedPhoto(part, cwd));
+      const attachments = [...new Set(photos.map(part => part.path))].map(path => ({type:'image',path}));
+      const input = row.input.find(part => part?.type === 'text');
+      // The phone edits only a single plain text part. Photos stay in the
+      // original array on the computer; never copy them into a text draft.
+      if (row.input.length === photos.length + 1 && input && input.text === message.text && input.text.length <= 4000 &&
+          !input.text_elements?.length && !input.textElements?.length && !input.text.includes('# Files mentioned by the user:')) {
+        queueActions.push('edit');
+        if (!photos.length && state && this.controlsQueue(threadId, server)) {
+          if (this.activeSubmissionTurn(state) && !Object.keys(row.responsesapiClientMetadata ?? {}).length) queueActions.push('steer');
+          if (state.historyMode === 'paginated') queueActions.push('side');
+        }
+      }
+      return { ...message, queueVersion, queueActions, ...(attachments.length ? {attachments} : {}) };
+    });
+  }
+  async manageQueue({threadId, queuedSubmissionId, operation, version, expectedTurnId, text}) {
+    const server = this.serverFor(threadId);
+    const current = () => this.ready && !server.closing && server === this.serverFor(threadId);
+    const changed = () => notSubmitted(new Error('电脑上的排队消息或任务已变化，请刷新后再操作。'));
+    const controlled = operation === 'steer' || operation === 'side';
+    let row, state, sideServer;
+    try {
+      if (controlled) {
+        if (!this.controlsQueue(threadId, server)) throw changed();
+        state = await this.storedState(threadId, server);
+        if (operation === 'steer' && this.activeSubmissionTurn(state) !== expectedTurnId) throw changed();
+        if (operation === 'side') sideServer = server === this.sharedDesktop ? server : await this.createThreadServer();
+      } else {
+        // A queue may outlive its chat in the UI. Recheck without acquiring
+        // a writer or loading an entire history to edit one pending message.
+        state = (await server.request('thread/read', {threadId, includeTurns:false}))?.thread;
+        if (state?.id !== threadId || state.archived || state.ephemeral) throw changed();
+      }
+      const queue = await this.readServerQueuedMessages(threadId, 'local');
+      const matches = queue?.filter(item => item?.id === queuedSubmissionId);
+      if (!current() || matches?.length !== 1 || (controlled && !this.controlsQueue(threadId, server))) throw changed();
+      [row] = matches;
+      const [message] = this.normalizeServerQueue(threadId, matches, state);
+      if (message?.queueVersion !== version || !message.queueActions?.includes(operation)) throw changed();
+      if (operation === 'edit') string(text, '排队消息', 4000);
+    } catch (error) {
+      if (sideServer && sideServer !== server && sideServer !== this.server) sideServer.close();
+      throw notSubmitted(error);
+    }
+    const target = { threadId, queuedSubmissionId };
+    const editedInput = operation === 'edit' ? row.input.map(part => part.type === 'text' ? {...part,text} : part) : null;
+    let result;
+    try {
+      if (operation === 'side') {
+        // An attached fork is a separate draft, not a second submission.
+        result = await sideServer.request('thread/fork', { threadId, attachToSource:true, excludeTurns:true });
+        const side = result?.thread;
+        if (!current() || !side?.id || side.id === threadId || side.attachedToThreadId !== threadId) throw Object.assign(protocolMismatch(), {uncertain:true});
+        if (sideServer === this.sharedDesktop) this.sharedThreads.add(side.id);
+        else { this.threadServers.set(side.id, sideServer); this.ownedThreads.add(side.id); this.scheduleRelease(side.id); }
+        this.rememberSettings(result);
+        return { threadId, sideThreadId:side.id };
+      }
+      result = operation === 'edit'
+        ? await server.request('thread/queue/update', { ...target, input:editedInput })
+        : await server.request('thread/queue/delete', target);
+    } catch (error) {
+      if (sideServer && sideServer !== server && sideServer !== this.server) sideServer.close();
+      if (error.uncertain) throw error;
+      throw notSubmitted(new Error('电脑未接受这次排队操作，请刷新对话并确认 Codex 版本。'));
+    }
+    if (operation !== 'edit' && result?.deleted === false) throw changed();
+    const after = current() && await this.readServerQueuedMessages(threadId, 'local');
+    const found = after && after.find(item => item?.id === queuedSubmissionId || item?.clientUserMessageId === row.clientUserMessageId);
+    if (operation === 'edit') {
+      const matches = item => item?.id === queuedSubmissionId && item.clientUserMessageId === row.clientUserMessageId && isDeepStrictEqual(item.input,editedInput);
+      if (matches(result?.queuedSubmission) && matches(found)) return { threadId, edited:true };
+    } else if (result?.deleted === true && after && !found) {
+      if (operation === 'remove') return { threadId, removed:true };
+      // There is no atomic conversion API. Never steer before confirmed
+      // removal, never re-enqueue on failure, and never start a new turn.
+      let submitted = false;
+      try {
+        if (!this.controlsQueue(threadId, server)) throw changed();
+        const latest = await this.storedState(threadId, server);
+        if (!this.controlsQueue(threadId, server) || this.activeSubmissionTurn(latest) !== expectedTurnId) throw changed();
+        submitted = true;
+        const reply = await server.request('turn/steer', {threadId,expectedTurnId,input:row.input,clientUserMessageId:row.clientUserMessageId});
+        if (reply?.turnId === expectedTurnId) return {threadId, removed:true, steered:true};
+      } catch (error) {
+        if (!submitted || error.notSubmitted || Number.isInteger(error.code)) return {threadId, removed:true, steered:false};
+      }
+    }
+    throw Object.assign(new Error('排队操作结果待核对，请查看电脑上的原对话，不要重复提交。'), {uncertain:true});
+  }
   canUseDesktopQueue() {
     return (this.options.platform ?? process.platform) === 'darwin' && this.options.sharedDesktop !== false &&
       typeof this.options.privateDesktopRunning === 'function' && !this.serverQueueUnsupported;
@@ -885,6 +1067,9 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (state.id !== threadId || state.canAcceptDirectInput === false) throw this.ownerUnavailable(threadId);
     if (args.expectedStoppedTurnId !== undefined) checkContinuation(args, normalizeSnapshot(state));
     const active = state.status?.type === 'idle' ? null : state.turns.findLast(t => t.status === 'inProgress');
+    if (state.turnsPagination?.hasLoadedOldest === false && !active && !['idle', 'notLoaded'].includes(state.status?.type)) {
+      throw notSubmitted(new Error('暂时无法确认当前任务，消息尚未发送。请刷新后再试。'));
+    }
     if (!this.ready || this.serverFor(threadId) !== server || (!this.ownedThreads.has(threadId) && !this.sharedThreads.has(threadId))) throw notSubmitted(new Error('Codex 共享连接已断开，消息尚未发送。'));
     const clientUserMessageId = args.clientUserMessageId ?? randomUUID();
     try {
@@ -1241,7 +1426,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     for (const [key, request] of this.approvals) if (request.params?.threadId === threadId) this.approvals.delete(key);
     this.states.delete(threadId); this.snapshots.delete(`local:${threadId}`); this.owners.delete(`local:${threadId}`); this.subscriptions.delete(`local:${threadId}`);
-    if (deleted) { this.createdThreads.delete(threadId); this.runtimeCache.delete(threadId); }
+    if (deleted) { this.createdThreads.delete(threadId); this.runtimeCache.delete(threadId); this.largeHistories.delete(threadId); }
     const desktopNotified = this.announceThread(threadId, { removed: deleted || archived, cwd: entry.cwd });
     const result = { threadId, deleted, archived, verified: true, desktopNotified };
     this.emit('event', { type: 'thread.managed', action, ...result });
@@ -1304,6 +1489,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       case 'review.start': return this.startReview(args);
       case 'message.send': return this.sendMessage(args);
       case 'message.submit': return this.withThread(args.threadId, () => this.sendMessageLocked(args, true));
+      case 'queue.manage': return this.withThread(args.threadId, () => this.manageQueue(args));
       case 'thread.create': return this.createThread(args);
       case 'thread.settings.update': return this.updateSettings(args);
       case 'thread.archive': case 'thread.unarchive': case 'thread.delete': return this.manageThread(action, args);

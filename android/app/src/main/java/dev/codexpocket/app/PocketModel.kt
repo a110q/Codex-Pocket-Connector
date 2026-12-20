@@ -70,6 +70,14 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         return threads.firstOrNull { threadIdentity(it)==key && !it.optBoolean("archived") && it.optString("managementStatus")!="pending" }
     }
     internal var sendReceipt by mutableStateOf<Pair<String,SendReceipt>?>(null);private set
+    private fun queuePreferences(cache:JSONObject)=cache.optJSONArray("steerOnly")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}.orEmpty()
+    private var steerOnly by mutableStateOf(queuePreferences(saved))
+    val queueDisabled get()=selected?.let{threadIdentity(it) in steerOnly}==true
+    fun toggleQueue(){
+        val key=selected?.let(::threadIdentity)?:return
+        steerOnly=if(key in steerOnly)steerOnly-key else steerOnly+key
+        persist()
+    }
     internal fun submissionModes():List<SubmissionMode> {
         val data=snapshot?:return emptyList()
         val thread=data.optJSONObject("thread")?:return emptyList()
@@ -77,7 +85,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         if(!connected || !snapshotFresh || !data.optBoolean("live") || chatSyncIssue!=null || loadingThread || loadingHistory ||
             data.optJSONObject("history")?.optBoolean("hasLater")==true || selected?.let(::threadIdentity)!=threadIdentity(thread) ||
             thread.turnIdOrNull("activeTurnId")==null || threadActivity(thread,data.optJSONArray("requests"))!=ThreadActivity.RUNNING)return emptyList()
-        return SubmissionMode.entries.filter { mode -> (0 until modes.length()).any { modes.optString(it)==mode.wire } }
+        return SubmissionMode.entries.filter { mode -> (!queueDisabled || mode!=SubmissionMode.QUEUE) && (0 until modes.length()).any { modes.optString(it)==mode.wire } }
     }
     private var completedChats by mutableStateOf(saved.optJSONArray("completedChats")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}.orEmpty())
     fun hasUnseenCompletion(thread:JSONObject)=threadIdentity(thread) in completedChats
@@ -287,11 +295,12 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             saved.put("outgoingImages",JSONObject().also{obj->outgoing.forEach{(key,images)->obj.put(key,JSONArray(images.map{it.json()}))}})
             saved.put("timelineFormat", 3).put("profile", profile ?: JSONObject.NULL).put("threads", JSONArray(threads)).put("snapshot", snapshot ?: JSONObject.NULL)
                 .put("completedChats",JSONArray(completedChats.toList()))
+                .put("steerOnly",JSONArray(steerOnly.toList()))
                 .put("pending", pendingOperation ?: JSONObject.NULL).put("drafts", JSONObject(drafts.entries)).put("projects", JSONArray(projects)).put("appearance", appearance)
             saved.remove("draft")
             profile?.let{p->
                 computers=computers.filter{it.optString("hostId")!=p.optString("hostId")}+JSONObject(p.toString())
-                val cache=JSONObject();listOf("threads","projects","snapshot","pending","drafts","outgoingImages","outgoingFiles","referenceDrafts","completedChats").forEach{cache.put(it,saved.opt(it))};computerStates.put(p.getString("hostId"),cache)
+                val cache=JSONObject();listOf("threads","projects","snapshot","pending","drafts","outgoingImages","outgoingFiles","referenceDrafts","completedChats","steerOnly").forEach{cache.put(it,saved.opt(it))};computerStates.put(p.getString("hostId"),cache)
             }
             saved.put("computers",JSONArray(computers)).put("computerStates",computerStates)
             saved.put("pendingScan",pendingScannedPair?:JSONObject.NULL)
@@ -414,6 +423,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val cache=next?.let{computerStates.optJSONObject(it.optString("hostId"))}?:JSONObject()
         threads=cache.optJSONArray("threads").objects().map(::normalizeLocalThreadHost);projects=localProjects(cache.optJSONArray("projects").objects());snapshot=cache.optJSONObject("snapshot");pendingOperation=cache.optJSONObject("pending")
         completedChats=cache.optJSONArray("completedChats")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}.orEmpty()
+        steerOnly=queuePreferences(cache)
         referenceDrafts=cache.optJSONObject("referenceDrafts")?.let{obj->obj.keys().asSequence().associateWith{key->obj.optJSONArray(key)?.let{a->(0 until a.length()).map{a.getString(it)}}.orEmpty()}}.orEmpty()
         drafts=DraftBook(cache.optJSONObject("drafts")?.let{obj->obj.keys().asSequence().associateWith{obj.optString(it)}}.orEmpty())
         outgoing=cache.optJSONObject("outgoingImages")?.let{obj->obj.keys().asSequence().associateWith{key->obj.optJSONArray(key).objects().mapNotNull{try{OutgoingImage.restore(it).takeIf{image->File(image.path).isFile}}catch(_:Exception){null}}}}.orEmpty()
@@ -478,7 +488,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             attempts.put(next.getString("hostId"),JSONObject().put("pairCode",next.getString("pairCode")).put("mobileToken",next.getString("mobileToken")));saved.put("pairAttempts",attempts)
             next.put("approved", false)
             persist();cacheWrite?.let(handler::removeCallbacks);cacheWrite=null;pairingJob?.cancel();pairingJob=null;reconnect?.let(handler::removeCallbacks);reconnect=null;connection?.close(); connection = null; connected = false;scope.cancel();pairingRequest=null;taskPolling=null;scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
-            closePreview(); closeMessage(); threadBackStack.clear(); threads = emptyList(); projects = emptyList(); models = emptyList(); snapshot = null; selected = null; completedChats=emptySet(); drafts = DraftBook(); outgoing=emptyMap()
+            closePreview(); closeMessage(); threadBackStack.clear(); threads = emptyList(); projects = emptyList(); models = emptyList(); snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); drafts = DraftBook(); outgoing=emptyMap()
             computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;receiptPolling?.cancel();receiptPolling=null
             profile = next;messageImages=MessageImageLoader(context,next.getString("hostId")); pairing = true; error = null; persist()
             sendReceipt=null;progressByThread=emptyMap();listVerified=false;ownerRefusal=null
@@ -976,6 +986,46 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         if(threadBackStack.isNotEmpty()){val previous=threadBackStack.removeAt(threadBackStack.lastIndex);selected=previous.first;snapshot=previous.second;openThread(previous.first)}
         else{selected=null;refresh()}
     }
+    internal fun canManageQueue(message:JSONObject,operation:String?=null):Boolean {
+        val data=snapshot?:return false
+        val thread=data.optJSONObject("thread")?:return false
+        return connected && snapshotFresh && !loadingThread && !loadingHistory && !busy && pendingOperation==null &&
+            chatSyncIssue==null && selected?.let(::threadIdentity)==threadIdentity(thread) && !thread.optBoolean("archived") &&
+            data.optJSONObject("history")?.optBoolean("hasLater")!=true && message.optString("queueVersion").isNotBlank() &&
+            data.optJSONArray("messages").objects().any{it.optString("type")=="queuedUserMessage" && it.optString("status")=="queued" &&
+                it.optString("id")==message.optString("id") && it.optString("queueVersion")==message.optString("queueVersion") &&
+                (operation==null || operation in it.queueActions())}
+    }
+    internal fun manageQueue(message:JSONObject,operation:String,expectedTurnId:String?,text:String){
+        val thread=selected?:return
+        if(!canManageQueue(message,operation) || operation !in message.queueActions() || (operation=="steer" &&
+            (expectedTurnId==null || expectedTurnId!=snapshot?.optJSONObject("thread")?.turnIdOrNull("activeTurnId") || SubmissionMode.STEER !in submissionModes()))){
+            error="排队消息或任务已变化，请刷新后再操作。";return
+        }
+        val args=JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local"))
+            .put("queuedSubmissionId",message.getString("id")).put("operation",operation).put("version",message.getString("queueVersion"))
+        if(operation=="edit")args.put("text",text)
+        if(operation=="steer")args.put("expectedTurnId",expectedTurnId)
+        // Keep recoverable text on the phone, outside the wire command and desktop receipt.
+        val op=JSONObject().put("id",UUID.randomUUID().toString()).put("action","queue.manage").put("args",args)
+        if(operation!="remove")op.put("queueText",if(operation=="edit")text else message.optString("text"))
+        pendingOperation=op;persist();deliver(op)
+    }
+    private fun finishQueue(op:JSONObject,result:JSONObject){
+        val args=op.getJSONObject("args");val host=args.optString("hostId","local");val source=args.getString("threadId")
+        val text=op.optString("queueText")
+        val side=result.turnIdOrNull("sideThreadId")
+        if(result.optString("threadId")!=source){error="未能核对排队结果，请检查电脑上的原对话。";return}
+        if(args.optString("operation")=="side" && side!=null && side!=source){
+            if(drafts.text(host,side).isEmpty())drafts=drafts.withDraft(host,side,text)
+            persist()
+            if(selected?.let(op::targetsThread)==true)openAgentThread(JSONObject().put("id",side).put("hostId",host).put("title","侧边聊天"))
+        }else if(args.optString("operation")=="steer" && result.optBoolean("removed") && !result.optBoolean("steered")){
+            val existing=drafts.text(host,source)
+            drafts=drafts.withDraft(host,source,if(existing.isBlank())text else "$existing\n$text")
+            persist();error="排队消息已取出，但未能引导当前任务。原文已放回草稿，请核对后再发送。"
+        }
+    }
     private fun mutate(action: String, args: JSONObject, onSuccess: (JSONObject) -> Unit = {}) {
         if (pendingOperation != null) { error = "上一条操作结果待确认，请先检查会话"; return }
         val op = JSONObject().put("id", UUID.randomUUID().toString()).put("action", action).put("args", args)
@@ -1016,6 +1066,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             })
             if (problem != null) {
                 error = problem
+                if(op.optString("action")=="queue.manage" && selected?.let(op::targetsThread)==true)refreshSelectedSnapshot(force=true)
                 if (message) {
                     val args = op.getJSONObject("args"); val host = args.optString("hostId", "local"); val id = args.optString("threadId")
                     if (continuation==null && drafts.text(host, id).isEmpty()) drafts = drafts.withDraft(host, id, args.optString("text"))
@@ -1037,10 +1088,11 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 if(fileIds.isNotEmpty()){outgoingFiles.values.flatten().filter{it.id in fileIds}.forEach{File(it.path).delete()};outgoingFiles=outgoingFiles.mapValues{(_,files)->files.filter{it.id !in fileIds}};persist()}
                 if(continuation==null && (message || op.optString("action")=="thread.create")){val key=if(op.optString("action")=="thread.create")"__new__"else op.optJSONObject("args")?.optString("threadId").orEmpty();referenceDrafts=referenceDrafts-key;persist()}
                 error = null
-                if(op.optString("action") in listOf("thread.archive","thread.unarchive","thread.delete"))finishThreadManagement(op,result)
+                if(op.optString("action")=="queue.manage")finishQueue(op,result)
+                else if(op.optString("action") in listOf("thread.archive","thread.unarchive","thread.delete"))finishThreadManagement(op,result)
                 else if(completion!=null)completion(result)
                 else if(op.optString("action")=="thread.create")result.optString("threadId").takeIf{it.isNotBlank()}?.let{id->openThread(JSONObject().put("id",id).put("hostId",result.optString("hostId","local")).put("title",op.optJSONObject("args")?.optString("text").orEmpty().take(40)))}
-                refresh(); if(op.optString("action") !in listOf("thread.archive","thread.unarchive","thread.delete"))selected?.let { openThread(it) } }
+                refresh(); if(!result.has("sideThreadId") && op.optString("action") !in listOf("thread.archive","thread.unarchive","thread.delete"))selected?.let { openThread(it) } }
     }
     private fun watchPendingReceipt(firstDelay:Long=3000) {
         if(!supportsReceipts||!foreground||!connected||receiptPolling?.isActive==true)return
@@ -1082,6 +1134,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun send(text: String, model: String? = null) = sendDraft(text,model,null,null)
     internal fun sendDraft(text:String,model:String?,mode:SubmissionMode?,expectedTurnId:String?) {
         val thread = selected ?: return
+        if(queueDisabled && mode==null && threadActivity(snapshot?.optJSONObject("thread")?:thread).inFlight){
+            error="本对话已关闭手机排队。请等待当前任务结束，或开启排队后再发送。";return
+        }
         if ((text.isBlank() && imagesFor(imageDraftKey).isEmpty() && filesFor(imageDraftKey).isEmpty()) || busy || !connected) return
         if (pendingOperation != null) { error = "上一条操作结果待确认，请先检查会话"; return }
         val args = JSONObject().put("threadId", thread.getString("id")).put("hostId", thread.optString("hostId", "local")).put("text", text)
@@ -1301,7 +1356,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         pairingRequest?.cancel();pairingRequest=null
         computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
         scope.cancel();scope=CoroutineScope(SupervisorJob()+Dispatchers.Main);busy=false
-        stop(); threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject(); persist()
+        stop(); threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject(); persist()
         computers=emptyList();computerStates=JSONObject();pendingScannedPair=null;persist()
     }
     suspend fun chunk(threadId: String, artifactId: String, offset: Long): JSONObject = suspendCancellableCoroutine { continuation ->

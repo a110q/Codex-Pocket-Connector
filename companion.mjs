@@ -143,6 +143,12 @@ export class FileAccess {
     const paths = new Set((snapshot.artifacts ?? []).map(item => localFilePath(item.path, root)).filter(Boolean));
     const attached = new Set(), uploaded = new Set();
     for (const message of snapshot.messages ?? []) if (message.role === 'user') {
+      // A queued draft is not a submitted upload. Never grant the image or
+      // file exceptions from its typed inputs or from a wrapper in its text.
+      if (message.type === 'queuedUserMessage') {
+        for (const image of message.attachments ?? []) if (image.type === 'image' && typeof image.path === 'string') paths.add(image.path);
+        continue;
+      }
       for (const ref of uploadedReferences(message).files) {
         try { const file=realpathSync(ref.path);const inside=this.uploadDirectory && relative(this.uploadDirectory,file);if(inside&&!inside.startsWith('..')&&!isAbsolute(inside)&&!lstatSync(ref.path).isSymbolicLink()){uploaded.add(file);paths.add(file);} } catch {}
       }
@@ -171,7 +177,7 @@ export class FileAccess {
     }
     const messages = (snapshot.messages ?? []).map(message => {
       const attachments=(message.attachments ?? []).map(attachment => byPath.has(attachment.path) ? { ...attachment, ...byPath.get(attachment.path), available:true } : { ...attachment,name:basename(attachment.path),available:false });
-      const references=uploadedReferences(message);
+      const references=message.type==='queuedUserMessage'?{files:[]}:uploadedReferences(message);
       if(message.role==='user')for(const ref of references.files)if(uploaded.has(ref.path)&&byPath.has(ref.path)&&!attachments.some(a=>a.path===ref.path))attachments.push({...byPath.get(ref.path),type:'file',available:true});
       const clean=references.wrapper&&references.files.length&&references.files.every(ref=>attachments.some(a=>a.path===ref.path&&a.available));
       return {...message,...(clean?{text:references.wrapper[2].trim(),detail:message.detail??message.text}:{}),...(attachments.length?{attachments}:{})};

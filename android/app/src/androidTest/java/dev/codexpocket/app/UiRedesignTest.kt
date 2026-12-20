@@ -223,6 +223,110 @@ class UiRedesignTest {
         tab.performClick().assertIsSelected()
         compose.onNodeWithText("修复自动重连").assertIsDisplayed()
     }
+    @Test fun completionSourcesSeparateProjectsDirectoriesAndIndependentChats(){
+        val now=System.currentTimeMillis()
+        fun finish(i:Int,title:String,id:Any,cwd:String?=null){
+            peer.threads.getJSONObject(i).put("title",title).put("projectId",id).put("cwd",cwd)
+                .put("status","idle").put("lastTurnStatus","completed").put("lastTurnId","demo-$i")
+                .put("lastTurnCompletedAt",now-(i+1)*1200000L)
+        }
+        peer.projects.getJSONObject(0).put("title","商城").put("path","/workspace/华东/商城").put("canonicalProjectId","canonical-1")
+        peer.projects.getJSONObject(1).put("title","商城").put("path","/workspace/华南/商城")
+        finish(0,"核对订单导出结果","canonical-1")
+        finish(1,"核对订单导出结果","p2")
+        finish(2,"整理本周的访谈笔记",JSONObject.NULL,"C:\\Users\\tester\\产品研究\\访谈")
+        finish(3,"补充开票页面的测试用例","p1")
+        finish(4,"准备明天的评审",JSONObject.NULL,"/Users/tester/Documents/Codex/2026-12-12/new-chat")
+        finish(5,"按月份汇总不同地区的销售数据并制作趋势图","p3")
+        compose.runOnUiThread{model.refresh()}
+        until{model.threads.count{it.recentCompletionAt(System.currentTimeMillis())!=null}==6 && model.projects.first().label()=="商城"}
+        val tab=compose.onNodeWithContentDescription("筛选刚完成对话")
+        val picker=compose.onNodeWithContentDescription("按来源筛选")
+        val list=compose.onNodeWithTag("workspace-list-COMPLETED")
+        fun choose(name:String,count:Int){
+            picker.performClick()
+            compose.onNode(hasText(name) and hasAnyAncestor(isPopup())).assertTextContains("$count").performClick()
+        }
+        tab.assertTextContains("6").performClick().assertIsSelected()
+        compose.onNode(hasText("核对订单导出结果") and hasText("商城 · 华东")).assertIsDisplayed()
+        compose.onNode(hasText("核对订单导出结果") and hasText("商城 · 华南")).assertIsDisplayed()
+        compose.onNodeWithText("tester",substring=true).assertDoesNotExist()
+        shot("workspace-sources")
+        picker.performClick();shot("workspace-source-menu")
+        compose.onNode(hasText("商城 · 华南") and hasAnyAncestor(isPopup())).assertTextContains("1").performClick()
+        tab.assertTextContains("1");compose.onNodeWithText("核对订单导出结果").performClick()
+        until{model.selected?.optString("id")=="ui-1" && !model.loadingThread}
+        compose.onNodeWithTag("chat-source",useUnmergedTree=true).assertTextEquals("商城 · 华南")
+        compose.onNodeWithContentDescription("返回项目").performClick()
+        tab.assertIsSelected().assertTextContains("1");picker.assertTextContains("商城 · 华南")
+        choose("商城 · 华东",2);tab.assertTextContains("2")
+        compose.onNodeWithText("补充开票页面的测试用例").assertIsDisplayed()
+        choose("独立对话",1);compose.onNodeWithText("准备明天的评审").assertIsDisplayed()
+        choose("全部来源",6);tab.assertTextContains("6")
+        list.performScrollToNode(hasText("整理本周的访谈笔记"))
+        compose.onNodeWithText("整理本周的访谈笔记").assertTextContains("目录 · 产品研究 / 访谈").performTouchInput{longClick()}
+        compose.onNodeWithText("查看来源").performClick()
+        compose.onNodeWithText("C:\\Users\\tester\\产品研究\\访谈").assertIsDisplayed()
+        compose.onNodeWithText("完成").performClick()
+        compose.onNodeWithContentDescription("展开搜索").performClick()
+        compose.onNodeWithContentDescription("搜索项目或对话").performTextInput("产品研究")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        tab.assertTextContains("1");compose.onNodeWithContentDescription("筛选全部对话").assertTextContains("1")
+        compose.onNodeWithText("整理本周的访谈笔记").performClick()
+        until{model.selected?.optString("id")=="ui-2" && !model.loadingThread}
+        Assert.assertTrue(model.selected!!.isNull("projectId"))
+        compose.onNodeWithTag("chat-source",useUnmergedTree=true).assertTextEquals("目录 · 产品研究 / 访谈")
+        compose.onNodeWithContentDescription("返回项目").performClick()
+        compose.onNodeWithContentDescription("收起搜索").performClick()
+        choose("目录 · 产品研究 / 访谈",1)
+        peer.threads.getJSONObject(2).put("status","running").put("lastTurnStatus","inProgress")
+        compose.runOnUiThread{model.refresh()}
+        until{threadActivity(model.threads[2])==ThreadActivity.RUNNING}
+        tab.assertTextContains("5");picker.assertTextContains("全部来源")
+        compose.runOnUiThread{model.updateAppearance("dark");testFontScale=1.5f}
+        picker.assertIsDisplayed().assertHasClickAction();shot("workspace-sources-dark-large")
+        Assert.assertFalse(peer.calls.any{it.optString("action") in setOf("message.send","thread.create","thread.rename")})
+    }
+
+    @Test fun themeAndScaleMatrixKeepsLargeDirectoryAndComposerTappable(){
+        val now=System.currentTimeMillis()
+        for (i in 10 until 183) peer.threads.put(JSONObject().put("id","ui-$i").put("projectId",if(i%2==0)"p1" else "p2")
+            .put("title","订单导出核对 · 任务 $i").put("status","idle").put("lastTurnStatus","completed")
+            .put("lastTurnId","demo-$i").put("lastTurnCompletedAt",now-i*1000L))
+        peer.settings.put("model","gpt-6.1-sol-a-very-long-model-name-for-layout")
+        compose.runOnUiThread{model.renameComputer(peer.profile.getString("hostId"),"用于开发和设计验收的工作电脑");model.notice=null;model.refresh()}
+        until{model.threads.size==183}
+        fun variants(checks:(String)->Unit){
+            for(scale in listOf(1f,1.3f,1.5f)) for(theme in listOf("light","dark")){
+                compose.runOnUiThread{testFontScale=scale;model.updateAppearance(theme)}
+                compose.waitForIdle();checks("$theme-${(scale*10).toInt()}")
+            }
+        }
+        fun action(label:String){
+            val item=compose.onNodeWithContentDescription(label).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode()
+            val bounds=item.layoutInfo.coordinates.boundsInWindow()
+            val min=48*context.resources.displayMetrics.density-1
+            Assert.assertTrue("$label: $bounds",bounds.width>=min && bounds.height>=min)
+        }
+        compose.onNodeWithContentDescription("筛选刚完成对话").assertTextContains("173").performClick()
+        variants{key->
+            for(label in listOf("全部","运行中","待我处理","刚完成")){
+                action("筛选${label}对话")
+                compose.onNodeWithText(label,useUnmergedTree=true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult){op->
+                    val result=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                    Assert.assertTrue(op(result));Assert.assertEquals(1,result.single().lineCount);Assert.assertFalse(result.single().hasVisualOverflow)
+                }
+            }
+            action("新建对话");action("快速切换电脑");action("按来源筛选")
+            compose.onNodeWithContentDescription("筛选全部对话").assertTextContains("183")
+            shot("matrix-list-$key")
+        }
+        chat()
+        variants{key->
+            action("返回项目");action("对话更多操作");action("打开模型与权限设置面板");action("发送")
+            shot("matrix-chat-$key")
+        }
+    }
     @Test fun largeTextSearchKeepsFeedbackAndFiltersAboveTheKeyboard(){
         compose.runOnUiThread{testFontScale=1.5f}
         compose.onNodeWithContentDescription("展开搜索").performClick()
@@ -295,10 +399,21 @@ class UiRedesignTest {
     @Test fun projectSearchNeverMatchesAnUnrelatedHostOrStandaloneThreadByProject(){
         val project=JSONObject().put("projectId","legacy").put("canonicalProjectId","current").put("hostId","local").put("title","商城")
         val thread=JSONObject().put("projectId","current").put("hostId","local").put("title","修复支付")
-        Assert.assertTrue(matchesWorkspaceSearch(thread,listOf(project)," 商城 "))
-        Assert.assertFalse(matchesWorkspaceSearch(JSONObject(thread.toString()).put("hostId","remote"),listOf(project),"商城"))
-        Assert.assertFalse(matchesWorkspaceSearch(JSONObject(thread.toString()).put("projectId",JSONObject.NULL),listOf(project),"商城"))
-        Assert.assertTrue(matchesWorkspaceSearch(JSONObject(thread.toString()).put("projectId",JSONObject.NULL),listOf(project),"支付"))
+        val sources=WorkspaceSources(listOf(project.put("path","/workspace/shop")))
+        fun matches(value:JSONObject,query:String)=sources.resolve(value).matches(value,query)
+        Assert.assertTrue(matches(thread," 商城 "))
+        val remote=JSONObject(thread.toString()).put("hostId","remote")
+        Assert.assertFalse(matches(remote,"商城"))
+        Assert.assertEquals("项目名未知",sources.resolve(remote).label)
+        val independent=JSONObject(thread.toString()).put("projectId",JSONObject.NULL).put("membershipSource","desktop-projectless")
+        Assert.assertFalse(matches(independent,"商城"));Assert.assertTrue(matches(independent,"支付"))
+        Assert.assertEquals("独立对话",sources.resolve(independent).label)
+        independent.put("cwd","/workspace/shop")
+        Assert.assertEquals("目录 · shop",sources.resolve(independent).label)
+        Assert.assertNull(sources.resolve(independent).project)
+        Assert.assertFalse(matches(independent,"商城"));Assert.assertTrue(matches(independent,"SHOP"))
+        Assert.assertNotEquals(sources.resolve(thread).key,sources.resolve(independent).key)
+        Assert.assertFalse(matches(independent,"/workspace"))
     }
     @Test fun pendingWorkspaceLocatesMatchingLiveRequestAndKeepsTheFilterOnBack(){
         fun approval(id:String,command:String)=JSONObject().put("id",id).put("method","item/commandExecution/requestApproval")
@@ -777,6 +892,44 @@ class UiRedesignTest {
         records.forEach{peer.messages.put(it)}
         if(reply)peer.messages.put(JSONObject().put("id","qa-reply").put("turnId","ui-turn").put("role","assistant").put("text","连接已恢复，可以继续工作。"))
     }
+    @Test fun imageToolOpensAuthorizedPictureAndIgnoresUnrelatedPaths(){
+        val photo=peer.toolPicture()
+        val record=execution("picture","unused").put("type","imageView").put("title","查看图片").put("command",JSONObject.NULL)
+        fun detail(path:String)=JSONObject().put("id","picture").put("type","imageView").put("path",path).toString()
+        record.put("text",detail("https://example.invalid/screen.jpg"))
+        Assert.assertTrue(record.displayImages(listOf(photo)).isEmpty())
+        record.put("text",detail("/outside/电脑截图.jpg"))
+        Assert.assertTrue(record.displayImages(listOf(photo)).isEmpty())
+        record.put("text",detail(photo.getString("path")))
+        Assert.assertEquals(listOf(photo),record.displayImages(listOf(photo)))
+        record.put("attachments",JSONArray().put(photo))
+        executionTranscript(listOf(record));chat()
+        compose.onNodeWithText("含 1 条图片记录").assertIsDisplayed()
+        compose.onNodeWithContentDescription("展开执行过程").performClick()
+        compose.onNodeWithTag("chat-history").performScrollToNode(hasText("查看图片"))
+        compose.onNodeWithText("查看图片").performClick()
+        val picture="图片附件：电脑截图.jpg，点击预览"
+        compose.waitUntil(12000){compose.onAllNodesWithContentDescription(picture).fetchSemanticsNodes().isNotEmpty()}
+        val thumbnail=compose.onNodeWithContentDescription(picture).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(record.getString("text")).assertDoesNotExist()
+        shot("chat-image-tool")
+        thumbnail.performClick()
+        until{model.previewKind=="image" && model.previewFile!=null}
+        val received=model.previewFile!!.readBytes()
+        Assert.assertArrayEquals(instrumentation.context.assets.open("desktop-attachment.jpg").use{it.readBytes()},received)
+        Assert.assertNotNull(android.graphics.BitmapFactory.decodeByteArray(received,0,received.size))
+        Assert.assertTrue(peer.calls.any{it.optString("action")=="file.read"&&it.getJSONObject("args").getString("artifactId")==photo.getString("id")})
+        Assert.assertFalse(peer.calls.any{it.optString("action")=="file.resolve"})
+        compose.waitUntil(8000){compose.onAllNodesWithContentDescription("图片预览 100%").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithContentDescription("聊天输入框").assertDoesNotExist()
+        compose.onNodeWithText("＋").performClick()
+        compose.onNodeWithContentDescription("图片预览 150%").assertIsDisplayed()
+        compose.onNodeWithText("重置").performClick()
+        compose.onNodeWithContentDescription("图片预览 100%").assertIsDisplayed()
+        shot("chat-image-preview")
+        compose.onNodeWithContentDescription("关闭预览").performClick()
+        compose.onNodeWithContentDescription("聊天输入框").assertIsDisplayed()
+    }
     @Test fun executionGroupsCollapseWithoutHidingRepliesAndOpenFullDetails(){
         executionTranscript(listOf(execution("check","检查连接"),execution("retry","首次连接检查","failed"),execution("recover","恢复连接").put("role","summary").put("type","reasoning").put("command",JSONObject.NULL).put("title","思考摘要")))
         chat()
@@ -958,6 +1111,91 @@ class UiRedesignTest {
         assertTextFullyAboveKeyboard("立即补充",bottom)
         send.performClick();until{model.sendReceipt?.second?.queued==true}
         Assert.assertEquals("queue",peer.calls.single{it.optString("action")=="message.submit"}.getJSONObject("args").getString("mode"))
+    }
+    private fun startWithQueue(configure:(JSONObject)->Unit={}){
+        peer.active=true;peer.sendModes=true
+        val record=JSONObject().put("id","ui-queued").put("turnId","queued").put("role","user").put("type","queuedUserMessage")
+            .put("text","确认导出文件").put("status","queued").put("queueVersion","a".repeat(64))
+            .put("queueActions",JSONArray(listOf("steer","edit","side","remove")))
+        configure(record)
+        executionTranscript(listOf(record),reply=false);chat()
+    }
+    private fun queuePick(label:String){
+        val button=hasContentDescription("排队消息操作")
+        compose.onNodeWithTag("chat-history").performScrollToNode(button)
+        compose.onNode(button).assertIsEnabled().performClick()
+        compose.onNodeWithText(label).assertIsDisplayed().performClick()
+    }
+    private fun mutations()=peer.calls.filter{it.optString("action")=="queue.manage"}.map{it.getJSONObject("args")}
+    @Test fun queuedPhotoPreviewAndTextEditKeepTheOriginalPicture(){
+        val photo=peer.toolPicture().put("available",true)
+        startWithQueue { it.put("queueImageCount",1).put("attachments",JSONArray().put(photo)).put("queueActions",JSONArray(listOf("edit","remove"))) }
+        val picture="图片附件：电脑截图.jpg，点击预览"
+        compose.waitUntil(12000){compose.onAllNodesWithContentDescription(picture).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithContentDescription(picture).performScrollTo().performClick()
+        until{model.previewKind=="image" && model.previewFile!=null}
+        Assert.assertArrayEquals(instrumentation.context.assets.open("desktop-attachment.jpg").use{it.readBytes()},model.previewFile!!.readBytes())
+        compose.onNodeWithContentDescription("关闭预览").performClick()
+        queuePick("编辑消息")
+        compose.onNodeWithText("只修改文字，保留原图和排队顺序。").assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("确认导出文件")).performTextReplacement("按截图核对导出文件")
+        compose.onNodeWithText("保存修改").performClick()
+        until{!model.busy&&!model.loadingThread&&model.snapshot?.optJSONArray("messages").objects().lastOrNull()?.optString("text")=="按截图核对导出文件"}
+        val edit=mutations().single();Assert.assertEquals("edit",edit.getString("operation"))
+        Assert.assertFalse(edit.toString().contains(photo.getString("path")))
+        Assert.assertEquals(photo.getString("id"),model.snapshot!!.getJSONArray("messages").getJSONObject(1).getJSONArray("attachments").getJSONObject(0).getString("id"))
+        compose.onNodeWithContentDescription(picture).performScrollTo().assertIsDisplayed();shot("queue-photo")
+        queuePick("编辑消息")
+        compose.onNode(hasSetTextAction() and hasText("按截图核对导出文件")).performTextReplacement("第二次编辑")
+        peer.messages.getJSONObject(1).put("queueActions",JSONArray(listOf("remove")));peer.publish()
+        until{model.snapshot?.optJSONArray("messages").objects().lastOrNull()?.queueActions()==setOf("remove")}
+        compose.onNodeWithText("保存修改").assertIsNotEnabled();compose.onNodeWithText("取消").performClick()
+        Assert.assertEquals(1,mutations().size)
+    }
+    @Test fun privateQueuedPhotoIsCountOnlyAndNeverFetched(){
+        startWithQueue { it.put("queueImageCount",1).remove("queueVersion");it.remove("queueActions") }
+        compose.onNodeWithText("1 张排队图片仅可在电脑查看").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("排队消息操作").assertDoesNotExist()
+        Assert.assertFalse(peer.calls.any{it.optString("action") in setOf("file.read","file.resolve","queue.manage")})
+    }
+    @Test fun queuedEntryCanBeEditedDisabledAndSteeredExactlyOnce(){
+        startWithQueue()
+        compose.onNodeWithContentDescription("排队消息操作").performClick();shot("queue-actions")
+        compose.onNodeWithText("编辑消息").performClick()
+        compose.onNode(hasSetTextAction() and hasText("确认导出文件")).performTextReplacement("核对导出文件的日期")
+        compose.onNodeWithText("保存修改").assertIsEnabled().performClick()
+        until{!model.busy&&!model.loadingThread&&model.snapshot?.optJSONArray("messages").objects().lastOrNull()?.optString("text")=="核对导出文件的日期"}
+        Assert.assertEquals("edit",mutations().single().getString("operation"))
+        queuePick("关闭手机排队");compose.onNodeWithText("关闭").performClick()
+        until{model.queueDisabled && model.submissionModes()==listOf(SubmissionMode.STEER)}
+        Assert.assertTrue(SecureStore(context).load().getJSONArray("steerOnly").length()>0)
+        queuePick("开启手机排队");compose.onNodeWithText("开启").performClick()
+        until{!model.queueDisabled && SubmissionMode.QUEUE in model.submissionModes()}
+        queuePick("移出队列");compose.onNodeWithText("取消").performClick()
+        Assert.assertEquals(1,mutations().size)
+        queuePick("引导当前任务");compose.onNodeWithText("确认引导").performClick()
+        until{!model.busy&&!model.loadingThread&&model.snapshot?.optJSONArray("messages")?.length()==1}
+        Assert.assertEquals(listOf("edit","steer"),mutations().map{it.getString("operation")})
+        Assert.assertEquals("qa-active-turn",mutations().last().getString("expectedTurnId"))
+        Assert.assertFalse(peer.calls.any{it.optString("action").startsWith("message.")})
+    }
+    @Test fun sideKeepsOriginalAndRemovalNeedsFreshConfirmation(){
+        startWithQueue()
+        queuePick("在侧边聊天中打开");compose.onNodeWithText("打开侧边聊天").performClick()
+        until{!model.loadingThread&&model.selected?.optString("id")=="ui-side"&&model.draft=="确认导出文件"}
+        Assert.assertEquals(2,peer.messages.length())
+        compose.onNodeWithContentDescription("返回项目").performClick()
+        until{!model.loadingThread&&model.selected?.optString("id")=="ui-0"}
+        Assert.assertTrue(model.draft.isBlank())
+        queuePick("移出队列")
+        peer.messages.getJSONObject(1).put("queueVersion","c".repeat(64));peer.publish()
+        until{model.snapshot?.optJSONArray("messages")?.optJSONObject(1)?.optString("queueVersion")=="c".repeat(64)}
+        compose.onNodeWithText("确认移出").assertIsNotEnabled()
+        compose.onNodeWithText("取消").performClick()
+        queuePick("移出队列");compose.onNodeWithText("确认移出").performClick()
+        until{!model.busy&&!model.loadingThread&&model.snapshot?.optJSONArray("messages")?.length()==1}
+        Assert.assertEquals(listOf("side","remove"),mutations().map{it.getString("operation")})
+        Assert.assertFalse(peer.calls.any{it.optString("action").startsWith("message.")})
     }
     @Test fun queueAndSteerAreSeparateAndExpiredSelectionCannotFallBack(){
         peer.active=true;peer.sendModes=true;chat()
@@ -1253,6 +1491,10 @@ class UiRedesignTest {
                 send(socket,JSONObject().put("type","event").put("channel",channel).put("event",event))
             }}
         }
+        fun toolPicture():JSONObject {
+            val image=artifacts.getJSONObject(0).put("path","/workspace/codex_android/电脑截图.jpg")
+            return JSONObject(image.toString()).put("type","image")
+        }
         fun updateMarkdownFile(text:String){
             val id="b".repeat(32);files[id]=text.toByteArray()
             artifacts.objects().first{it.optString("id")==id}.put("size",files[id]!!.size)
@@ -1261,7 +1503,7 @@ class UiRedesignTest {
             val thread=JSONObject((threads.objects().firstOrNull{it.optString("id")==id}?:threads.getJSONObject(0)).toString()).put("id",id).put("settings",JSONObject(settings.toString())).put("cwd","/workspace/codex_android")
             if(active)thread.put("activeTurnId","qa-active-turn")
             return JSONObject().apply{if(sendModes&&active)put("live",true).put("sendModes",JSONArray(listOf("steer","queue")))}
-                .put("thread",thread).put("messages",JSONArray(messages.toString())).put("artifacts",if(reference)JSONArray()else artifacts).put("historyComplete",true).put("history",JSONObject().put("total",messages.length()).put("hasEarlier",false)).put("requests",pendingByThread[id]?:if(approval)JSONArray().put(JSONObject().put("id","ui-approval").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command",if(reference)"./gradlew :app:testDebugUnitTest --tests \"*ReconnectAckTest\""else"npm test").put("reason","仅用于隔离界面验收").put("cwd","~/Projects/codex_android")))else JSONArray())
+                .put("thread",thread).put("messages",if(id=="ui-side")JSONArray()else JSONArray(messages.toString())).put("artifacts",if(reference)JSONArray()else artifacts).put("historyComplete",true).put("history",JSONObject().put("total",messages.length()).put("hasEarlier",false)).put("requests",pendingByThread[id]?:if(approval)JSONArray().put(JSONObject().put("id","ui-approval").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command",if(reference)"./gradlew :app:testDebugUnitTest --tests \"*ReconnectAckTest\""else"npm test").put("reason","仅用于隔离界面验收").put("cwd","~/Projects/codex_android")))else JSONArray())
         }
         private fun handle(action:String,args:JSONObject):JSONObject=when(action){
             "projects.list"->JSONObject().put("projects",projects)
@@ -1270,6 +1512,19 @@ class UiRedesignTest {
             "thread.read"->snapshot(args.getString("threadId"))
             "thread.create"->JSONObject().put("threadId","ui-created").put("hostId","local")
             "thread.settings.update"->{listOf("model","reasoningEffort","permissionMode").forEach{if(args.has(it))settings.put(it,args.get(it))};JSONObject().put("verified",true)}
+            "queue.manage"->{
+                val row=messages.getJSONObject(1)
+                require(args.getString("threadId")=="ui-0" && args.getString("version")==row.getString("queueVersion"))
+                require(args.getString("queuedSubmissionId")==row.getString("id"))
+                val result=JSONObject().put("threadId","ui-0")
+                when(args.getString("operation")){
+                    "edit"->{row.put("text",args.getString("text")).put("queueVersion","b".repeat(64));result.put("edited",true)}
+                    "side"->result.put("sideThreadId","ui-side")
+                    "remove"->{messages.remove(1);result.put("removed",true)}
+                    "steer"->{messages.remove(1);result.put("removed",true).put("steered",true)}
+                    else->error("未知操作")
+                }
+            }
             "message.send"->JSONObject().put("sent",true)
             "message.submit"->JSONObject().put("queued",args.getString("mode")=="queue").put("threadId",args.getString("threadId"))
             "command.status"->JSONObject().put("state","done").put("result",JSONObject().put("messageId","received"))

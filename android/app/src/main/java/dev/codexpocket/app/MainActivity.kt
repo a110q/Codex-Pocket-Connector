@@ -221,6 +221,9 @@ class MainActivity : ComponentActivity() {
     var presetProject by remember{mutableStateOf<String?>(null)}
     val snack=remember{SnackbarHostState()}
     val workspaceState=rememberSaveableStateHolder()
+    // Keep the filter while a chat is open, but never save a computer path in
+    // the activity bundle or carry the choice over to another computer.
+    var completionSource by remember(model,model.profile?.optString("hostId"),model.showArchived,tab){mutableStateOf<SourceKey?>(null)}
     var pendingActionThread by remember(model){mutableStateOf<String?>(null)}
     val selectedIdentity=model.selected?.let(::threadIdentity)
     LaunchedEffect(selectedIdentity){if(pendingActionThread!=selectedIdentity)pendingActionThread=null}
@@ -228,21 +231,19 @@ class MainActivity : ComponentActivity() {
     BackHandler(model.selected==null&&tab!=0){tab=0}
     BackHandler(model.selected!=null){if(model.previewKind!=null)model.closePreview()else model.back()}
     val focus=LocalFocusManager.current
-    val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
     CompositionLocalProvider(LocalConnectionRecoveryNavigation provides ConnectionRecoveryNavigation(
         pair={focus.clearFocus();model.back();tab=2},
         account=account?.let{current->{focus.clearFocus();model.back();tab=3;current.refresh()}}
     )){
     Scaffold(containerColor=Color.Transparent,contentColor=MaterialTheme.colorScheme.onBackground,snackbarHost={if(model.selected==null)SnackbarHost(snack)},
         topBar={if(model.selected==null){
-            Row(Modifier.statusBarsPadding().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(26.dp).fillMaxWidth().heightIn(min=56.dp).padding(start=8.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.statusBarsPadding()){
+            Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(start=8.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
                 if(tab==0){
-                    Row(Modifier.weight(1f).padding(start=6.dp),verticalAlignment=Alignment.CenterVertically){
-                        Text(if(model.showArchived)"已归档"else"工作空间",style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        if(model.profile!=null){
-                            Spacer(Modifier.width(10.dp))
-                            Box(Modifier.weight(1f)){ConnectionBadge(model,compact=true,iconOnly=keyboardOpen||LocalDensity.current.fontScale>1.2f){tab=2}}
-                        }
+                    Box(Modifier.weight(1f).padding(start=10.dp)){
+                        val heading=if(model.showArchived)"已归档"else"工作空间"
+                        if(model.profile!=null)ConnectionBadge(model,heading=heading){tab=2}
+                        else Text(heading,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
                     }
                     PocketAction("工具","打开工作空间工具"){showTools=true}
                     PocketAction("设置","打开设置"){tab=3}
@@ -251,6 +252,8 @@ class MainActivity : ComponentActivity() {
                     Text(when(tab){1->"任务动态";2->"我的电脑";4,5->"账号管理";else->"设置"},Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
                     if(tab==1)PocketAction("刷新",enabled=model.connected){model.refresh()}
                 }
+            }
+            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
             }
         }}
     ){padding->
@@ -270,6 +273,7 @@ class MainActivity : ComponentActivity() {
                 else when(tab){
                     0,1->workspaceState.SaveableStateProvider(tab){
                         ThreadList(model,{tab=if(tab==0)1 else 0},{presetProject=it;showNew=true},tab==1,
+                            completionSource=completionSource,onCompletionSource={completionSource=it},
                             onCreate={presetProject=null;showNew=true},onOpenPending={thread->
                                 pendingActionThread=threadIdentity(thread);model.openThread(thread)
                             })
@@ -323,7 +327,7 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.padding(14.dp)) { Text("有一条操作等待确认",fontWeight=FontWeight.SemiBold);Text(explanation,fontSize=12.sp);Row { TextButton(onClick={model.confirmPending()},enabled=model.connected&&!model.busy){Text("重新确认")};TextButton(onClick={confirm=true}){Text("已查看，清除记录")} } }
     }
     }
-    if(details)AlertDialog(onDismissRequest={details=false},title={Text("操作结果待确认")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){if(pendingMessage)Text(op.sendPreview(),maxLines=2,overflow=TextOverflow.Ellipsis);if(includeConnection){Text(model.status);if(!model.connected)ConnectionRecoveryHelp(model,onActionFinished={details=false})};Text(explanation);model.error?.let{Text(it,fontSize=12.sp)};Text("清除记录不会停止电脑上的任务，请先核对会话中的实际结果。",fontSize=12.sp)}},confirmButton={TextButton(onClick={model.confirmPending();details=false},enabled=model.connected&&!model.busy){Text("重新确认")}},dismissButton={Row{TextButton(onClick={details=false;confirm=true},enabled=!model.busy){Text("已查看，清除记录")};TextButton(onClick={details=false}){Text("返回")}}})
+    if(details)AlertDialog(onDismissRequest={details=false},title={Text("操作结果待确认")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){if(pendingMessage)Text(op.sendPreview(),maxLines=2,overflow=TextOverflow.Ellipsis);op.optString("queueText").takeIf{it.isNotBlank()}?.let{SelectionContainer{Text(it)}};if(includeConnection){Text(model.status);if(!model.connected)ConnectionRecoveryHelp(model,onActionFinished={details=false})};Text(explanation);model.error?.let{Text(it,fontSize=12.sp)};Text("清除记录不会停止电脑上的任务，请先核对会话中的实际结果。",fontSize=12.sp)}},confirmButton={TextButton(onClick={model.confirmPending();details=false},enabled=model.connected&&!model.busy){Text("重新确认")}},dismissButton={Row{TextButton(onClick={details=false;confirm=true},enabled=!model.busy){Text("已查看，清除记录")};TextButton(onClick={details=false}){Text("返回")}}})
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("清除待确认记录？")},text={Text("请先在会话中检查这次操作是否已经执行。清除记录不会停止或撤销电脑上的任务。")},confirmButton={TextButton(onClick={model.clearPendingAfterInspection();confirm=false}){Text("已检查，清除")}},dismissButton={TextButton(onClick={confirm=false}){Text("返回检查")}})
 }
 
@@ -356,6 +360,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
 @Composable private fun ChatContent(model:PocketModel,snackbar:SnackbarHostState?,onComputers:()->Unit,focusPendingAction:Boolean,onPendingActionConsumed:()->Unit) {
     val thread=model.selected?:return;val focus=LocalFocusManager.current
     val snapshot=model.snapshot;val messages=snapshot?.optJSONArray("messages").objects();val list=rememberLazyListState()
+    val firstReplies=remember(snapshot){messages.filter{it.optString("role")=="assistant"}.distinctBy{it.optString("turnId")}.toSet()}
     val blockIdentity=remember{TranscriptBlockIdentity<JSONObject>()}
     val blocks=blockIdentity.update(messages,key={it.optString("turnId")+":"+it.optString("id")},turn={it.optString("turnId")},execution={it.optString("role") in listOf("tool","summary")})
     var expandedGroups by rememberSaveable(model.profile?.optString("relay"),model.profile?.optString("hostId"),thread.optString("id")){mutableStateOf(emptyList<String>())}
@@ -379,6 +384,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val editingAddress = model.previewKind == "browser" && addressFocused && keyboardOpen
     val previewExpanded = (model.previewExpanded || editingAddress) && !previewCollapsed
     val browserFullscreen = previewExpanded && model.previewKind == "browser"
+    val imageFullscreen = previewExpanded && model.previewKind == "image"
     BackHandler(enabled=browserFullscreen){focus.clearFocus();model.expandPreview(false)}
     val requests=pendingThreadRequests(snapshot?.optJSONArray("requests")).sortedByDescending(::isApprovalRequest)
     var requestId by rememberSaveable{mutableStateOf<String?>(null)}
@@ -387,6 +393,9 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val modes=model.submissionModes()
     var pickedMode by rememberSaveable{mutableStateOf<SubmissionMode?>(null)}
     var pickedTurn by rememberSaveable{mutableStateOf<String?>(null)}
+    val queueBlocked=model.queueDisabled && activity.inFlight && modes.isEmpty()
+    var prompt by remember{mutableStateOf<QueuePrompt?>(null)}
+    prompt?.let{QueueDialog(it,model,activeId,close={prompt=null},toggle={model.toggleQueue();pickedMode=null;pickedTurn=null})}
     val mode=pickedMode?:modes.firstOrNull()
     val expiredChoice=pickedMode!=null && (pickedTurn!=activeId || pickedMode !in modes)
     val hasContent=model.draft.isNotBlank()||model.imagesFor(thread.getString("id")).isNotEmpty()||model.filesFor(thread.getString("id")).isNotEmpty()
@@ -544,20 +553,21 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         var menu by remember{mutableStateOf(false)}
         var connectionDetails by remember{mutableStateOf(false)}
-        if(!browserFullscreen)BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).pocketGlass(26.dp)){
+        if(!browserFullscreen&&!imageFullscreen)BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp)){
           val separateComputer=maxWidth<370.dp||LocalDensity.current.fontScale>1.2f
           Column{
           Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
             PocketAction("返回","返回项目"){model.back()}
             Column(Modifier.weight(1f)){
                 Text(thread.label(),Modifier.fillMaxWidth().testTag("chat-title"),fontSize=17.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                val project=model.projects.find{it.optString("projectId")==thread.optString("projectId")}
+                val sources=remember(model.projects){WorkspaceSources(model.projects)}
+                val source=remember(sources,thread,runtimeThread.optString("cwd")){sources.resolve(thread,runtimeThread)}
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary){PocketIcon("文件夹",Modifier.size(12.dp))}
-                    Spacer(Modifier.width(5.dp));Text(project?.label()?:snapshot?.optJSONObject("thread")?.optString("cwd")?.takeIf{it.isNotBlank()&&it!="null"}?.substringAfterLast('/')?:"独立对话",Modifier.weight(1f,false),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant){PocketIcon(source.icon,Modifier.size(12.dp))}
+                    Spacer(Modifier.width(5.dp));Text(source.label,Modifier.weight(1f,false).testTag("chat-source"),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(snapshot!=null && (model.connected || model.pendingOperation==null)){
                         val stale=!model.connected || model.chatSyncIssue!=null
-                        val stateColor=when{stale->PocketPalette.muted;activity.waiting->MaterialTheme.colorScheme.tertiary;activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.primary}
+                        val stateColor=when{stale->PocketPalette.muted;activity.waiting->MaterialTheme.colorScheme.tertiary;activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error;activity.inFlight->MaterialTheme.colorScheme.primary;else->MaterialTheme.colorScheme.onSurfaceVariant}
                         val taskLabel=when{
                             activity.actionable->activity.label
                             queued->"已排队"
@@ -567,7 +577,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                             else->activity.label
                         }
                         val label=if(stale)"上次：$taskLabel" else taskLabel
-                        Text(" · $label",fontSize=12.sp,color=stateColor,maxLines=1)
+                        Text(" · $label",fontSize=13.sp,color=stateColor,maxLines=1)
                     }
                 }
             }
@@ -580,8 +590,9 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
           }
           }
         }
-        if(menu)ModalBottomSheet(onDismissRequest={menu=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(topStart=18.dp,topEnd=18.dp)){
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp).padding(bottom=16.dp)){
+        if(menu)ModalBottomSheet(onDismissRequest={menu=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(topStart=26.dp,topEnd=26.dp)){
+            Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)){
+              Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())){
                 Text("会话操作",style=MaterialTheme.typography.titleMedium)
                 ChatMenuAction("搜索","搜索对话内容"){menu=false;followLatest=false;model.openChatSearch()}
                 ChatMenuAction("编辑","重命名对话",model.connected){menu=false;rename=true}
@@ -593,8 +604,12 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 ChatMenuAction("工具","工作空间工具",model.connected){menu=false;tools="home"}
                 PocketSection("运行与连接")
                 ChatMenuAction("运行配置","模型与权限",model.connected&&!model.loadingThread){menu=false;settingsSection="model";showSettings=true}
+                if(model.queueDisabled || SubmissionMode.QUEUE in modes || messages.any{it.optString("type")=="queuedUserMessage"}){
+                    ChatMenuAction("时钟",if(model.queueDisabled)"开启手机排队" else "关闭手机排队"){menu=false;prompt=QueuePrompt("toggle")}
+                }
                 ChatMenuAction("电脑","管理连接的电脑"){menu=false;onComputers()}
                 ChatMenuAction("检查","连接诊断"){menu=false;connectionDetails=true}
+              }
                 HorizontalDivider(Modifier.padding(vertical=6.dp))
                 ChatMenuAction("删除","删除对话",deleteBlock==null,destructive=true,supportingText=deleteBlock?:threadManagementLabel(thread)){menu=false;deleting=true}
             }
@@ -612,30 +627,49 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
         }
         if(model.previewKind!=null)PreviewPane(model,if(previewCollapsed)Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(if(previewExpanded)1f else 1.1f),previewExpanded,toggleExpand={focus.clearFocus();previewCollapsed=false;model.expandPreview(!model.previewExpanded)},onAddressFocusChange={addressFocused=it},minimized=previewCollapsed,onMinimize={focus.clearFocus();previewCollapsed=!previewCollapsed;model.expandPreview(false)})
         if(!(previewExpanded&&model.previewKind!=null))Box(Modifier.weight(1f).fillMaxWidth()){
-        LazyColumn(state=list,modifier=Modifier.fillMaxSize().testTag("chat-history").nestedScroll(scrollConnection),contentPadding=PaddingValues(horizontal=16.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        LazyColumn(state=list,modifier=Modifier.fillMaxSize().testTag("chat-history").nestedScroll(scrollConnection),contentPadding=PaddingValues(horizontal=16.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(historyNotice)item(key="history-header") {
                 Column(Modifier.fillMaxWidth().heightIn(min=32.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
                     if(history?.optBoolean("hasEarlier")==true){
                         if(model.loadingHistory)Row(verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(14.dp),strokeWidth=2.dp);Spacer(Modifier.width(8.dp));Text("正在加载历史…",fontSize=12.sp)}
                         else TextButton(onClick={loadHistory()},enabled=model.connected){Text(if(model.historyError!=null)"加载失败，点击重试"else"向上滚动加载更早记录",fontSize=12.sp)}
                         model.historyError?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.error)}
-                    }else if(messages.isNotEmpty())Text("已到最早记录",fontSize=12.sp,color=PocketPalette.muted)
+                    }else if(messages.isNotEmpty() && snapshot?.optBoolean("historyComplete")==true)Text("已到最早记录",fontSize=12.sp,color=PocketPalette.muted)
                     if(history?.optBoolean("hasEarlier")==true)Text("已显示 ${messages.size} / ${history?.optInt("total")} 条记录",fontSize=12.sp,color=PocketPalette.muted)
-                    if(snapshot?.optBoolean("historyComplete")!=true)Text("完整历史尚未同步，返回后重新进入可重试。",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
+                    if(snapshot?.optBoolean("historyLimited")==true)Text("对话较大，仅显示近期记录或摘要。更早的内容请在电脑查看。",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    else if(snapshot?.optBoolean("historyComplete")!=true)Text("完整历史尚未同步，返回后重新进入可重试。",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
                     if(snapshot?.optString("source")=="desktop-history-summary")Text("当前仅取得摘要，实时记录暂不可用。",fontSize=12.sp,color=MaterialTheme.colorScheme.error)
                 }
             }
             if(messages.isEmpty())item(key="empty-chat"){EmptyState(if(model.loadingThread)"正在读取对话" else "暂无消息",if(model.connected)"发送指令，交给电脑上的 Codex。" else "连接后会读取最新内容。")}
-            blocks.forEach{block->
-                if(block.execution)item(key=block.key){ExecutionGroupHeader(block.records,block.key in expandedGroups){
+            blocks.forEachIndexed{index,block->
+                val newTurn=index>0 && blocks[index-1].records.last().optString("turnId")!=block.records.first().optString("turnId")
+                if(block.execution)item(key=block.key){
+                    if(newTurn)Spacer(Modifier.height(12.dp))
+                    ExecutionGroupHeader(block.records,block.key in expandedGroups){
                     followLatest=false
                     expandedGroups=if(block.key in expandedGroups)expandedGroups-block.key else expandedGroups+block.key
                 }}
                 // Expanded records remain independent lazy rows, including very long tool runs.
                 if(!block.execution||block.key in expandedGroups)items(block.records,key={"message:"+it.optString("turnId")+":"+it.optString("id")}){message->
-                    Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    val gap=if(!block.execution && newTurn && message===block.records.first())12.dp else 0.dp
+                    Column(Modifier.padding(top=gap),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         model.locatedSearchResult?.takeIf{it.optString("key")==messageKey(message)}?.let{hit->SearchLocationNotice(hit,model::showSearchOriginal,model::clearSearchLocation)}
-                        MessageCard(message,model::openLink,onDetail={mode->model.showMessage(message,mode)},onRelated=model::openAgentThread,imageSupport=MarkdownImageSupport("${model.profile?.optString("hostId")}:${thread.optString("id")}:${model.connected}",model::inlineImageBitmap,model::openLink),onCodeInteraction={followLatest=false},images={MessageImages(message.optJSONArray("attachments").objects().filter{it.optString("type")=="image"},model.connected,model::attachmentBitmap,model::preview);MessageFiles(message.optJSONArray("attachments").objects(),model.connected,model::preview)})
+                        MessageCard(message,model::openLink,onDetail={mode->model.showMessage(message,mode)},onRelated=model::openAgentThread,imageSupport=MarkdownImageSupport("${model.profile?.optString("hostId")}:${thread.optString("id")}:${model.connected}",model::inlineImageBitmap,model::openLink),onCodeInteraction={followLatest=false},
+                            showAuthor=message in firstReplies,
+                            queueControls={QueueControls(model,message,activeId){focus.clearFocus();prompt=it}},
+                            images={
+                                val pictures=message.displayImages(artifacts)
+                                if(message.optString("type")=="queuedUserMessage"){
+                                    val unavailable=message.optInt("queueImageCount")-pictures.size
+                                    if(unavailable>0)Text("$unavailable 张排队图片仅可在电脑查看",Modifier.padding(bottom=6.dp),style=MaterialTheme.typography.labelMedium)
+                                }
+                                if(message.isImageTool() && pictures.isEmpty())Text("图片不可用或不在项目授权范围内，请在电脑查看。",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                else MessageImages(pictures,model.connected,model::attachmentBitmap){picture->
+                                    focus.clearFocus();model.preview(picture);model.expandPreview(true)
+                                }
+                                if(!message.isImageTool())MessageFiles(message.optJSONArray("attachments").objects(),model.connected,model::preview)
+                            })
                         if(message===delivered && message.optString("type")!="queuedUserMessage")ReceiptLine("电脑已接收")
                     }
                 }
@@ -691,7 +725,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             }
         }
         snackbar?.let{SnackbarHost(it,Modifier.fillMaxWidth().padding(horizontal=14.dp))}
-        if(!editingAddress&&!browserFullscreen)Column(Modifier.fillMaxWidth()){
+        if(!editingAddress&&!browserFullscreen&&!imageFullscreen)Column(Modifier.fillMaxWidth()){
 
             PendingCard(model,compact=true,includeConnection=true)
             FileMentionSuggestions(model){tools="files"}
@@ -706,6 +740,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         expiredChoice->TextButton(onClick={pickedMode=null;pickedTurn=null},modifier=Modifier.heightIn(min=48.dp)){
                             Text("任务状态已变化，重新选择发送方式",style=MaterialTheme.typography.labelMedium)
                         }
+                        queueBlocked->Text("手机排队已关闭，当前任务暂不支持引导。请等待结束或在更多中开启排队。",style=MaterialTheme.typography.labelMedium)
                         modes.size>1->Row(Modifier.fillMaxWidth().testTag("send-modes").liquidSelection(listOf(1f,1f)){modes.indexOf(mode).toFloat()}.padding(3.dp)){
                             modes.forEach{option->
                                 Surface(onClick={pickedMode=option;pickedTurn=activeId},color=Color.Transparent,
@@ -717,12 +752,12 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                                 }
                             }
                         }
-                        activity==ThreadActivity.RUNNING->Text(mode?.label?:"由电脑决定补充或排队",Modifier.padding(start=12.dp,bottom=4.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        activity==ThreadActivity.RUNNING->Text(mode?.label?:"由电脑决定补充或排队",Modifier.padding(start=12.dp,bottom=4.dp),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Spacer(Modifier.height(2.dp))
-                Surface(modifier=Modifier.testTag("chat-composer").pocketGlass(28.dp,strong=true),shape=RoundedCornerShape(28.dp),color=Color.Transparent,
-                    border=BorderStroke(if(composerFocused)2.dp else 1.dp,if(composerFocused)MaterialTheme.colorScheme.primary else Color.Transparent)){
+                Surface(modifier=Modifier.testTag("chat-composer").heightIn(min=52.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface,
+                    border=BorderStroke(if(composerFocused)2.dp else 1.dp,if(composerFocused)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)){
                     Row(Modifier.fillMaxWidth().padding(6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.Bottom){
                         AttachmentPickerButton(model,thread.getString("id"),onReference={tools="files"})
                         BasicTextField(model.draft,{model.draft=it},textStyle=MaterialTheme.typography.bodyMedium.copy(fontSize=15.sp,lineHeight=22.sp,color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
@@ -733,7 +768,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         val stop=active && empty && snapshot?.optBoolean("live",true)==true && model.chatSyncIssue==null && !hasLater
                         val resume=showStopped && empty && !hasLater && !thread.optBoolean("archived") && thread.optString("managementStatus")!="pending"
                         val ready=model.connected&&!model.busy&&!model.checkingContinuation&&model.pendingOperation==null
-                        val enabled=ready && ((hasContent && !expiredChoice) || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
+                        val enabled=ready && ((hasContent && !expiredChoice && !queueBlocked) || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
                         val kind=when{stop->"停止";resume->"继续";else->"发送"}
                         val actionLabel=when{!resume->kind;continueOnComputer->"请在电脑上继续";queueUnavailable->"正在核对排队消息";else->"继续任务"}
                         val sendTouch=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
@@ -767,11 +802,11 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val tint=when{
         !enabled->MaterialTheme.colorScheme.onSurfaceVariant
         destructive->MaterialTheme.colorScheme.error
-        else->MaterialTheme.colorScheme.primary
+        else->MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(onClick=onClick,enabled=enabled,color=Color.Transparent,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
-        Row(Modifier.padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-            CompositionLocalProvider(LocalContentColor provides tint){PocketIcon(icon,Modifier.size(18.dp))}
+        Row(Modifier.padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+            CompositionLocalProvider(LocalContentColor provides tint){PocketIcon(icon,Modifier.size(22.dp))}
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(label,fontSize=14.sp,color=if(destructive||!enabled)tint else LocalContentColor.current)

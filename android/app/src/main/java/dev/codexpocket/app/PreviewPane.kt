@@ -207,10 +207,28 @@ import org.json.JSONObject
     var bitmap by remember(file){mutableStateOf<Bitmap?>(null)};var failure by remember(file){mutableStateOf<String?>(null)}
     LaunchedEffect(file){try{bitmap=withContext(Dispatchers.IO){val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeFile(file.path,bounds);var sample=1;while(bounds.outWidth/sample>4096||bounds.outHeight/sample>4096)sample*=2;BitmapFactory.decodeFile(file.path,BitmapFactory.Options().apply{inSampleSize=sample})?:error("图片格式暂不支持")}}catch(e:CancellationException){throw e}catch(e:Exception){failure=e.message}}
     var zoom by remember(file){mutableFloatStateOf(1f)};var x by remember(file){mutableFloatStateOf(0f)};var y by remember(file){mutableFloatStateOf(0f)};var area by remember{mutableStateOf(IntSize.Zero)}
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(0.dp)).background(MaterialTheme.colorScheme.surfaceVariant).onSizeChanged{area=it},contentAlignment=Alignment.Center) {
-        bitmap?.let { Image(it.asImageBitmap(),"图片预览 ${(zoom*100).toInt()}%",Modifier.fillMaxSize().pointerInput(file){detectTapGestures(onDoubleTap={zoom=1f;x=0f;y=0f})}.pointerInput(file){detectTransformGestures{_,pan,scale,_->zoom=(zoom*scale).coerceIn(1f,8f);val maxX=area.width*(zoom-1)/2;val maxY=area.height*(zoom-1)/2;x=(x+pan.x).coerceIn(-maxX,maxX);y=(y+pan.y).coerceIn(-maxY,maxY)}}.graphicsLayer{scaleX=zoom;scaleY=zoom;translationX=x;translationY=y}) }
-        Row(Modifier.align(Alignment.TopEnd).padding(8.dp),verticalAlignment=Alignment.CenterVertically){Surface(color=MaterialTheme.colorScheme.surface.copy(alpha=.95f),shape=RoundedCornerShape(12.dp)){Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={zoom=(zoom/1.5f).coerceAtLeast(1f);x=0f;y=0f}){Text("−",fontSize=18.sp)};Text("${(zoom*100).toInt()}%",fontSize=12.sp);TextButton(onClick={zoom=(zoom*1.5f).coerceAtMost(8f);x=0f;y=0f}){Text("＋",fontSize=18.sp)};TextButton(onClick={zoom=1f;x=0f;y=0f}){Text("重置",fontSize=12.sp)}}}}
-        failure?.let{Text(it,Modifier.padding(14.dp))}
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // In split view leave the entire short viewport for the image. When
+        // expanded, controls sit outside the screenshot, never over its text.
+        val toolbar = maxHeight >= 200.dp
+        Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
+            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(0.dp)).background(MaterialTheme.colorScheme.surfaceVariant).onSizeChanged{area=it},contentAlignment=Alignment.Center) {
+                bitmap?.let { Image(it.asImageBitmap(),"图片预览 ${(zoom*100).toInt()}%",Modifier.fillMaxSize()
+                    .pointerInput(file){detectTapGestures(onDoubleTap={zoom=1f;x=0f;y=0f})}
+                    .pointerInput(file){detectTransformGestures{_,pan,scale,_->
+                        zoom=(zoom*scale).coerceIn(1f,8f)
+                        val maxX=area.width*(zoom-1)/2;val maxY=area.height*(zoom-1)/2
+                        x=(x+pan.x).coerceIn(-maxX,maxX);y=(y+pan.y).coerceIn(-maxY,maxY)
+                    }}.graphicsLayer{scaleX=zoom;scaleY=zoom;translationX=x;translationY=y}) }
+                failure?.let{Text(it,Modifier.padding(14.dp))}
+            }
+            if(toolbar && bitmap!=null)Row(verticalAlignment=Alignment.CenterVertically){
+                TextButton(onClick={zoom=(zoom/1.5f).coerceAtLeast(1f);x=0f;y=0f}){Text("−",fontSize=18.sp)}
+                Text("${(zoom*100).toInt()}%",fontSize=13.sp)
+                TextButton(onClick={zoom=(zoom*1.5f).coerceAtMost(8f);x=0f;y=0f}){Text("＋",fontSize=18.sp)}
+                TextButton(onClick={zoom=1f;x=0f;y=0f}){Text("重置",fontSize=13.sp)}
+            }
+        }
     }
 }
 

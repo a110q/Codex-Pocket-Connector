@@ -24,14 +24,17 @@ import androidx.compose.ui.unit.sp
             Text("Codex Pocket",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
             onBack?.let{PocketAction("关闭","返回工作空间",onClick=it)}
         }
-        Text("选择连接方式",style=MaterialTheme.typography.titleLarge)
-        PocketGlassPanel(Modifier.fillMaxWidth(),radius=26.dp){
+        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text("选择连接方式",style=MaterialTheme.typography.titleLarge)
+            Text("选择手机与电脑的连接方式，之后仍可切换。",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+        }
+        Surface(Modifier.fillMaxWidth(),color=colors.surface,shape=MaterialTheme.shapes.medium){
             Column{
-                ConnectionModeCard("公网连接","外出也能用，需登录已批准的账号。","网页",onCloud)
+                ConnectionModeCard("公网连接","外出或跨网络使用 · 需登录已批准的账号","网页",onCloud)
                 HorizontalDivider(Modifier.padding(start=68.dp,end=16.dp),color=colors.outlineVariant)
-                ConnectionModeCard("局域网直连","和电脑在同一 Wi-Fi 或局域网，无需账号审批。","局域网",onLan)
+                ConnectionModeCard("局域网直连","同一 Wi-Fi 或局域网使用 · 无需账号审批","局域网",onLan)
                 HorizontalDivider(Modifier.padding(start=68.dp,end=16.dp),color=colors.outlineVariant)
-                ConnectionModeCard("自建中继","电脑配置中继，手机扫码加入。","中继",onSelfHost)
+                ConnectionModeCard("自建中继","连接自己部署的中继服务","中继",onSelfHost)
             }
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Top){
@@ -44,25 +47,25 @@ import androidx.compose.ui.unit.sp
 
 @Composable private fun ConnectionModeCard(title:String,description:String,icon:String,onClick:()->Unit){
     val colors=MaterialTheme.colorScheme
-    val tint=when(icon){"网页"->Color(0xFF1160D7);"局域网"->Color(0xFF007E72);else->Color(0xFFCA510E)}
     val touch=remember{MutableInteractionSource()}
     Surface(onClick=onClick,interactionSource=touch,modifier=Modifier.fillMaxWidth(),color=Color.Transparent,contentColor=colors.onSurface){
-        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=18.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
-            PocketIconTile(icon,Modifier.liquidPress(touch),tint,filled=true)
+        Row(Modifier.fillMaxWidth().heightIn(min=84.dp).padding(horizontal=14.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+            PocketIconTile(icon,Modifier.liquidPress(touch),colors.onSurfaceVariant)
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(title,style=MaterialTheme.typography.titleMedium)
-                Text(description,style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+                Text(description,fontSize=13.sp,lineHeight=19.sp,color=colors.onSurfaceVariant)
             }
-            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant){PocketIcon("展开",Modifier.size(18.dp))}
+            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant){PocketIcon("展开",Modifier.size(20.dp))}
         }
     }
 }
 
 @Composable fun ConnectionSetupHeader(title:String,onBack:()->Unit){
-    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp).pocketGlass(26.dp).heightIn(min=56.dp).padding(start=4.dp,end=20.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(start=4.dp,end=20.dp),verticalAlignment=Alignment.CenterVertically){
         PocketAction("返回","返回选择连接方式",onClick=onBack)
         Text(title,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
     }
+    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable fun ConnectionGuide(local:Boolean,onBack:()->Unit,onScan:()->Unit,currentService:String?=null,onUseCurrent:(()->Unit)?=null){

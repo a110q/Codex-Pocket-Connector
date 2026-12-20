@@ -11,7 +11,46 @@ export { resolveCodexCLI as findCodexCLI } from './codex-installation.mjs';
 import { codexCandidates, validateCodexCLI, codexLaunchError, preferredLaunchError } from './codex-installation.mjs';
 const startupMethods = new Set(['initialize', 'model/list', 'thread/list', 'project/list']);
 export const protocolMismatch = () => Object.assign(new Error('电脑上的 Codex 返回了无法识别的数据，请检查连接器更新后再试。'), { code: 'CODEX_PROTOCOL_MISMATCH', stage: 'protocol' });
-const mutatingRequest = method => /^(turn\/|review\/start|thread\/(start|archive|unarchive|delete|name\/set|settings\/update|queue\/add)|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method);
+const mutatingRequest = method => /^(turn\/|review\/start|thread\/(start|fork|archive|unarchive|delete|name\/set|settings\/update|queue\/(add|update|delete))|skills\/config\/write|plugin\/(install|uninstall)|config\/value\/write|mcpServer\/oauth\/login)/.test(method);
+
+// A JSON-lines response may put id *after* result. When over budget, retain
+// only the envelope, never match an id inside a turn, tool result or string.
+// An unrecognizable envelope must not cancel an unrelated pending request.
+class OversizeEnvelope {
+  depth = 0; quoted = false; escape = false; envelope = ''; skipValue = false;
+  push(part) {
+    for (let i = 0; i < part.length && this.envelope.length <= 2048; i++) {
+      const c = part[i];
+      if (this.quoted) {
+        if (this.escape) this.escape = false;
+        else if (c === '\\') this.escape = true;
+        else if (c === '"') this.quoted = false;
+        if (this.depth === 1 && (!this.skipValue || !this.quoted)) this.envelope += c;
+      } else if (c === '"') {
+        this.quoted = true;
+        if (this.depth === 1) {
+          this.skipValue = this.envelope.trimEnd().endsWith(':');
+          this.envelope += c;
+        }
+      } else if (c === '{' || c === '[') {
+        this.depth++;
+        if (this.depth === 1) this.envelope += c;
+        else if (this.depth === 2) this.envelope += 'null';
+      } else if (c === '}' || c === ']') {
+        if (this.depth === 1) this.envelope += c;
+        this.depth--;
+      } else if (this.depth <= 1) this.envelope += c;
+    }
+  }
+  responseId() {
+    if (this.depth || this.quoted || this.envelope.length > 2048) return;
+    try {
+      const frame = JSON.parse(this.envelope);
+      if (Number.isSafeInteger(frame.id) && !Object.hasOwn(frame, 'method') &&
+          (Object.hasOwn(frame, 'result') || Object.hasOwn(frame, 'error'))) return frame.id;
+    } catch { /* The next newline is still a reliable framing boundary. */ }
+  }
+}
 
 // JSON-RPC over a private process, the official stdio proxy, or a local socket.
 export class AppServerClient extends EventEmitter {
@@ -77,7 +116,7 @@ export class AppServerClient extends EventEmitter {
     // Proxy only attaches to an existing daemon. It never starts or restarts it.
     try { child = this.spawnProcess(binary, this.proxy ? ['app-server', 'proxy'] : ['app-server'], { env, cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (error) { this.diagnostic('appserver.spawn.failed', { ...diagnosticError(error), stage: 'spawn', attempt }); throw codexLaunchError(error, this.platform, 'spawn'); }
-    this.child = child; let fragments = [], bufferedBytes = 0;
+    this.child = child; let fragments = [], bufferedBytes = 0, oversized = null;
     const ended = (message, event, details) => {
       if (this.child !== child) return;
       this.diagnostic(event, { ...details, transport, pendingCount: this.pending.size });
@@ -114,9 +153,24 @@ export class AppServerClient extends EventEmitter {
         const end = chunk.indexOf('\n', offset);
         const part = chunk.slice(offset, end < 0 ? chunk.length : end);
         bufferedBytes += Buffer.byteLength(part);
-        if (bufferedBytes > 64 * 1024 * 1024) { ended('Codex 返回的数据超过传输限制。', 'appserver.protocol.error', { code: 'FRAME_TOO_LARGE', stage: 'protocol' }); child.kill(); return; }
-        fragments.push(part);
+        if (!oversized && bufferedBytes > 64 * 1024 * 1024) {
+          oversized = new OversizeEnvelope();
+          for (const fragment of fragments) oversized.push(fragment);
+          fragments = [];
+        }
+        if (oversized) oversized.push(part); else fragments.push(part);
         if (end < 0) break;
+        if (oversized) {
+          const id = oversized.responseId(), waiter = this.pending.get(id);
+          const details = { code: 'FRAME_TOO_LARGE', stage: 'protocol', frameBytes: bufferedBytes };
+          oversized = null; bufferedBytes = 0; offset = end + 1;
+          this.diagnostic('appserver.protocol.error', { ...details, transport, method: waiter?.method, pendingCount: this.pending.size });
+          if (waiter) {
+            clearTimeout(waiter.timer); this.pending.delete(id);
+            waiter.reject(Object.assign(new Error('Codex 单次返回的数据过大，连接仍可用。'), { ...details, uncertain: mutatingRequest(waiter.method) }));
+          }
+          continue;
+        }
         // Large history responses are joined once, not scanned and flattened
         // again for every 64 KB stdout chunk.
         const line = fragments.join(''); fragments = []; bufferedBytes = 0; offset = end + 1;
@@ -191,9 +245,15 @@ export class AppServerClient extends EventEmitter {
     });
   }
   async pages(method, params = {}) {
-    const result = []; const seen = new Set(); let cursor;
-    do {
-      const page = await this.request(method, { ...params, limit: 100, ...(cursor ? { cursor } : {}) });
+    const result = []; const seen = new Set(); let cursor, limit = 100;
+    while (true) {
+      let page;
+      try { page = await this.request(method, { ...params, limit, ...(cursor ? { cursor } : {}) }); }
+      catch (error) {
+        // History needs a bounded newest-first window instead (see storedState).
+        if (error.code !== 'FRAME_TOO_LARGE' || method === 'thread/turns/list' || limit === 1) throw error;
+        limit = Math.max(1, Math.floor(limit / 4)); continue;
+      }
       // A missing data field is not an empty page, even on the final request.
       if (!Array.isArray(page?.data) || (page.nextCursor != null && typeof page.nextCursor !== 'string')) {
         const error = protocolMismatch();
@@ -201,9 +261,10 @@ export class AppServerClient extends EventEmitter {
         throw error;
       }
       result.push(...page.data); cursor = page.nextCursor;
-      if (cursor && seen.has(cursor)) throw new Error('Codex 分页游标重复，请重新连接。');
-      if (cursor) seen.add(cursor);
-    } while (cursor);
+      if (!cursor) break;
+      if (seen.has(cursor)) throw new Error('Codex 分页游标重复，请重新连接。');
+      seen.add(cursor);
+    }
     return result;
   }
   async closeAndWait({ graceMs = 3000, killWaitMs = 1000 } = {}) {

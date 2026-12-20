@@ -58,6 +58,8 @@ ACTIONS.add('preview.workspace.open');
 // An older connector must reject a mode it cannot honor, not silently send now.
 ACTIONS.add('message.submit');
 MUTATIONS.add('message.submit');
+ACTIONS.add('queue.manage');
+MUTATIONS.add('queue.manage');
 export const isMessage = action => action === 'message.send' || action === 'message.submit';
 export function validateCommand(command) {
   if (!command || !/^[a-f0-9-]{36}$/i.test(command.id ?? '') || !ACTIONS.has(command.action)) throw new Error('Unsupported request');
@@ -73,6 +75,16 @@ export function validateCommand(command) {
         !['queue', 'steer'].includes(mode) || expectedStoppedTurnId !== undefined || model !== undefined || thinking !== undefined) {
       throw new Error('发送方式或任务标识无效，请刷新对话。');
     }
+  }
+  if (command.action === 'queue.manage') {
+    const { threadId, queuedSubmissionId, operation, version, expectedTurnId, text } = command.args;
+    const validId = value => typeof value === 'string' && value.trim() && value.length <= 256;
+    const fields = ['threadId','hostId','queuedSubmissionId','operation','version'];
+    if (operation === 'edit') fields.push('text');
+    if (operation === 'steer') fields.push('expectedTurnId');
+    if (Object.keys(command.args).some(key => !fields.includes(key)) || !validId(threadId) || !validId(queuedSubmissionId) || !['edit','remove','steer','side'].includes(operation) ||
+        typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version) || (operation === 'steer' && !validId(expectedTurnId)) ||
+        (operation === 'edit' && (typeof text !== 'string' || !text.trim() || text.length > 4000))) throw new Error('排队操作无效，请刷新对话。');
   }
   if (isMessage(command.action) || command.action === 'thread.create') {
     if (typeof command.args.text !== 'string' || (!command.args.text.trim() && !command.args.imageUploadIds?.length && !command.args.fileUploadIds?.length) || command.args.text.length > 100_000) throw new Error('消息不能为空或过长');

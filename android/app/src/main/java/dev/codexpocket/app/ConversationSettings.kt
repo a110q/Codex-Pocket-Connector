@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
@@ -26,18 +28,18 @@ import org.json.JSONObject
     val efforts=supported(modelId)
     val largeText=LocalDensity.current.fontScale>1.25f
     val modelColumns=if(largeText)1 else 2
-    val effortColumns=if(largeText)1 else 3
+    val effortColumns=if(largeText)1 else if(LocalDensity.current.fontScale>1.05f)2 else 3
     val changed=(modelId!=null&&modelId!=original.optString("model"))||(effort!=null&&effort!=original.optString("reasoningEffort"))||(permission!=null&&permission!=original.optString("permissionMode"))
     val effortFocus=remember{BringIntoViewRequester()};val permissionFocus=remember{BringIntoViewRequester()}
-    ModalBottomSheet(onDismissRequest=onDismiss,dragHandle={PocketSheetHandle()},containerColor=MaterialTheme.colorScheme.surface,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),shape=RoundedCornerShape(topStart=18.dp,topEnd=18.dp)){
+    ModalBottomSheet(onDismissRequest=onDismiss,dragHandle={PocketSheetHandle()},containerColor=MaterialTheme.colorScheme.surface,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),shape=RoundedCornerShape(topStart=26.dp,topEnd=26.dp)){
         LaunchedEffect(initialSection){withFrameNanos{};when(initialSection){"effort"->effortFocus.bringIntoView();"permission"->permissionFocus.bringIntoView()}}
         Column(Modifier.fillMaxWidth().heightIn(max=790.dp)){
             Row(Modifier.fillMaxWidth().padding(start=16.dp,end=8.dp).padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
                 Text("模型与权限",Modifier.weight(1f),fontSize=16.sp,fontWeight=FontWeight.SemiBold)
                 PocketAction("关闭","关闭对话设置",onClick=onDismiss)
             }
-            Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Text("模型",fontSize=12.sp,color=PocketPalette.muted)
+            Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("模型",fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                 if(model.models.isEmpty())Text("电脑暂未提供可切换的模型，保留当前设置。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 // The number and identity of models come from the connected computer.
                 model.models.chunked(modelColumns).forEach{row->
@@ -45,9 +47,9 @@ import org.json.JSONObject
                         row.forEach{option->
                             val id=option.getString("id");val selected=modelId==id
                             Surface(onClick={modelId=id;val next=supported(id);effort=effort?.takeIf{it in next}?:next.find{it=="high"}?:next.firstOrNull()},
-                                color=if(selected)MaterialTheme.colorScheme.primaryContainer.copy(alpha=.6f)else PocketPalette.subtle.copy(alpha=.5f),
-                                contentColor=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                                color=if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentColor=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),modifier=Modifier.weight(1f).heightIn(min=48.dp).semantics{this.selected=selected}){
                                 Row(Modifier.padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
                                     Text(id,Modifier.weight(1f),fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                                     if(selected){Spacer(Modifier.width(6.dp));PocketIcon("检查",Modifier.size(14.dp))}
@@ -57,8 +59,8 @@ import org.json.JSONObject
                         repeat(modelColumns-row.size){Spacer(Modifier.weight(1f))}
                     }
                 }
-                Column(Modifier.bringIntoViewRequester(effortFocus),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    Text("推理强度",fontSize=12.sp,color=PocketPalette.muted)
+                Column(Modifier.bringIntoViewRequester(effortFocus),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text("推理强度",fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                     if(efforts.isEmpty())Text("当前模型未提供可切换的推理强度。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     else efforts.chunked(effortColumns).forEach{row->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -67,8 +69,8 @@ import org.json.JSONObject
                         }
                     }
                 }
-                Column(Modifier.bringIntoViewRequester(permissionFocus),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    Text("远程电脑访问权限",fontSize=12.sp,color=PocketPalette.muted)
+                Column(Modifier.bringIntoViewRequester(permissionFocus),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text("远程电脑访问权限",fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                     val modes=listOf("read-only","auto","full-access")
                     BoxWithConstraints{
                         if(maxWidth<300.dp||largeText)Column(verticalArrangement=Arrangement.spacedBy(8.dp)){modes.forEach{id->PermissionOption(id,permission==id,Modifier.fillMaxWidth()){permission=id}}}
@@ -79,17 +81,20 @@ import org.json.JSONObject
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=16.dp,bottom=16.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                PocketPrimaryButton(onClick={if(changed)model.updateSettings(modelId?.takeIf{it!=original.optString("model")},effort?.takeIf{it!=original.optString("reasoningEffort")},permission?.takeIf{it!=original.optString("permissionMode")});onDismiss()},enabled=!model.busy&&model.connected&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(if(changed)"保存设置"else"完成设置",fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
+                PocketPrimaryButton(onClick={if(changed)model.updateSettings(modelId?.takeIf{it!=original.optString("model")},effort?.takeIf{it!=original.optString("reasoningEffort")},permission?.takeIf{it!=original.optString("permissionMode")});onDismiss()},enabled=!model.busy&&model.connected&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(changed)"保存设置"else"完成设置",fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
             }
         }
     }
 }
 
 @Composable private fun ConfigOption(label:String,selected:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
-    Surface(onClick=onClick,color=if(selected)MaterialTheme.colorScheme.primaryContainer.copy(alpha=.6f)else PocketPalette.subtle.copy(alpha=.5f),
-        contentColor=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),modifier=modifier.heightIn(min=48.dp)){
-        Box(Modifier.padding(horizontal=8.dp,vertical=12.dp),contentAlignment=Alignment.Center){Text(label,fontSize=13.sp,fontWeight=FontWeight.Medium)}
+    Surface(onClick=onClick,color=if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),modifier=modifier.heightIn(min=48.dp).semantics{this.selected=selected}){
+        Row(Modifier.padding(horizontal=6.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+            Text(label,Modifier.weight(1f,false),fontSize=13.sp,lineHeight=19.sp,fontWeight=FontWeight.Medium)
+            if(selected){Spacer(Modifier.width(4.dp));PocketIcon("检查",Modifier.size(15.dp))}
+        }
     }
 }
 

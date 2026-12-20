@@ -52,9 +52,9 @@ import org.json.JSONObject
 }
 
 @Composable internal fun ToolPill(label:String,positive:Boolean=false,attention:Boolean=false) {
-    val tint=when{attention->MaterialTheme.colorScheme.tertiary;positive->if(MaterialTheme.colorScheme.background.luminance()>.5f)Color(0xFF278064)else Color(0xFF77D8B2);else->MaterialTheme.colorScheme.onSurfaceVariant}
+    val tint=when{attention->MaterialTheme.colorScheme.tertiary;positive->if(MaterialTheme.colorScheme.background.luminance()>.5f)Color(0xFF256548)else Color(0xFF77D8B2);else->MaterialTheme.colorScheme.onSurfaceVariant}
     Surface(shape=RoundedCornerShape(6.dp),color=tint.copy(alpha=.09f)){
-        Text(label,Modifier.padding(horizontal=7.dp,vertical=3.dp),fontSize=12.sp,fontWeight=FontWeight.Medium,color=tint)
+        Text(label,Modifier.padding(horizontal=7.dp,vertical=3.dp),fontSize=13.sp,fontWeight=FontWeight.Medium,color=tint)
     }
 }
 
@@ -115,7 +115,7 @@ internal fun pluginCanManage(plugin:JSONObject)=plugin.optBoolean("installed")&&
         item{
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 PocketIcon("电脑",Modifier.size(20.dp))
-                Text(model.profile?.computerName()?.takeIf{it.isNotBlank()}?:"当前电脑",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(model.profile?.computerName()?.takeIf{it.isNotBlank()}?:"当前电脑",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
                 ToolPill(if(model.connected)"已连接"else"未连接",positive=model.connected)
             }
         }
@@ -135,7 +135,7 @@ internal fun pluginCanManage(plugin:JSONObject)=plugin.optBoolean("installed")&&
     Dialog(onDismissRequest=onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
         ToolSystemBars()
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){Column(Modifier.statusBarsPadding().navigationBarsPadding()){
-            Row(Modifier.padding(horizontal=8.dp,vertical=4.dp).pocketGlass(24.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回技能列表",onClick=onClose);Text("技能详情",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭",onClick=onClose)}
+            Row(Modifier.heightIn(min=58.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回技能列表",onClick=onClose);Text("技能详情",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold);PocketAction("关闭",onClick=onClose)}
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                 ToolCard{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){ToolBadge("推理");Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(skill.optString("name"),fontSize=19.sp,fontWeight=FontWeight.SemiBold);ToolPill(skill.optString("source"))}}}
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(!content,{content=false},label={Text("简介")});FilterChip(content,{content=true},label={Text("技能内容")})}

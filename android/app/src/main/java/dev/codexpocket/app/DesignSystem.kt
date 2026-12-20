@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
@@ -30,16 +29,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val PocketGreen = Color(0xFF397A59)
+val PocketGreen = Color(0xFF306D4E)
 
 object PocketPalette {
     @Composable private fun tone(light:Long,dark:Long)=Color(if(MaterialTheme.colorScheme.background.luminance()>.5f)light else dark)
-    val muted:Color @Composable get()=tone(0xFF535F70,0xFFAAB2C2)
-    val subtle:Color @Composable get()=tone(0xFFE8EEF5,0xFF242B3A)
+    val muted:Color @Composable get()=tone(0xFF525965,0xFFB7BDC7)
+    val subtle:Color @Composable get()=tone(0xFFE8EBF0,0xFF292C32)
     val lavender:Color @Composable get()=tone(0xFFEEF3FC,0xFF2A3549)
     val lavenderBorder:Color @Composable get()=tone(0xFFCCD9EF,0xFF455A7C)
     val bubbleBorder:Color @Composable get()=tone(0xFFD5E0F2,0xFF455A7C)
-    val inputBorder:Color @Composable get()=tone(0xFF82B9FF,0xFF39465A)
+    val inputBorder:Color @Composable get()=tone(0xFF82B9FF,0xFF42454D)
     val errorBorder:Color @Composable get()=tone(0xFFEAC4C8,0xFF714951)
 }
 
@@ -55,25 +54,26 @@ object PocketPalette {
         primary=Color(0xFF82B9FF),onPrimary=Color(0xFF172C50),primaryContainer=Color(0xFF2B3D58),onPrimaryContainer=Color(0xFFDFE9FB),
         secondary=Color(0xFF82B9FF),onSecondary=Color(0xFF172C50),secondaryContainer=Color(0xFF2A3549),onSecondaryContainer=Color(0xFFDFE9FB),
         tertiary=Color(0xFFD8B270),tertiaryContainer=Color(0xFF3B3020),onTertiaryContainer=Color(0xFFEBD3A5),
-        background=Color(0xFF17181C),onBackground=Color(0xFFF5F5F7),surface=Color(0xFF2A2C31),onSurface=Color(0xFFF5F5F7),
-        surfaceVariant=Color(0xFF293346),onSurfaceVariant=Color(0xFFAAB2C2),outline=Color(0xFF8895AB),outlineVariant=Color(0xFF39465A),
-        surfaceContainerLowest=Color(0xFF10141C),surfaceContainerLow=Color(0xFF1D2430),surfaceContainer=Color(0xFF242B3A),surfaceContainerHigh=Color(0xFF293346),surfaceContainerHighest=Color(0xFF39465A),
+        background=Color(0xFF17181C),onBackground=Color(0xFFF5F5F7),surface=Color(0xFF22242A),onSurface=Color(0xFFF5F5F7),
+        surfaceVariant=Color(0xFF2F3239),onSurfaceVariant=Color(0xFFB7BDC7),outline=Color(0xFF8895AB),outlineVariant=Color(0xFF42454D),
+        surfaceContainerLowest=Color(0xFF10141C),surfaceContainerLow=Color(0xFF1E2025),surfaceContainer=Color(0xFF292C32),surfaceContainerHigh=Color(0xFF2F3239),surfaceContainerHighest=Color(0xFF42454D),
         error=Color(0xFFFFB4AC),errorContainer=Color(0xFF402522),onErrorContainer=Color(0xFFFFDAD4),surfaceTint=Color.Transparent
     )else lightColorScheme(
         primary=Color(0xFF005CBF),onPrimary=Color.White,primaryContainer=Color(0xFFDCEBFE),onPrimaryContainer=Color(0xFF153B68),
-        secondary=Color(0xFF005BBD),onSecondary=Color.White,secondaryContainer=Color(0xFFEEF3FC),onSecondaryContainer=Color(0xFF005BBD),
-        tertiary=Color(0xFF896320),tertiaryContainer=Color(0xFFFCF3E1),onTertiaryContainer=Color(0xFF725315),
+        secondary=Color(0xFF005CBF),onSecondary=Color.White,secondaryContainer=Color(0xFFEEF3FC),onSecondaryContainer=Color(0xFF005CBF),
+        tertiary=Color(0xFF805912),tertiaryContainer=Color(0xFFFCF3E1),onTertiaryContainer=Color(0xFF725315),
         background=Color(0xFFF4F5F8),onBackground=Color(0xFF1D1D1F),surface=Color.White,onSurface=Color(0xFF1D1D1F),
-        surfaceVariant=Color(0xFFE8EEF5),onSurfaceVariant=Color(0xFF535F70),outline=Color(0xFF758298),outlineVariant=Color(0xFFD9E1EC),
-        surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF0F3F8),surfaceContainer=Color(0xFFE8EEF5),surfaceContainerHigh=Color(0xFFE7EDF6),surfaceContainerHighest=Color(0xFFD9E1EC),
+        surfaceVariant=Color(0xFFE8EBF0),onSurfaceVariant=Color(0xFF525965),outline=Color(0xFF758298),outlineVariant=Color(0xFFD8DCE3),
+        surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFF0F3F8),surfaceContainer=Color(0xFFE8EBF0),surfaceContainerHigh=Color(0xFFE7EDF6),surfaceContainerHighest=Color(0xFFD8DCE3),
         error=Color(0xFFAD3E4C),errorContainer=Color(0xFFFFF1F1),onErrorContainer=Color(0xFF903442),surfaceTint=Color.Transparent
     )
-    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(8.dp),small=RoundedCornerShape(14.dp),medium=RoundedCornerShape(18.dp),large=RoundedCornerShape(24.dp),extraLarge=RoundedCornerShape(28.dp)),typography=Typography(
+    MaterialTheme(colorScheme=colors,shapes=Shapes(extraSmall=RoundedCornerShape(8.dp),small=RoundedCornerShape(14.dp),medium=RoundedCornerShape(16.dp),large=RoundedCornerShape(24.dp),extraLarge=RoundedCornerShape(28.dp)),typography=Typography(
         bodyLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=15.sp,lineHeight=24.sp),
         bodyMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,lineHeight=22.sp),
         bodySmall=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=12.sp,lineHeight=18.sp),
         titleLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=22.sp,lineHeight=30.sp,fontWeight=FontWeight.SemiBold),
         titleMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=16.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold),
+        labelMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=13.sp,lineHeight=19.sp,fontWeight=FontWeight.Medium),
         labelLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,fontWeight=FontWeight.Medium)
     )){CompositionLocalProvider(LocalContentColor provides colors.onBackground){PocketBackdrop(content)}}
 }
@@ -90,8 +90,8 @@ object PocketPalette {
 
     val color=LocalContentColor.current
     Canvas(modifier.size(22.dp)) {
-        val s=size.minDimension;val stroke=Stroke(s*.062f,cap=StrokeCap.Round)
-        fun line(x:Float,y:Float,x2:Float,y2:Float)=drawLine(color,Offset(x*s,y*s),Offset(x2*s,y2*s),s*.062f,cap=StrokeCap.Round)
+        val s=size.minDimension;val stroke=Stroke(s*.08f,cap=StrokeCap.Round)
+        fun line(x:Float,y:Float,x2:Float,y2:Float)=drawLine(color,Offset(x*s,y*s),Offset(x2*s,y2*s),s*.08f,cap=StrokeCap.Round)
         fun rect(x:Float,y:Float,w:Float,h:Float,r:Float=.08f)=drawRoundRect(color,Offset(s*x,s*y),Size(s*w,s*h),CornerRadius(s*r),style=stroke)
         when(kind){
             "项目","工作台","文件夹"->{val p=Path().apply{moveTo(.1f*s,.26f*s);quadraticTo(.1f*s,.19f*s,.18f*s,.19f*s);lineTo(.4f*s,.19f*s);lineTo(.51f*s,.32f*s);lineTo(.82f*s,.32f*s);quadraticTo(.9f*s,.32f*s,.9f*s,.4f*s);lineTo(.9f*s,.78f*s);quadraticTo(.9f*s,.85f*s,.82f*s,.85f*s);lineTo(.18f*s,.85f*s);quadraticTo(.1f*s,.85f*s,.1f*s,.78f*s);close()};drawPath(p,color,style=stroke)}
@@ -144,8 +144,7 @@ object PocketPalette {
 @Composable internal fun PocketPrimaryButton(onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable RowScope.()->Unit){
     val touch=remember{MutableInteractionSource()}
     Button(onClick=onClick,modifier=modifier.heightIn(min=48.dp).liquidPress(touch),enabled=enabled,
-        interactionSource=touch,shape=RoundedCornerShape(50),elevation=ButtonDefaults.buttonElevation(3.dp,1.dp),
-        border=androidx.compose.foundation.BorderStroke(1.dp,Brush.verticalGradient(listOf(Color.White.copy(alpha=.50f),Color.Transparent))),content=content)
+        interactionSource=touch,shape=RoundedCornerShape(15.dp),elevation=ButtonDefaults.buttonElevation(defaultElevation=0.dp,pressedElevation=1.dp),content=content)
 }
 
 @Composable internal fun PocketSwitch(checked:Boolean,onCheckedChange:(Boolean)->Unit,enabled:Boolean=true){
@@ -158,12 +157,12 @@ object PocketPalette {
 }
 
 @Composable internal fun PocketSection(title:String){
-    Text(title,Modifier.fillMaxWidth().padding(start=4.dp,top=14.dp,bottom=4.dp),style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurface)
+    Text(title,Modifier.fillMaxWidth().padding(start=4.dp,top=16.dp,bottom=8.dp),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurface)
 }
 
 @Composable internal fun PocketSearchField(value:String,label:String,modifier:Modifier=Modifier,onChange:(String)->Unit){
     val colors=MaterialTheme.colorScheme
-    OutlinedTextField(value,onChange,modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(28.dp),
+    OutlinedTextField(value,onChange,modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(16.dp),
         colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=colors.surface.copy(alpha=.6f),focusedContainerColor=colors.surface,unfocusedBorderColor=colors.outlineVariant),
         label={Text(label,style=MaterialTheme.typography.bodyMedium)},leadingIcon={PocketIcon("搜索",Modifier.size(20.dp))},
         trailingIcon=if(value.isEmpty())null else {{PocketAction("关闭","清空搜索"){onChange("")}}})
@@ -176,8 +175,7 @@ object PocketPalette {
 
 @Composable internal fun PocketIconTile(kind:String,modifier:Modifier=Modifier,tint:Color=MaterialTheme.colorScheme.primary,filled:Boolean=false){
     Surface(modifier.size(42.dp),shape=RoundedCornerShape(14.dp),color=if(filled)tint else tint.copy(alpha=.10f),contentColor=if(filled)Color.White else tint){
-        val gleam=Brush.linearGradient(listOf(Color.White.copy(alpha=if(filled).22f else .10f),Color.Transparent))
-        Box(Modifier.background(gleam),contentAlignment=Alignment.Center){PocketIcon(kind,Modifier.size(22.dp))}
+        Box(contentAlignment=Alignment.Center){PocketIcon(kind,Modifier.size(22.dp))}
     }
 }
 

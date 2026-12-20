@@ -2,7 +2,7 @@ package dev.codexpocket.app
 
 import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -38,18 +38,13 @@ private val LocalGlassBackdrop=staticCompositionLocalOf<GlassBackdrop?>{null}
 @Composable internal fun PocketBackdrop(content:@Composable ()->Unit){
     val layer=rememberGraphicsLayer()
     val backdrop=remember(layer){GlassBackdrop(layer)}
-    val dark=MaterialTheme.colorScheme.background.luminance()<.5f
-    val horizon=remember(dark){
-        val stops=if(dark)listOf(0xFF26374C,0xFF1B2431,0xFF17181C,0xFF191B21,0xFF222530)
-            else listOf(0xFFCCDFEF,0xFFE7F0F8,0xFFF6F8FB,0xFFF4F5F8,0xFFDFE6F2)
-        Brush.linearGradient(stops.map{Color(it)})
-    }
+    val background=MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxSize().onGloballyPositioned{backdrop.origin=it.positionInWindow()}){
         Canvas(Modifier.matchParentSize().drawWithContent{
             layer.record{this@drawWithContent.drawContent()}
             drawLayer(layer)
         }){
-            drawRect(horizon)
+            drawRect(background)
         }
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop){content()}
     }
@@ -119,49 +114,33 @@ private class NativeGlassLens{
     }
 }
 
-// Upstream PRESS: omega 16, damping .6. Compose scales the animation with system settings.
+// Compose respects the system animation scale, including reduced motion.
 @Composable internal fun Modifier.liquidPress(source:MutableInteractionSource):Modifier {
     val pressed by source.collectIsPressedAsState()
-    val amount=animateFloatAsState(if(pressed)1f else 0f,spring(dampingRatio=.6f,stiffness=256f),label="玻璃按压")
-    return graphicsLayer {
-        val p=amount.value.coerceIn(-.12f,1.15f)
-        scaleX=1f+p*.025f
-        scaleY=1f+p*.045f
-    }
+    val scale=animateFloatAsState(if(pressed).98f else 1f,tween(110),label="按压反馈")
+    return graphicsLayer { scaleX=scale.value;scaleY=scale.value }
 }
 
-/** Shared sliding highlight for segmented controls. The track and buttons use the same weights. */
+/** Follow the pager, including RTL and variable-width labels. No extra track. */
 @Composable internal fun Modifier.liquidSelection(weights:List<Float>,page:()->Float):Modifier {
-    val dark=MaterialTheme.colorScheme.background.luminance()<.5f
-    val well=if(dark)Color.Black.copy(alpha=.21f)else Color(0xFF172A40).copy(alpha=.07f)
-    val tint=if(dark)Color(0xFF455267)else Color.White
-    val highlight=Color.White.copy(alpha=if(dark).28f else .96f)
+    val tint=MaterialTheme.colorScheme.primaryContainer
     return drawWithCache {
         val pad=4.dp.toPx()
         val unit=(size.width-2*pad).coerceAtLeast(0f)/weights.sum()
         val starts=weights.runningFold(pad){x,weight->x+weight*unit}
         val height=(size.height-2*pad).coerceAtLeast(0f)
-        val radius=CornerRadius(height/2)
-        val edge=Stroke(1.dp.toPx())
-        val shine=Brush.verticalGradient(listOf(highlight,Color.Transparent,highlight.copy(alpha=.25f)))
-        val fill=Brush.verticalGradient(listOf(tint,tint.copy(alpha=.78f)))
+        val radius=CornerRadius(13.dp.toPx())
         onDrawBehind {
-            drawRoundRect(well,cornerRadius=CornerRadius(size.height/2))
             val value=page().coerceIn(0f,weights.lastIndex.toFloat())
             val from=value.toInt();val to=(from+1).coerceAtMost(weights.lastIndex)
             val fraction=value-from
-            val swell=4*fraction*(1-fraction)*2.dp.toPx()
-            val start=androidx.compose.ui.util.lerp(starts[from],starts[to],fraction)-swell
-            val end=androidx.compose.ui.util.lerp(starts[from+1],starts[to+1],fraction)+swell
-            val pos=Offset(if(layoutDirection==LayoutDirection.Ltr)start else size.width-end,pad-swell/2)
-            val bounds=Size(end-start,height+swell)
-            drawRoundRect(Color.Black.copy(alpha=.07f),pos+Offset(0f,1.dp.toPx()),bounds,radius)
-            drawRoundRect(fill,pos,bounds,radius)
-            drawRoundRect(shine,pos,bounds,radius,style=edge)
+            val start=androidx.compose.ui.util.lerp(starts[from],starts[to],fraction)
+            val end=androidx.compose.ui.util.lerp(starts[from+1],starts[to+1],fraction)
+            val pos=Offset(if(layoutDirection==LayoutDirection.Ltr)start else size.width-end,pad)
+            drawRoundRect(tint,pos,Size(end-start,height),radius)
         }
     }
 }
-
 @Composable internal fun PocketGlassPanel(modifier:Modifier=Modifier,radius:Dp=24.dp,strong:Boolean=false,content:@Composable ()->Unit){
     Surface(modifier.pocketGlass(radius,strong),shape=RoundedCornerShape(radius),color=Color.Transparent,contentColor=MaterialTheme.colorScheme.onSurface,content=content)
 }

@@ -110,6 +110,23 @@ class MessageImageLoader(context: Context,computer:String="") {
     }
 }
 
+internal fun JSONObject.isImageTool() = optString("role")=="tool" && optString("type") in setOf("imageView","imageGeneration")
+
+// 0.9.28 links tool images only in the artifact list. Match the exact local
+// path in this snapshot; never ask the phone to open a path or fetch a URL.
+internal fun JSONObject.displayImages(artifacts:List<JSONObject>):List<JSONObject> {
+    val attached=optJSONArray("attachments").objects().filter{it.optString("type")=="image"}
+    if(!isImageTool())return attached
+    val formats=setOf("image/png","image/jpeg","image/webp","image/gif","image/bmp","image/heic","image/heif")
+    fun ready(file:JSONObject)=file.optBoolean("available",true) && file.optString("mime") in formats && file.optString("id").matches(Regex("[a-f0-9]{32}"))
+    if(attached.isNotEmpty())return attached.filter(::ready)
+    val tool=runCatching{JSONObject(optString("text"))}.getOrNull()?:return emptyList()
+    if(tool.optString("type")!=optString("type") || tool.optString("id")!=optString("id"))return emptyList()
+    val path=listOf("savedPath","path","result").firstNotNullOfOrNull{key->(tool.opt(key) as? String)?.takeIf{it.isNotBlank()}}?:return emptyList()
+    if(!path.startsWith('/') && !Regex("^[A-Za-z]:[/\\\\]").containsMatchIn(path))return emptyList()
+    return listOfNotNull(artifacts.firstOrNull{it.optString("path")==path && ready(it)})
+}
+
 @Composable fun MessageImages(images: List<JSONObject>, connected: Boolean, load: suspend (JSONObject) -> Bitmap, preview: (JSONObject) -> Unit) {
     if (images.isEmpty()) return
     Column(Modifier.widthIn(max=330.dp).fillMaxWidth().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
