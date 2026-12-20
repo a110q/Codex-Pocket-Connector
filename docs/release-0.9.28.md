@@ -8,11 +8,13 @@
 
 - [GitHub 正式版](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.28) 已标为 Latest。标签 [v0.9.28](https://github.com/a110q/Codex-Pocket-Connector/tree/v0.9.28) 指向 [fd601bf](https://github.com/a110q/Codex-Pocket-Connector/commit/fd601bf5605c7e52ed9ac95b22099fc78b8ac259)。公开源码和测试、说明共 18 个文件已逐一比对，主分支和版本标签的 GitHub 检查通过。
 - 下载：[Android APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.28/Codex-Pocket-0.9.28.apk) · [macOS ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.28/Codex-Pocket-Connector-0.9.28-macOS.zip) · [Windows EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.28/Codex-Pocket-Connector-0.9.28-Windows.exe) · [Windows 免安装 ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.28/Codex-Pocket-Connector-0.9.28-Windows.zip) · [校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.28/SHA256SUMS.txt)。
-- GitHub 发布时，应用内更新仍为 [0.9.27（86）](release-0.9.27.md)。请以「检测更新」实际返回的版本为准，如未显示 0.9.28，可从上方手动下载安装。
+- 应用内稳定版已从 [0.9.27（86）](release-0.9.27.md) 升至 0.9.28（87）。在手机和电脑连接器分别点「检测更新」即可。
 
 ## 应用内更新验证
 
-已从 0.9.27 和 0.9.28 的三端安装包中分别核对更新配置，并用项目更新模块验证新版清单签名和安装包摘要。本地演练了正常切换和中途失败后恢复旧清单。此项不等于三端已经从线上检测到新版。
+已核对 0.9.27 和 0.9.28 三端安装包中的更新配置，并在本地演练切换和失败回退。上线前已备份旧清单和发布记录，从公网完整下载并校验三个更新包。切换后，线上清单验签通过，内容与签署的候选文件逐字节一致。中继和更新服务未重启。
+
+使用项目更新模块分别传入 Android、macOS 和 Windows 的平台参数：0.9.27（86）均能发现新版并下载，三个文件与 GitHub 上的对应安装包逐字节一致；0.9.28（87）均返回「已是最新版本」。这是更新链路验证，不是三端实机安装测试。
 
 ## 安装包校验值
 

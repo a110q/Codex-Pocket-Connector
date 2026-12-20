@@ -44,7 +44,7 @@
 
 ## 下载安装
 
-**0.9.28（构建号 87）已在 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.28) 发布。** 建议手机和电脑连接器一起升级。如果「检测更新」仍显示 0.9.27，请直接下载下表中的新版安装包。[发布与验证记录](docs/release-0.9.28.md)。
+**0.9.28（构建号 87）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.28) 发布。** 建议手机和电脑连接器一起升级。已安装的用户可在两端分别点「检测更新」，首次安装请从下表下载。[发布与验证记录](docs/release-0.9.28.md)。
 
 在工作空间或任务动态点「刚完成」，就能看到最近 24 小时回复完的对话。看过的对话也会保留，可直接进去接着聊。本版修复了发一次却显示两条的问题；主动发两次相同内容仍会保留两条。[使用步骤](docs/USER_GUIDE.md#找到刚回复完的对话) · [查看校验值](docs/release-0.9.28.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.28/SHA256SUMS.txt)
 
