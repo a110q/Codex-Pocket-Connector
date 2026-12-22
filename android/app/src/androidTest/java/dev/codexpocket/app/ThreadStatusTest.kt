@@ -397,6 +397,43 @@ class ThreadStatusTest {
         Assert.assertTrue(peer.messages.all{it.getString("threadId")=="idle"&&it.getString("text")==text})
     }
 
+    @Test fun pendingHistorySendShowsProcessingThenRestoresTheDraftOnConfirmedRefusal(){
+        val original=peer.extra
+        val queries=java.util.concurrent.atomic.AtomicInteger()
+        val text="这条测试消息只发送一次"
+        peer.capabilities.put("command.status",true).put("connection.ping",true)
+        peer.ignoreMessages=true
+        peer.extra={action,args->when(action){
+            "thread.read"->data("idle","idle").put("source","codex-app-server").put("live",false)
+            "command.status"->if(queries.incrementAndGet()==1)JSONObject().put("state","running") else
+                JSONObject().put("state","rejected").put("errorCode","DESKTOP_OWNER_UNAVAILABLE")
+                    .put("sendReason","desktop-not-verified").put("error","未能确认桌面应用正在运行。消息尚未发送，草稿已保留。")
+            else->original?.invoke(action,args)
+        }}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.snapshot?.optBoolean("live")==false&&!model.loadingThread}
+        compose.setContent{PocketTheme("light"){ChatScreen(model)}}
+        compose.onNodeWithContentDescription("聊天输入框").performTextInput(text)
+        compose.onNodeWithContentDescription("发送").performClick()
+        until{peer.messages.size==1&&model.pendingOperation!=null}
+        val id=model.pendingOperation!!.getString("id")
+        val initial=model.pendingStatus
+        until{queries.get()==1&&model.pendingStatus!=initial}
+        compose.onNodeWithText("电脑正在处理发送请求…").assertIsDisplayed()
+        compose.onNodeWithText("送达待核对，暂勿重发").assertDoesNotExist()
+        until{model.pendingOperation==null&&!model.busy&&model.draft==text}
+        Assert.assertTrue(model.connected)
+        Assert.assertTrue(model.error.orEmpty().contains("消息尚未发送"))
+        val saved=SecureStore(context,filename).load()
+        Assert.assertTrue(saved.isNull("pending"))
+        Assert.assertEquals(text,saved.getJSONObject("drafts").getString("5:local:idle"))
+        Assert.assertEquals(listOf(id,id),peer.commands.filter{it.optString("action")=="command.status"}.map{it.getJSONObject("args").getString("id")})
+        Assert.assertEquals(1,peer.messages.size)
+        Assert.assertTrue(model.connectionDetails.contains("chat.send.rejected reason=desktop-not-verified"))
+        Assert.assertFalse(model.connectionDetails.contains(text))
+        compose.onNodeWithContentDescription("发送").assertIsEnabled()
+    }
+
     @Test fun rejectedDraftAndRecoveryStayWithTheOriginalChat(){
         val original=peer.extra
         val text="仅留在第一条对话的草稿"

@@ -85,3 +85,32 @@ test('non-Mac and CLI-only selections never launch an app or daemon', async () =
     const { service, commands } = fixture(options); await assert.rejects(service.open(), /仅支持 macOS|安装位置/); assert.deepEqual(commands, []);
   }
 });
+
+test('Windows queue probe only accepts the desktop executable from the selected installation, not a CLI or another copy', async () => {
+  const root = String.raw`D:\应用 O'Brien\OpenAI.Codex\app`;
+  let selected = `${root}\\resources\\codex-cli\\bin\\codex.exe`, processes = '';
+  let probes = 0;
+  const service = new DesktopSharing({ platform: 'win32', binary: () => selected }, {
+    async run(exe, args, options) {
+      probes++;
+      assert.equal(exe, 'powershell.exe'); assert.equal(options.windowsHide, true);
+      assert.ok(args.includes('-NoProfile') && args.includes('-NonInteractive'));
+      const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+      assert(!script.includes(root)); assert.match(script, /SessionId/);
+      if (processes === null) throw new Error('unavailable');
+      return { stdout: processes };
+    },
+  });
+  for (const list of ['', selected, `C:\\Other\\Codex.exe`, `${root}\\tools\\Codex.exe`, null]) {
+    processes = list;
+    assert.equal(await service.windowsDesktopRunning(), false);
+  }
+  processes = `${selected}\r\n${root.toUpperCase()}\\CODEX.EXE\r\n`;
+  assert.equal(await service.windowsDesktopRunning(), true);
+  selected = `${root}\\resources\\codex.exe`;
+  processes = `${root}\\ChatGPT.exe\r\n`;
+  assert.equal(await service.windowsDesktopRunning(), true);
+  selected = `${root}\\codex.exe`;
+  assert.equal(await service.windowsDesktopRunning(), false, 'a standalone executable is not a desktop installation');
+  assert.equal(probes, 7);
+});

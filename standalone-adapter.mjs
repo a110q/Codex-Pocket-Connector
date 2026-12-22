@@ -542,14 +542,23 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     return null;
   }
-  ownerUnavailable(threadId) {
+  ownerUnavailable(threadId, sendReason = 'owner-unavailable') {
     const cause = this.ownerErrors.get(`local:${threadId}`);
-    if ((this.options.platform ?? process.platform) === 'darwin' && !this.ipcAvailable && this.options.sharedDesktop !== false) {
-      return notSubmitted(Object.assign(new Error('消息尚未发送，草稿已保留。请在 Mac 上打开原对话再试。若桌面版本不支持排队，可在下次启动时通过连接器开启跨端同步。'), { code: 'DESKTOP_OWNER_UNAVAILABLE' }));
+    const desktopPlatform = this.options.platform ?? process.platform;
+    const refusal = message => notSubmitted(Object.assign(new Error(message), { code: 'DESKTOP_OWNER_UNAVAILABLE', sendReason, desktopPlatform }));
+    const guidance = {
+      'desktop-not-verified': '未能确认对应的桌面应用正在运行。请核对连接器选择的安装位置，并在电脑上打开原对话。',
+      'thread-changed': '原对话的状态或位置已变化，请刷新对话后核对。',
+      'queue-unsupported': '当前电脑上的 Codex 不支持排队，请更新 Codex 或在电脑原对话中发送。',
+      'queue-unavailable': '暂时无法使用电脑的消息队列，请在电脑上检查原对话。',
+    }[sendReason];
+    if (guidance) return refusal(`消息尚未发送，草稿已保留。${guidance}`);
+    if (desktopPlatform === 'darwin' && !this.ipcAvailable && this.options.sharedDesktop !== false) {
+      return refusal('消息尚未发送，草稿已保留。请在 Mac 上打开原对话再试。若桌面版本不支持排队，可在下次启动时通过连接器开启跨端同步。');
     }
     const reason = /timed? ?out|timeout/i.test(cause?.message ?? '') ? '桌面 Codex 响应超时' :
       /ENOENT|ECONNREFUSED|closed|disconnected/i.test(cause?.message ?? '') ? '桌面 Codex 本地连接已断开' : '桌面 Codex 暂未提供这条对话的控制连接';
-    return notSubmitted(Object.assign(new Error(`${reason}。消息尚未发送，草稿已保留。请在电脑的 Codex 中打开这条对话，再点手机上的“刷新对话”。`), { code: 'DESKTOP_OWNER_UNAVAILABLE' }));
+    return refusal(`${reason}。消息尚未发送，草稿已保留。请在电脑的 Codex 中打开这条对话，再点手机上的“刷新对话”。`);
   }
   async withThread(threadId, operation) {
     const previous = this.threadQueues.get(threadId) ?? Promise.resolve();
@@ -831,9 +840,13 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     throw Object.assign(new Error('排队操作结果待核对，请查看电脑上的原对话，不要重复提交。'), {uncertain:true});
   }
+  get desktopQueueProbe() {
+    const platform = this.options.platform ?? process.platform;
+    if (platform === 'darwin') return this.options.privateDesktopRunning;
+    if (platform === 'win32') return this.options.windowsDesktopRunning;
+  }
   canUseDesktopQueue() {
-    return (this.options.platform ?? process.platform) === 'darwin' && this.options.sharedDesktop !== false &&
-      typeof this.options.privateDesktopRunning === 'function' && !this.serverQueueUnsupported;
+    return this.options.sharedDesktop !== false && typeof this.desktopQueueProbe === 'function' && !this.serverQueueUnsupported;
   }
   async readServerQueuedMessages(threadId, hostId) {
     if (!this.ready || hostId !== 'local') return null;
@@ -917,25 +930,33 @@ export class StandaloneAdapter extends DesktopAdapter {
     const original = this.states.get(threadId);
     // Only a phone submission refused before turn/start may use the existing
     // writer's queue. Never try to take its lock or start the queued turn.
+    if (this.serverQueueUnsupported || this.queueWriteUnsupported.has(this.server)) throw this.ownerUnavailable(threadId, 'queue-unsupported');
     if (!this.canUseDesktopQueue() || !clientUserMessageId || !this.ready || original?.id !== threadId ||
         !original.path || !original.cwd || (!conflict.desktopOwned && writerConflictId(conflict) !== threadId)) {
       throw this.ownerUnavailable(threadId);
     }
+    const server = this.server, session = this.queueUnsupportedServers;
+    const available = () => this.ready && server === this.server && session === this.queueUnsupportedServers &&
+      !this.ownedThreads.has(threadId) && !this.sharedThreads.has(threadId);
+    let verified = false;
+    try { verified = await this.desktopQueueProbe(); } catch { /* An inaccessible process is not evidence of a running desktop. */ }
+    if (verified !== true) throw this.ownerUnavailable(threadId, 'desktop-not-verified');
+    if (!available()) throw this.ownerUnavailable(threadId, 'thread-changed');
     let thread;
     try {
-      if (!await this.options.privateDesktopRunning()) throw this.ownerUnavailable(threadId);
-      ({ thread } = await this.server.request('thread/read', { threadId, includeTurns: false }));
-    } catch { throw this.ownerUnavailable(threadId); }
-    if (thread?.id !== threadId || thread.path !== original.path || thread.cwd !== original.cwd ||
-        thread.canAcceptDirectInput === false || thread.ephemeral || original.canAcceptDirectInput === false) throw this.ownerUnavailable(threadId);
+      ({ thread } = await server.request('thread/read', { threadId, includeTurns: false }));
+    } catch { throw this.ownerUnavailable(threadId, 'queue-unavailable'); }
+    if (!available() || thread?.id !== threadId || thread.path !== original.path || thread.cwd !== original.cwd ||
+        [thread, original].some(t => t.canAcceptDirectInput === false || t.ephemeral || t.archived)) throw this.ownerUnavailable(threadId, 'thread-changed');
     if ((args.model && args.model !== thread.model) || (args.thinking && args.thinking !== thread.reasoningEffort)) {
       throw notSubmitted(new Error('排队消息沿用电脑的模型和推理设置。请先在电脑上确认设置，再发送。'));
     }
     const queue = await this.readServerQueuedMessages(threadId, 'local');
-    if (!queue || !this.ready || this.ownedThreads.has(threadId) || this.sharedThreads.has(threadId)) throw this.ownerUnavailable(threadId);
+    if (!available()) throw this.ownerUnavailable(threadId, 'thread-changed');
+    if (!queue) throw this.ownerUnavailable(threadId, this.serverQueueUnsupported ? 'queue-unsupported' : 'queue-unavailable');
     const existing = queue.find(m => m.id && m.clientUserMessageId === clientUserMessageId);
     if (existing) return { threadId, queued: true, queuedSubmissionId: existing.id };
-    return this.addToQueue(this.server, threadId, input, clientUserMessageId);
+    return this.addToQueue(server, threadId, input, clientUserMessageId);
   }
   async addToQueue(server, threadId, input, clientUserMessageId, explicit = false) {
     try {
@@ -946,10 +967,10 @@ export class StandaloneAdapter extends DesktopAdapter {
     } catch (error) {
       if (!error.uncertain && methodUnavailable(error, 'thread/queue/add')) {
         this.queueWriteUnsupported.add(server);
-        if (!explicit) throw this.ownerUnavailable(threadId);
+        if (!explicit) throw this.ownerUnavailable(threadId, 'queue-unsupported');
         throw notSubmitted(new Error('当前 Codex 不支持排队，草稿已保留。请重新选择发送方式。'));
       }
-      if (error.notSubmitted || (!error.uncertain && [-32600, -32601, -32602].includes(error.code))) throw this.ownerUnavailable(threadId);
+      if (error.notSubmitted || (!error.uncertain && [-32600, -32601, -32602].includes(error.code))) throw this.ownerUnavailable(threadId, 'queue-unavailable');
     }
     const receipt = await this.confirmMessage({ threadId, clientUserMessageId });
     if (receipt) return receipt;

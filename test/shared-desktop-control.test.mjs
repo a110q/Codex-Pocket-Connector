@@ -330,6 +330,77 @@ test('an already open private Mac queues once in the original chat without inter
   }
 });
 
+function privateWindows(t, check = async () => true) {
+  const f = privateMac(t, { platform: 'win32', privateDesktopRunning: undefined, windowsDesktopRunning: check });
+  f.backend.connect = async () => { throw Object.assign(Error('no shared service'), { code: 'ENOENT' }); };
+  return f;
+}
+
+test('Windows history-only send reaches the private writer once, for idle and running original chats', async t => {
+  for (const busy of [false, true]) {
+    let probes = 0;
+    const { adapter, backend, main, args, queue, writes } = privateWindows(t, async () => { probes++; return true; });
+    if (busy) backend.thread.turns.push({ id: 'original', status: 'inProgress', items: [] });
+    const read = () => adapter.readThread({ threadId: args.threadId, refreshLive: true });
+    assert.equal((await read()).live, false);
+    assert.equal(probes, 0, 'history reads must not poll the process list');
+    const result = await adapter.call('message.send', args);
+    assert.equal(result.queued, true); assert.equal(probes, 1);
+    assert.deepEqual(await adapter.confirmMessage(args), result);
+    assert.deepEqual(await adapter.call('message.send', args), result);
+    assert.equal(writes(), 1); assert.equal(queue[0].clientUserMessageId, args.clientUserMessageId);
+    const snapshot = await read();
+    assert.equal(snapshot.live, false);
+    assert.deepEqual(snapshot.messages.filter(m => m.type === 'queuedUserMessage').map(m => m.text), [args.text]);
+    assert(![...main.calls, ...backend.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/start'));
+    if (busy) assert(!main.calls.some(c => c.method === 'thread/resume'));
+  }
+});
+
+test('Windows queue refuses mismatches, an absent desktop, a stopped continuation or unavailable queue before writing', async t => {
+  for (const scenario of ['closed', 'probe-error', 'other-path', 'other-project', 'archived', 'no-input', 'stopped', 'unsupported', 'writer-changed', 'reconnected']) {
+    const { adapter, backend, main, args, writes } = privateWindows(t, async () => {
+      if (scenario === 'probe-error') throw Error('failed desktop check');
+      if (scenario === 'writer-changed') { adapter.sharedDesktop = backend; adapter.sharedThreads.add(args.threadId); }
+      if (scenario === 'reconnected') adapter.queueUnsupportedServers = new WeakSet();
+      return scenario !== 'closed';
+    });
+    if (scenario === 'other-path') main.readOverride = { path: '/other.jsonl' };
+    if (scenario === 'other-project') main.readOverride = { cwd: '/different' };
+    if (scenario === 'archived') main.readOverride = { archived: true };
+    if (scenario === 'no-input') main.readOverride = { canAcceptDirectInput: false };
+    if (scenario === 'stopped') args.expectedStoppedTurnId = 'previous';
+    if (scenario === 'unsupported') adapter.queueUnsupportedServers.add(main);
+    const reason = ['closed', 'probe-error'].includes(scenario) ? 'desktop-not-verified' :
+      scenario === 'unsupported' ? 'queue-unsupported' : 'thread-changed';
+    await assert.rejects(adapter.sendMessage(args), e => e.notSubmitted && !e.uncertain &&
+      (scenario === 'stopped' ? /原对话中继续/.test(e.message) : e.sendReason === reason && e.desktopPlatform === 'win32'), scenario);
+    assert.equal(writes(), 0, scenario); assert(!main.calls.some(c => c.method.startsWith('turn/')));
+  }
+});
+
+test('Windows does not try another queue write if the current server only supports listing', async t => {
+  const { main, adapter, args, writes } = privateWindows(t);
+  main.rejectQueue = true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(adapter.sendMessage({ ...args, clientUserMessageId: randomUUID() }),
+      e => e.notSubmitted && !e.uncertain && e.sendReason === 'queue-unsupported');
+    assert.equal(writes(), 1);
+  }
+  assert(!main.calls.some(c => c.method.startsWith('turn/')));
+});
+
+test('Windows queue reconciles a lost acknowledgement, never writing a second time on uncertainty', async t => {
+  for (const lost of ['queued', 'consumed', 'unknown']) {
+    const { main, adapter, args, writes } = privateWindows(t);
+    main.lost = lost;
+    if (lost === 'unknown') await assert.rejects(adapter.sendMessage(args), e => e.uncertain && !e.notSubmitted);
+    else assert.equal((await adapter.sendMessage(args))[lost === 'queued' ? 'queued' : 'confirmed'], true);
+    assert.equal(!!await adapter.confirmMessage(args), lost !== 'unknown');
+    assert.equal(writes(), 1);
+  }
+});
+
 test('a lost queue reply is reconciled by the original message ID without a second write', async t => {
   for (const lost of ['queued', 'consumed', 'unknown']) {
     const { main, adapter, args, writes } = privateMac(t);

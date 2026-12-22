@@ -172,6 +172,53 @@ test('Mac pairing stays available while sharing is off; sending rechecks the cur
   assert.equal(await verify('current'), false);
 });
 
+test('Windows connect supplies an on-demand desktop check without exposing Mac sharing controls', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const { paths } = await f.enroll('windows-queue');
+  let options, probes = 0, running = false;
+  const installation = { platform: 'win32', launchOptions: () => ({ platform: 'win32' }), state: () => ({ detected: true }) };
+  const desktopSharing = { async windowsDesktopRunning() { probes++; return running; } };
+  const runtime = { port() {}, async connect(_, args) { options = args; return { started: true }; }, async stop() {} };
+  const app = await startConnector({ paths, defaults: f.defaults, port: 0, runtime, installation, desktopSharing });
+  t.after(() => app.close());
+  const response = await fetch(`http://127.0.0.1:${app.server.address().port}/api/connect`, {
+    method: 'POST', headers: { Authorization: `Bearer ${app.token}` }, body: '{}',
+  });
+  assert.equal(response.status, 200);
+  assert.equal(options.privateDesktopRunning, undefined); assert.equal(options.verifyDesktopSocket, undefined);
+  assert.equal(probes, 0); assert.equal(await options.windowsDesktopRunning(), false);
+  running = true; assert.equal(await options.windowsDesktopRunning(), true);
+});
+
+test('an online phone receives the safe pre-send reason on refusal, replay and receipt lookup', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const { config, paths } = await f.enroll('phone-refusal');
+  const { adapter } = await f.companion(config, paths);
+  let calls = 0;
+  adapter.call = async () => {
+    calls++;
+    throw Object.assign(Error('消息尚未发送，草稿已保留。'), { code: 'DESKTOP_OWNER_UNAVAILABLE', notSubmitted: true,
+      sendReason: calls === 1 ? 'desktop-not-verified' : 'private data', desktopPlatform: calls === 1 ? 'win32' : 'private path' });
+  };
+  const p = await phone(f, config);
+  await until(() => p.messages.some(m => m.type === 'hello' && m.desktopReady));
+  const execute = async command => {
+    const start = p.messages.length;
+    p.send({ type: 'request', sentAt: Date.now(), ...command });
+    const response = () => p.messages.slice(start).find(m => m.id === command.id);
+    await until(response); return response();
+  };
+  const command = { id: randomUUID(), action: 'message.send', args: { threadId: 'original', text: '仅发送一次' } };
+  const reason = { errorCode: 'DESKTOP_OWNER_UNAVAILABLE', sendReason: 'desktop-not-verified', desktopPlatform: 'win32' };
+  const refused = await execute(command);
+  assert.equal(refused.uncertain, false); assert.deepEqual(refused.result, reason);
+  assert.deepEqual((await execute(command)).result, reason);
+  assert.deepEqual((await execute({ id: randomUUID(), action: 'command.status', args: command })).result,
+    { state: 'rejected', error: refused.error, ...reason });
+  assert.equal(calls, 1);
+  assert.deepEqual((await execute({ ...command, id: randomUUID() })).result, { errorCode: reason.errorCode });
+});
+
 test('readiness recovers on the existing phone socket even when the adapter supplies no ready event', async t => {
   const f = await fixture(); t.after(() => f.close());
   const { config, paths } = await f.enroll('same-socket');

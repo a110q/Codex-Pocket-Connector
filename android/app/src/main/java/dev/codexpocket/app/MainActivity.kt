@@ -313,7 +313,7 @@ class MainActivity : ComponentActivity() {
                 if(model.busy&&model.connected){CircularProgressIndicator(Modifier.size(12.dp),strokeWidth=1.5.dp);Spacer(Modifier.width(8.dp))}
                 val hint=when{
                     !model.connected->"连接未就绪 · 操作待确认"
-                    pendingMessage && model.busy->"正在等待电脑接收…"
+                    pendingMessage && model.busy->explanation
                     pendingMessage->"送达待核对，暂勿重发"
                     model.busy->"正在确认操作结果…"
                     else->"上次操作结果待确认"

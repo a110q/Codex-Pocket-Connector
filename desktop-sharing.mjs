@@ -54,6 +54,27 @@ export class DesktopSharing {
     if (!pid) throw new Error('无法确认 Codex 桌面进程，请稍后重试。');
     return pid;
   }
+  async windowsDesktopRunning() {
+    if (this.installation.platform !== 'win32') return false;
+    try {
+      // The CLI we started is also called codex.exe. Only count a GUI from
+      // the same installation and Windows session, never the CLI itself.
+      const binary = path.win32.normalize(this.installation.binary());
+      const root = binary.match(/^([a-z]:\\.+)\\resources\\(?:codex-cli\\(?:bin\\)?)?codex\.exe$/i)?.[1];
+      if (!root) return false;
+      const script = `
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $session = (Get-Process -Id $PID).SessionId
+        Get-Process -Name Codex,ChatGPT -ErrorAction SilentlyContinue |
+          Where-Object { $_.SessionId -eq $session } |
+          ForEach-Object { if ($_.Path) { [Console]::WriteLine($_.Path) } }
+        exit 0`;
+      const { stdout } = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+        Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 2500, maxBuffer: 32768 });
+      const executables = ['Codex.exe', 'ChatGPT.exe'].map(name => path.win32.join(root, name).toLowerCase());
+      return stdout.split(/\r?\n/).some(file => executables.includes(file.toLowerCase()));
+    } catch { return false; }
+  }
   async attached(pid, socket, bundle) {
     if (!pid || !socket) return false;
     try {

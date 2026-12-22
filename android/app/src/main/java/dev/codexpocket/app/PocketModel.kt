@@ -381,7 +381,10 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         candidate = PocketConnection(p, { state -> handler.post {
             if (connection !== candidate || !foreground) return@post
             connectionState=state;status = state.label; connected = state.ready
-            if(!connected){snapshotFresh=false;receiptPolling?.cancel();receiptPolling=null}
+            if(!connected){
+                snapshotFresh=false;receiptPolling?.cancel();receiptPolling=null
+                if(pendingOperation!=null){busy=false;pendingStatus="连接恢复后会继续确认操作结果。"}
+            }
             reconnect?.let(handler::removeCallbacks);reconnect=null
             if (state.retry) {
                 reconnect = Runnable { if (foreground && !connected) connect() }.also { handler.postDelayed(it, 4000) }
@@ -1032,7 +1035,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         pendingOperation = op; persist(); deliver(op, onSuccess)
     }
     private fun deliver(op: JSONObject, onSuccess: (JSONObject) -> Unit = {}) {
-        busy = true;pendingStatus="正在等待电脑确认操作…";pendingCompletion=op.getString("id") to onSuccess
+        busy = true;pendingCompletion=op.getString("id") to onSuccess
+        pendingStatus=if(op.isChatSend())"正在等待电脑接收…" else "正在等待电脑确认操作…"
         if(op.isChatSend()){sendReceipt=null;ownerRefusal=null;connectionLog.record("chat.send.request")}
         request(op.getString("action"), op.getJSONObject("args"), op.getString("id")) { result, problem ->
             completePending(op,result,problem)
@@ -1060,7 +1064,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 sendReceipt=key to SendReceipt(op.getString("id"),serverId,queued,problem!=null)
             }
             if(message)connectionLog.record(when{
-                problem!=null->"chat.send.rejected"
+                problem!=null->connectionLog.rejectedSend(result.optString("errorCode"),result.optString("sendReason"),result.optString("desktopPlatform"))
                 result.optBoolean("queued")->"chat.send.queued"
                 else->"chat.send.confirmed"
             })
@@ -1109,7 +1113,11 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                             "done"->{completePending(op,(receipt.optJSONObject("result")?:JSONObject()).put("_confirmed",true),null);break}
                             "rejected"->{completePending(op,receipt.put("_confirmed",true),receipt.optString("error","操作未执行，请重试"));break}
                             "not_found"->{busy=false;pendingStatus="电脑未找到这次操作的记录，请先检查会话再重发。";break}
-                            "running"->{busy=false;pendingStatus="电脑已收到操作，正在确认结果…"}
+                            "running"->{
+                                // The connector is still handling this ID, not reporting a lost receipt.
+                                busy=op.isChatSend()
+                                pendingStatus=if(busy)"电脑正在处理发送请求…" else "电脑已收到操作，正在确认结果…"
+                            }
                             "uncertain"->{busy=false;pendingStatus="正在核对上次操作结果，请勿重复发送。"}
                             else->{busy=false;pendingStatus="暂时无法确认，请检查会话。";break}
                         }

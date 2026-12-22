@@ -40,8 +40,14 @@ export function relayRequest(config, path, body, token = config.desktopToken) {
 }
 
 // Only this confirmed pre-submit refusal needs a dedicated recovery cue on the phone.
-const ownerRefusal = error => error.notSubmitted && !error.uncertain && error.code === 'DESKTOP_OWNER_UNAVAILABLE'
-  ? { errorCode: error.code } : {};
+const refusalReasons = new Set(['owner-unavailable', 'desktop-not-verified', 'thread-changed', 'queue-unsupported', 'queue-unavailable']);
+function ownerRefusal(error) {
+  if (!error.notSubmitted || error.uncertain || error.code !== 'DESKTOP_OWNER_UNAVAILABLE') return {};
+  const result = { errorCode: error.code };
+  if (refusalReasons.has(error.sendReason)) result.sendReason = error.sendReason;
+  if (['darwin', 'win32'].includes(error.desktopPlatform)) result.desktopPlatform = error.desktopPlatform;
+  return result;
+}
 
 export class CommandLedger {
   constructor(path) {
@@ -67,8 +73,8 @@ export class CommandLedger {
       if (previous.state === 'done') return JSON.parse(previous.response);
       this.resolveRefusedWriter(previous);
       if (previous.state === 'rejected') {
-        const { error, errorCode } = JSON.parse(previous.response);
-        throw Object.assign(new Error(error), { code: errorCode, notSubmitted: true, uncertain: false });
+        const { error, errorCode, sendReason, desktopPlatform } = JSON.parse(previous.response);
+        throw Object.assign(new Error(error), { code: errorCode, sendReason, desktopPlatform, notSubmitted: true, uncertain: false });
       }
       if (reconcile) {
         const receipt = await reconcile();

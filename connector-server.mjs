@@ -135,6 +135,8 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         if (canCheckSharing) {
           options.verifyDesktopSocket = async socket => (await desktopSharing.status(socket)) === 'connected';
           options.privateDesktopRunning = async () => (await desktopSharing.status()) === 'running';
+        } else if (platform === 'win32' && typeof desktopSharing.windowsDesktopRunning === 'function') {
+          options.windowsDesktopRunning = () => desktopSharing.windowsDesktopRunning();
         }
         return res.end(JSON.stringify(await runtime.connect(activePaths(), options)));
       }
