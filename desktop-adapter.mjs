@@ -494,6 +494,9 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
   const stopped = stoppedTurn(last, live);
   const unconfirmed = !live && stoppedStatuses.has(last?.status) && !stopped;
   return {
+    // A history read must not acquire a writer or probe a desktop process. A
+    // later send may resume this thread or enqueue on the existing desktop.
+    sendAccess: state.canAcceptDirectInput === false || state.archived === true ? 'read-only' : live ? 'direct' : 'verify',
     ...(stopped ? { stoppedTurn: stopped } : {}),
     thread: { id: state.id, title: state.title || state.fallbackSearchTitle || 'Untitled', cwd: state.cwd, hostId,
       status: state.threadRuntimeStatus?.type ?? state.status ?? (activeTurn ? 'active' : 'idle'),

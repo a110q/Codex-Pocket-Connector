@@ -10,6 +10,7 @@ import { startCompanion } from '../companion.mjs';
 import { startConnector } from '../connector-server.mjs';
 import { StandaloneAdapter } from '../standalone-adapter.mjs';
 import { CipherChannel, digest, secret } from '../protocol.mjs';
+import { PRODUCT_VERSION, BUILD_NUMBER } from '../version.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(condition, timeout = 2000) {
@@ -44,16 +45,19 @@ test('encrypted first hello carries warm statuses and paging survives eight back
   const f=await fixture();t.after(()=>f.close());
   const {config,paths}=await f.enroll('history-runtime-recovery'),{adapter}=await f.companion(config,paths);
   adapter.runtimeSnapshot=()=>({type:'threads.status',streamId:'qa-runtime',revision:1,threads:[{id:'reading',hostId:'local',status:'active'},{id:'another',hostId:'local',status:'active'}]});
-  const snapshot={thread:{id:'reading',hostId:'local'},source:'desktop-live',streamId:'reading-stream',revision:1,historyComplete:true,
+  const snapshot={thread:{id:'reading',hostId:'local'},source:'desktop-live',streamId:'reading-stream',revision:1,historyComplete:true,sendAccess:'read-only',
     messages:Array.from({length:2842},(_,order)=>({id:String(order),key:`t:${order}`,turnId:'t',order,role:'assistant',text:`消息 ${order}`}))};
   adapter.call=async(action,args)=>{adapter.calls.push(action);assert.equal(action,'thread.read');assert.equal(args.threadId,'reading');return snapshot};
   const p=await phone(f,config);await until(()=>p.messages.some(m=>m.type==='hello'));
+  const welcome=p.messages.find(m=>m.type==='hello');
+  assert.equal(welcome.connectorVersion,PRODUCT_VERSION);assert.equal(welcome.connectorBuild,BUILD_NUMBER);
   assert.equal(p.messages.find(m=>m.type==='hello').threadStatuses.threads.length,2);assert.equal(adapter.calls.length,0);
   const rpc=async(action,args)=>{const id=randomUUID();p.send({type:'request',id,action,args,sentAt:Date.now()});await until(()=>p.messages.some(m=>m.id===id));const response=p.messages.find(m=>m.id===id);assert(!response.error,response.error);return response.result};
   const tail=await rpc('thread.read',{threadId:'reading'});
   for(let i=0;i<8;i++)adapter.emit('event',{type:'thread.updated',threadId:'background-'+i,data:{thread:{id:'background-'+i,hostId:'local'},messages:[]}});
   await until(()=>p.messages.filter(m=>m.event?.threadId?.startsWith('background-')).length===8);
   const earlier=await rpc('thread.history',{threadId:'reading',before:tail.history.before});
+  assert.equal(tail.sendAccess,'read-only');assert.equal(earlier.sendAccess,'read-only');
   assert.equal(earlier.messages.at(-1).order,2801);assert.equal(earlier.history.total,2842);assert.equal(earlier.streamId,tail.streamId);
   assert.equal(adapter.calls.filter(a=>a==='thread.read').length,2,'cache recovery reads once and does not resend a message or acquire a writer');
 });

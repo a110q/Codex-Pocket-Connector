@@ -15,6 +15,7 @@ import { PocketScheduler } from './pocket-scheduler.mjs';
 import { HistoryStore } from './history.mjs';
 import { linkedFilePaths, localFilePath } from './file-links.mjs';
 import { RelayConnection } from './relay-connection.mjs';
+import { PRODUCT_VERSION, BUILD_NUMBER } from './version.mjs';
 import { CLIENT_DIAGNOSTIC_EVENTS, createDiagnosticLogger, clientDiagnosticInfo, diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
 import { startLanRelay } from './lan.mjs';
 import { CipherChannel, secret, digest, equalHash, validateCommand, isMessage, MUTATIONS, MAX_FRAME } from './protocol.mjs';
@@ -342,7 +343,9 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           }
           preview.close(); channel = payload.channel;
           // Transport readiness must not wait for a slow or restarting Codex.
-          send({ type: 'hello', host: { id: config.hostId, name: config.name }, capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
+          send({ type: 'hello', host: { id: config.hostId, name: config.name },
+            connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER,
+            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
           connectionLog('hello.sent', { desktopReady: adapter.ready });
           void connectDesktop(); return;
         }

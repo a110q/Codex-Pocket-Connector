@@ -9,9 +9,31 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
     var output = Data()
     var origin: URL?
     var quitting = false
+    private let release = Bundle.main.object(forInfoDictionaryKey: "PocketReleaseVersion") as? String ?? ""
+
+    // Launching a newly extracted copy must not start another backend for the
+    // same profile. Never quit another process on the user's behalf.
+    private func canStartConnector() -> Bool {
+        guard let identifier = Bundle.main.bundleIdentifier,
+              ProcessInfo.processInfo.environment["POCKET_STATE_DIR"] == nil else { return true }
+        while let other = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated }) {
+            let alert = NSAlert()
+            alert.messageText = "尚未切换到连接器 \(release)"
+            alert.informativeText = "另一份 Codex Pocket 连接器正在运行。请先在原窗口按 ⌘Q 退出连接器，再点“重新检查”。无需退出 Codex。"
+            alert.addButton(withTitle: "重新检查")
+            alert.addButton(withTitle: "保留原窗口")
+            if alert.runModal() != .alertFirstButtonReturn {
+                other.activate(options: [.activateIgnoringOtherApps])
+                return false
+            }
+        }
+        return true
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        guard canStartConnector() else { NSApp.terminate(nil); return }
         let menu = NSMenu()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "退出 Codex Pocket", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -20,7 +42,7 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
         for (title, action, key) in [("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("剪切", "cut:", "x"), ("全选", "selectAll:", "a")] { editMenu.addItem(withTitle: title, action: Selector(action), keyEquivalent: key) }
         edit.submenu = editMenu; menu.addItem(edit); NSApp.mainMenu = menu
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Codex Pocket"; window.minSize = NSSize(width: 720, height: 620); window.center(); window.delegate = self; window.isReleasedWhenClosed = false
+        window.title = "Codex Pocket \(release)"; window.minSize = NSSize(width: 720, height: 620); window.center(); window.delegate = self; window.isReleasedWhenClosed = false
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(self, name: "pocket")
         web = WKWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self; web.uiDelegate = self
@@ -95,7 +117,7 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
         let alert = NSAlert(); alert.messageText = "Codex Pocket"; alert.informativeText = message; alert.addButton(withTitle: "继续"); alert.addButton(withTitle: "取消")
         alert.beginSheetModal(for: window) { result in completionHandler(result == .alertFirstButtonReturn) }
     }
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
     func applicationWillTerminate(_ notification: Notification) { quitting = true; if backend?.isRunning == true { backend?.terminate() } }
 }

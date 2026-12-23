@@ -298,6 +298,8 @@ class ConnectionRecoveryTest {
         val commands=CopyOnWriteArrayList<JSONObject>()
         var extra:((String,JSONObject)->JSONObject?)?=null
         var capabilities=JSONObject()
+        @Volatile var connectorVersion:String?=null
+        @Volatile var connectorBuild:Int?=null
         var threadStatuses:JSONObject?=null
         @Volatile var desktopReady=true
         @Volatile var ignoreProbes=false
@@ -343,7 +345,9 @@ class ConnectionRecoveryTest {
                         val payload=codec.decode(text);val channel=payload.getString("channel")
                         if(payload.optString("type")=="hello"){
                             channels[webSocket]=channel;val n=hellos.incrementAndGet();if(ignoreHellos||(dropFirstHello&&n==1))return
-                            webSocket.send(codec.encode(JSONObject().put("type","hello").put("channel",channel).put("desktopReady",desktopReady).put("capabilities",capabilities).put("threadStatuses",threadStatuses)));return
+                            webSocket.send(codec.encode(JSONObject().put("type","hello").put("channel",channel).put("desktopReady",desktopReady)
+                                .put("connectorVersion",connectorVersion).put("connectorBuild",connectorBuild)
+                                .put("capabilities",capabilities).put("threadStatuses",threadStatuses)));return
                         }
                         if(payload.optString("type")=="ping"){
                             val n=probes.incrementAndGet()

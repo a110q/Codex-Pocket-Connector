@@ -75,11 +75,33 @@ static BOOL extract_app(wchar_t *root,size_t count) {
     return join(root,count,target,L"app");
 }
 #endif
+// Keep the original singleton across portable, embedded and older launchers.
+// A version marker is only a UX hint; never use it to bypass that singleton.
+#define INSTANCE_VERSION L"Local\\CodexPocket-EXE-Version-" POCKET_VERSION
+static HANDLE acquire_launcher(void) {
+    for(;;){
+        HANDLE mutex=CreateMutexW(NULL,TRUE,L"Local\\CodexPocket-EXE-Launcher");
+        if(!mutex){fail(L"无法检查连接器是否正在运行。");return INVALID_HANDLE_VALUE;}
+        if(GetLastError()!=ERROR_ALREADY_EXISTS)return mutex;
+        HANDLE same=OpenMutexW(SYNCHRONIZE,FALSE,INSTANCE_VERSION);
+        CloseHandle(mutex); // Release our reference before the user closes the other EXE.
+        HWND window=FindWindowW(NULL,L"Codex Pocket");
+        if(window){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);}
+        if(same){
+            CloseHandle(same);
+            if(!window)MessageBoxW(NULL,L"Codex Pocket " POCKET_VERSION L" 已在运行，请切回已有窗口。",L"Codex Pocket",MB_OK);
+            return NULL;
+        }
+        if(MessageBoxW(NULL,L"尚未切换到连接器 " POCKET_VERSION L"。另一份连接器正在运行。\n\n请先退出原来的 Codex Pocket 连接器，再点“重试”。无需退出 Codex。\n点“取消”可继续使用原来的连接器。",
+                       L"Codex Pocket · 版本未切换",MB_RETRYCANCEL|MB_ICONINFORMATION|MB_SETFOREGROUND)!=IDRETRY)return NULL;
+    }
+}
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR args,int show) {
     (void)instance;(void)previous;(void)args;(void)show;
-    HANDLE mutex=CreateMutexW(NULL,TRUE,L"Local\\CodexPocket-EXE-Launcher");
-    if(!mutex)return 1;
-    if(GetLastError()==ERROR_ALREADY_EXISTS){HWND window=FindWindowW(NULL,L"Codex Pocket");if(window){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);}else MessageBoxW(NULL,L"Codex Pocket 已经运行，请切回已有窗口。",L"Codex Pocket",MB_OK);CloseHandle(mutex);return 0;}
+    HANDLE mutex=acquire_launcher();
+    if(mutex==INVALID_HANDLE_VALUE)return 1;
+    if(!mutex)return 0;
+    HANDLE versionMarker=CreateMutexW(NULL,FALSE,INSTANCE_VERSION);
     job=CreateJobObjectW(NULL,NULL);JOBOBJECT_EXTENDED_LIMIT_INFORMATION info={0};info.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if(!job||!SetInformationJobObject(job,JobObjectExtendedLimitInformation,&info,sizeof(info))){fail(L"无法建立连接服务的退出保护，请重新打开软件。");if(job)CloseHandle(job);CloseHandle(mutex);return 1;}
     wchar_t root[32768],script[32768];
@@ -98,6 +120,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR args,int show) 
     wchar_t *command=calloc(70000,sizeof(wchar_t));if(!command){CloseHandle(job);CloseHandle(mutex);return 1;}
     swprintf(command,70000,L"powershell.exe -STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%ls\"",script);
     DWORD code=run_owned(command,root);free(command);
-    CloseHandle(job);job=NULL;ReleaseMutex(mutex);CloseHandle(mutex);
+    CloseHandle(job);job=NULL;if(versionMarker)CloseHandle(versionMarker);ReleaseMutex(mutex);CloseHandle(mutex);
     return code==0?0:1;
 }

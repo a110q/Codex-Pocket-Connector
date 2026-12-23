@@ -155,6 +155,10 @@ p{margin:0;color:var(--muted)}
 .update-notes{white-space:pre-wrap;line-height:1.9;font-size:14px;margin:12px 0;overflow-wrap:anywhere}
 .update-error{color:var(--error);margin:12px 0;overflow-wrap:anywhere}
 .update-versions~p{line-height:1.8}
+#update-pending{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding:8px 16px;box-shadow:none;border-radius:12px}
+#update-pending span{flex:1 1 200px;overflow-wrap:anywhere}
+#update-pending button{min-height:44px;color:var(--blue);background:transparent}
+#update-install-hint{white-space:pre-line;font-size:14px;color:var(--ink)}
 #update-release{border-top:1px solid var(--line);padding-top:20px;margin-top:20px}
 #update-progress-wrap{margin-top:18px;font-size:12px}
 #update-progress{display:block;width:100%;height:8px;margin:10px 0;accent-color:var(--blue)}
@@ -233,6 +237,7 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <button class="text-button" id="updates-nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>关于与更新</button>
 <button class="text-button" id="diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>连接诊断</button><p>Codex Pocket <span id="version"></span></p></div></aside>
 <main><div class="topline"><h1 id="page-title" tabindex="-1">选择连接方式</h1><span class="status" id="connection-status" role="status"><i></i><span>尚未连接</span></span></div><div class="alert" id="service-error" role="alert" hidden></div><div class="alert" id="error" role="alert" hidden></div><div class="notice" id="diagnostic-export-status" role="status" hidden></div><div class="notice" id="rebind-notice" role="status" hidden>旧电脑绑定已失效，已准备重新绑定。连接成功后，请在手机登录你要绑定的账号，重新扫码并在这台电脑上确认。</div>
+<div id="update-pending" class="notice" hidden><span role="status"></span><button type="button">查看切换步骤</button></div>
 <section data-panel="1" data-title="选择连接方式" aria-labelledby="page-title">
 <div class="modes">
 <button class="mode" id="cloud" data-mode="cloud">
@@ -418,6 +423,7 @@ function step(n){
   if(active===3 && n!==3)clearPairing();
   if(n===2||n===3)$(n===2?'#installation':'.pair-layout').before($('#shared-desktop'));
   toggleTools(false);active=n;
+  renderPendingUpdate();
   document.querySelectorAll('[data-panel]').forEach(panel=>{
     panel.hidden=panel.dataset.panel!==String(n);
     if(!panel.hidden)$('#page-title').textContent=panel.dataset.title;
@@ -743,7 +749,12 @@ $('#diagnostic-back').onclick=returnToConnection;
 refresh();setInterval(refresh,2500);
 
 let updateState={},updatePolling=false;
-function renderUpdate(value){updateState=value;const dialog=$('#update-prompt');if(value.prompt&&active!=='updates'){ $('#update-prompt-title').textContent='发现新版本 '+value.release.version;
+function renderPendingUpdate(){
+  const pending=$('#update-pending');
+  pending.hidden=active==='updates'||updateState.download!=='ready';
+  if(!pending.hidden)pending.querySelector('span').textContent=`已下载 ${updateState.release.version}，仍在运行 ${updateState.currentVersion}。`;
+}
+function renderUpdate(value){updateState=value;renderPendingUpdate();const dialog=$('#update-prompt');if(value.prompt&&active!=='updates'){ $('#update-prompt-title').textContent='发现新版本 '+value.release.version;
 $('#update-prompt-notes').textContent=value.release.notes||'此版本未提供更新说明。';if(!dialog.open)dialog.showModal()}else if(dialog.open)dialog.close();
 $('#update-current').textContent=value.currentVersion||state.version||'—';
 $('#update-latest').textContent=value.release?.version||'尚未检测';const working=value.status==='checking'||value.download==='downloading';
@@ -753,9 +764,10 @@ $('#update-release').hidden=!value.release;
 $('#update-notes').textContent=value.release?.notes||'此版本未提供更新说明。';
 $('#update-error').hidden=!value.error;
 $('#update-error').textContent=value.error||'';
-$('#update-status').textContent=value.status==='checking'?'正在检测更新…':value.status==='available'?'发现新版本 '+value.release.version:value.status==='current'?(value.ahead?'当前版本高于已发布版本。':'当前已是最新版本。'):value.status==='error'?'检测未完成，可重新尝试。':'';
-$('#update-status').hidden=!$('#update-status').textContent;
 const ready=value.download==='ready';
+$('#update-status').textContent=ready?`${value.release.version} 已下载并通过校验，尚未启用。当前仍在运行 ${value.currentVersion}。`:
+  value.status==='checking'?'正在检测更新…':value.status==='available'?'发现新版本 '+value.release.version:value.status==='current'?(value.ahead?'当前版本高于已发布版本。':'当前已是最新版本。'):value.status==='error'?'检测未完成，可重新尝试。':'';
+$('#update-status').hidden=!$('#update-status').textContent;
 $('#update-check').className=ready||value.status==='available'?'secondary':'primary';
 $('#update-download').className='primary';
 $('#update-path-wrap').hidden=!ready||!value.downloadPath;
@@ -768,10 +780,19 @@ $('#update-progress-wrap').hidden=value.download!=='downloading';const percent=v
 $('#update-progress').value=percent;
 $('#update-progress-label').textContent='正在下载 '+percent+'%';
 $('#update-install-hint').hidden=!ready;
-$('#update-install-hint').textContent=value.platform==='macos'?'安装包已下载并通过校验。打开下载位置，解压 ZIP；退出当前连接器后，将新版 App 放到应用程序中，再打开新版。':'安装包已下载并通过校验。打开下载位置，退出当前连接器后，双击新版 EXE。原账号和配对信息会保留。'}
+if(ready){
+  const mac=value.platform==='macos';
+  $('#update-install-hint').textContent=[
+    mac?'1. 打开下载位置，解压 ZIP。':'1. 打开下载位置，找到新版 EXE。',
+    mac?'2. 按 ⌘Q 退出本连接器，再打开解压后的新版 App。':'2. 退出本连接器，再双击新版 EXE。',
+    `3. 在“关于与更新”确认“当前版本”为 ${value.release.version}。`,
+    '无需退出 Codex。切换期间手机会短暂断开，重连后请先核对原对话，避免重复发送。'
+  ].join('\n');
+}}
 async function updateCall(path,body){try{renderUpdate(await api(path,body))}catch(e){$('#update-error').hidden=false;
 $('#update-error').textContent=e.message}}
 $('#updates-nav').onclick=async()=>{step('updates');await updateCall('/api/updates')};
+$('#update-pending button').onclick=$('#updates-nav').onclick;
 $('#update-check').onclick=()=>updateCall('/api/updates/check',{});
 $('#update-download').onclick=()=>updateCall('/api/updates/download',{});
 $('#update-open').onclick=()=>updateCall('/api/updates/open',{});

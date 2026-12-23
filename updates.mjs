@@ -1,7 +1,7 @@
 import https from 'node:https';
 import tls from 'node:tls';
 import { createHash, createPublicKey, verify, X509Certificate } from 'node:crypto';
-import { readFileSync, existsSync, mkdirSync, createWriteStream, renameSync, rmSync, openSync, readSync, closeSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, createReadStream, createWriteStream, renameSync, rmSync, openSync, readSync, closeSync, lstatSync, writeFileSync } from 'node:fs';
 import { resolve, win32 } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -72,6 +72,23 @@ export function updateRequest(url, config, { signal, timeout = 15000 } = {}) {
     req.on('error', reject);
   });
 }
+// A downloaded package is not the running release. Re-discover it only after a
+// fresh signed manifest check, without blocking the active chat on file I/O.
+async function verifiedDownload(file, asset, signal) {
+  try {
+    const info = lstatSync(file);
+    if (!info.isFile() || info.size !== asset.size) return false;
+    const hash = createHash('sha256');
+    let bytes = 0;
+    for await (const chunk of createReadStream(file, { signal })) {
+      bytes += chunk.length;
+      if (bytes > asset.size) return false;
+      hash.update(chunk);
+    }
+    return bytes === asset.size && hash.digest('hex') === asset.sha256;
+  } catch { return false; }
+}
+
 export class UpdateManager {
   constructor({ config, directory, platform = process.platform, version = PRODUCT_VERSION, build = BUILD_NUMBER, reveal = revealUpdate, now = Date.now } = {}) {
     Object.assign(this, { config, directory, platform:updatePlatform(platform), version, build, reveal, now });
@@ -115,9 +132,14 @@ export class UpdateManager {
       if (!asset) throw Error('这个版本暂无适合当前系统的安装包，请稍后重试。');
       const comparison = compareVersions(release.version, this.version);
       if (comparison > 0 && release.build <= this.build) throw Error('更新安装包的构建号无效，请联系维护者。');
+      const file = resolve(this.directory, release.version, asset.name);
+      const downloaded = comparison > 0 && await verifiedDownload(file, asset, this.controller.signal);
       this.value = { ...this.value, status:comparison > 0 ? 'available':'current', release, asset, ahead:comparison < 0 };
+      if (downloaded) {
+        this.file = file; this.value.download = 'ready'; this.value.received = asset.size;
+      }
       this.automaticInterval=6*60*60*1000;
-      this.value.prompt=automatic&&comparison>0&&this.handledVersion!==release.version&&(this.preferences.version!==release.version||this.now()>=this.preferences.until);
+      this.value.prompt=!downloaded&&automatic&&comparison>0&&this.handledVersion!==release.version&&(this.preferences.version!==release.version||this.now()>=this.preferences.until);
     } catch (error) { this.value.status = 'error'; this.value.error = updateError(error); }
     finally { clearTimeout(timeout); this.controller = null; }
     return this.state();
@@ -154,10 +176,12 @@ export class UpdateManager {
     if (this.value.download !== 'ready') throw Error('请先完成下载。');
     try {
       if (!this.file || !existsSync(this.file)) throw Error('安装包已移除，请重新下载。');
+      const info = lstatSync(this.file);
+      if (!info.isFile() || info.size !== this.value.asset.size) throw Error('安装包已改变，请重新下载。');
       const hash = createHash('sha256'), buffer = Buffer.alloc(64 * 1024), descriptor = openSync(this.file,'r');
       try { let count; while ((count=readSync(descriptor,buffer,0,buffer.length,null))>0) hash.update(buffer.subarray(0,count)); }
       finally { closeSync(descriptor); }
-      if (statSync(this.file).size !== this.value.asset.size || hash.digest('hex') !== this.value.asset.sha256) throw Error('安装包已改变，请重新下载。');
+      if (hash.digest('hex') !== this.value.asset.sha256) throw Error('安装包已改变，请重新下载。');
     } catch (error) {
       this.file = null; this.value.download = 'error';
       this.value.error = /安装包/.test(error.message) ? error.message : '无法读取安装包，请重新下载。';

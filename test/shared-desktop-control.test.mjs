@@ -336,13 +336,25 @@ function privateWindows(t, check = async () => true) {
   return f;
 }
 
+test('a thread snapshot distinguishes a live writer from read-only input on the same connection',async t=>{
+  const {adapter,backend}=fixture(t);
+  const read=()=>adapter.readThread({threadId:'desktop-chat',refreshLive:true});
+  assert.equal((await read()).sendAccess,'direct');
+  backend.thread.canAcceptDirectInput=false;
+  assert.equal((await read()).sendAccess,'read-only');
+  backend.thread.canAcceptDirectInput=true;
+  assert.equal((await read()).sendAccess,'direct');
+  assert(!backend.calls.some(c=>c.method.startsWith('turn/') || c.method==='thread/queue/add'));
+});
+
 test('Windows history-only send reaches the private writer once, for idle and running original chats', async t => {
   for (const busy of [false, true]) {
     let probes = 0;
     const { adapter, backend, main, args, queue, writes } = privateWindows(t, async () => { probes++; return true; });
     if (busy) backend.thread.turns.push({ id: 'original', status: 'inProgress', items: [] });
     const read = () => adapter.readThread({ threadId: args.threadId, refreshLive: true });
-    assert.equal((await read()).live, false);
+    const before=await read();
+    assert.equal(before.live, false);assert.equal(before.sendAccess,'verify');
     assert.equal(probes, 0, 'history reads must not poll the process list');
     const result = await adapter.call('message.send', args);
     assert.equal(result.queued, true); assert.equal(probes, 1);

@@ -210,7 +210,10 @@ class ThreadStatusTest {
         until { !model.loadingThread && model.snapshot != null }
         fun openDeleteMenu() {
             compose.onNodeWithContentDescription("对话更多操作").performClick()
-            compose.onNodeWithText("删除对话").performScrollTo().assertIsDisplayed().assertIsEnabled()
+            // Delete is pinned below the scrolling actions, not an item in them.
+            compose.onNodeWithText("删除对话").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithText("连接诊断").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("删除对话").assertIsDisplayed().assertIsEnabled()
         }
         openDeleteMenu()
         compose.onNodeWithText("删除对话").performClick()
@@ -364,6 +367,69 @@ class ThreadStatusTest {
         Assert.assertNull(model.pendingOperation)
     }
 
+    @Test fun connectorReminderFollowsTheActiveHandshakeAndDoesNotInterruptChat(){
+        peer.connectorVersion="0.9.29.1";peer.connectorBuild=89
+        start();show()
+        compose.onNodeWithTag("connector-update-notice").assertIsDisplayed().performClick()
+        compose.onNodeWithText("电脑连接器 0.9.29.1（89）",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("无需退出 Codex",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("知道了").performClick()
+        peer.connectorVersion=BuildConfig.VERSION_NAME;peer.connectorBuild=BuildConfig.VERSION_CODE
+        compose.runOnUiThread{model.reconnectNow()}
+        until{model.connected&&model.connectorRelease?.version==BuildConfig.VERSION_NAME}
+        compose.onNodeWithTag("connector-update-notice").assertDoesNotExist()
+        peer.connectorVersion=null;peer.connectorBuild=null
+        compose.runOnUiThread{model.reconnectNow()}
+        until{model.connected&&model.connectorRelease?.display=="未报告版本"}
+        compose.onNodeWithText("电脑未报告版本，请检查连接器更新").assertIsDisplayed()
+        Assert.assertTrue(peer.messages.isEmpty())
+    }
+
+    @Test fun readOnlyIsNotOfflineAndRefreshNeverAutoSendsADraft(){
+        val original=peer.extra
+        val access=AtomicReference("read-only")
+        peer.extra={action,args->if(action=="thread.read")data("idle","idle").put("live",true).put("sendAccess",access.get()) else original?.invoke(action,args)}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.chatSendAccess==ChatSendAccess.READ_ONLY}
+        compose.setContent{PocketTheme("dark"){ChatScreen(model)}}
+        compose.onNodeWithContentDescription("聊天输入框").performTextInput("手机草稿")
+        compose.onNodeWithContentDescription("发送").assertIsNotEnabled()
+        compose.onNodeWithTag("chat-send-access").assertTextContains("暂不可发送",substring=true)
+        Assert.assertTrue(model.connected)
+        compose.runOnUiThread{model.send(model.draft)}
+        Assert.assertTrue(peer.messages.isEmpty());Assert.assertEquals("手机草稿",model.draft)
+        access.set("direct")
+        compose.onNodeWithText("刷新对话").performClick()
+        until{model.chatSendAccess==ChatSendAccess.DIRECT}
+        compose.onNodeWithText(" · 可发送").assertIsDisplayed()
+        Assert.assertNull(model.error)
+        Assert.assertTrue(peer.messages.isEmpty());Assert.assertEquals("手机草稿",model.draft)
+        compose.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
+        until{peer.messages.size==1&&!model.busy&&model.pendingOperation==null}
+        Assert.assertEquals("手机草稿",peer.messages.single().getString("text"))
+    }
+
+    @Test fun unchangedLiveSnapshotAfterRefusalDoesNotAnnounceRecoveryOrResend(){
+        val original=peer.extra
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        peer.requestErrorCode="DESKTOP_OWNER_UNAVAILABLE"
+        peer.requestError={action,_->if(action=="message.send")"原对话暂不可写" else null}
+        peer.extra={action,args->if(action=="thread.read")data("idle","idle",reads.incrementAndGet()).put("live",true).put("sendAccess","direct") else original?.invoke(action,args)}
+        start();compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.chatSendAccess==ChatSendAccess.DIRECT}
+        compose.setContent{PocketTheme("light"){ChatScreen(model)}}
+        compose.onNodeWithContentDescription("聊天输入框").performTextInput("只发一次")
+        compose.onNodeWithContentDescription("发送").performClick()
+        until{model.snapshot?.optInt("revision")==2 && model.pendingOperation==null}
+        compose.onNodeWithText(" · 可发送").assertDoesNotExist()
+        compose.onNodeWithText("检查版本").performClick()
+        compose.onNodeWithText("未报告版本",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("知道了").performClick()
+        Assert.assertEquals(ChatSendAccess.REFUSED,model.chatSendAccess)
+        Assert.assertEquals("原对话暂不可写",model.error)
+        Assert.assertEquals("只发一次",model.draft);Assert.assertEquals(1,peer.messages.size)
+    }
+
     @Test fun idleHistoryDoesNotPromiseSendingBeforeTheDesktopIsAttached(){
         val original=peer.extra
         val live=java.util.concurrent.atomic.AtomicBoolean(false)
@@ -379,12 +445,14 @@ class ThreadStatusTest {
         until{model.snapshot?.optBoolean("live")==false&&!model.loadingThread}
         compose.setContent{PocketTheme("light"){ChatScreen(model)}}
         compose.onNodeWithText(" · 定时更新").assertIsDisplayed()
+        compose.onNodeWithTag("chat-send-access").assertTextContains("发送时由电脑确认",substring=true)
         compose.onNodeWithText("这条对话暂未更新").assertDoesNotExist()
         compose.onNodeWithContentDescription("聊天输入框").performTextInput(text)
         compose.onNodeWithContentDescription("发送").performClick()
         until{peer.messages.size==1&&model.pendingOperation==null&&model.draft==text}
         compose.onNodeWithText(" · 可继续").assertDoesNotExist()
         Assert.assertTrue(model.error.orEmpty().contains("跨端同步"))
+        compose.onNodeWithTag("chat-send-access").assertTextContains("上次未发送",substring=true)
         Assert.assertEquals(text,SecureStore(context,filename).load().getJSONObject("drafts").getString("5:local:idle"))
         live.set(true);compose.runOnUiThread{model.refreshSelectedSnapshot(force=true)}
         until(10000){model.chatSyncIssue==null&&model.snapshot?.optBoolean("live")==true}
@@ -812,19 +880,26 @@ class ThreadStatusTest {
     }
 
     @Test fun statusCachesAndSocketEventsNeverLeakAcrossComputers() {
+        peer.connectorVersion=BuildConfig.VERSION_NAME;peer.connectorBuild=BuildConfig.VERSION_CODE
         other = ConnectionRecoveryTest.Peer("thread-status-other-abcdefghijklmnop").also { next ->
             next.extra = { action, _ -> if (action == "threads.list") JSONObject().put("threads", JSONArray().put(thread("run", "另一台电脑的任务", "idle", "pocket"))) else null }
         }
         start(); push("run", "active", 50)
         until { activity("run") == ThreadActivity.RUNNING }
-        compose.runOnUiThread { Assert.assertTrue(model.switchComputer(other!!.profile.getString("hostId"))) }
+        Assert.assertEquals(BuildConfig.VERSION_NAME,model.connectorRelease?.version)
+        compose.runOnUiThread {
+            Assert.assertTrue(model.switchComputer(other!!.profile.getString("hostId")))
+            Assert.assertNull(model.connectorRelease)
+        }
         until { model.connected && model.threads.size == 1 && model.threads.first().optString("title") == "另一台电脑的任务" }
+        Assert.assertEquals("未报告版本",model.connectorRelease?.display)
         peer.snapshot(data("run", "active", 51))
         Thread.sleep(200); compose.waitForIdle()
         Assert.assertEquals(ThreadActivity.IDLE, activity("run"))
         compose.runOnUiThread { model.switchComputer(peer.profile.getString("hostId")) }
         until { model.connected && model.threads.size == 5 }
         Assert.assertEquals(ThreadActivity.RUNNING, activity("run"))
+        Assert.assertEquals(BuildConfig.VERSION_NAME,model.connectorRelease?.version)
         Assert.assertNull(model.error)
     }
 

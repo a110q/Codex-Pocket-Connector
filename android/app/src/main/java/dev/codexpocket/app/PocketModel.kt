@@ -42,6 +42,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var pendingScannedPair=saved.optString("pendingScan").takeIf{it.isNotBlank()&&it!="null"}
     var status by mutableStateOf(if (profile == null) "尚未连接电脑" else "等待连接"); private set
     var connected by mutableStateOf(false); private set
+    internal var connectorRelease by mutableStateOf<ConnectorRelease?>(null); private set
     var connectionState by mutableStateOf<ConnectionState?>(null); private set
     var runtimeAvailability by mutableStateOf("pending"); private set
     val runtimeStatusAvailable get() = connected && runtimeAvailability == "available"
@@ -60,6 +61,22 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     var selected by mutableStateOf<JSONObject?>(null); private set
     private var listVerified by mutableStateOf(false)
     private var snapshotFresh by mutableStateOf(false)
+    // Legacy live snapshots can confirm a transition out of history, not a
+    // standing guarantee that the next send will be accepted.
+    private fun JSONObject.hasWriterSignal():Boolean = if(has("sendAccess"))
+        optString("sendAccess")=="direct" && optBoolean("live",true) else optBoolean("live")
+    internal val chatSendAccess:ChatSendAccess get() {
+        val thread=selected ?: return ChatSendAccess.VERIFY
+        val data=snapshot
+        val key=threadIdentity(thread)
+        if(thread.optBoolean("archived") || thread.optString("managementStatus")=="pending")return ChatSendAccess.READ_ONLY
+        if(!connected || !snapshotFresh || data?.optJSONObject("thread")?.let(::threadIdentity)!=key)return ChatSendAccess.VERIFY
+        if(data.optString("sendAccess")=="read-only")return ChatSendAccess.READ_ONLY
+        if(ownerRefusal?.first==key)return ChatSendAccess.REFUSED
+        if(loadingThread || loadingHistory || chatSyncIssue!=null || data.optJSONObject("history")?.optBoolean("hasLater")==true ||
+            !data.has("sendAccess") || !data.hasWriterSignal())return ChatSendAccess.VERIFY
+        return ChatSendAccess.DIRECT
+    }
     private var progressByThread by mutableStateOf(emptyMap<String,Pair<String,String>>())
     internal fun progressFor(thread:JSONObject):String? = progressByThread[threadIdentity(thread)]
         ?.takeIf { it.first == thread.turnIdOrNull("activeTurnId") && threadActivity(thread)==ThreadActivity.RUNNING }?.second
@@ -82,7 +99,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val data=snapshot?:return emptyList()
         val thread=data.optJSONObject("thread")?:return emptyList()
         val modes=data.optJSONArray("sendModes")?:return emptyList()
-        if(!connected || !snapshotFresh || !data.optBoolean("live") || chatSyncIssue!=null || loadingThread || loadingHistory ||
+        if(!connected || !snapshotFresh || chatSendAccess==ChatSendAccess.READ_ONLY || !data.optBoolean("live") || chatSyncIssue!=null || loadingThread || loadingHistory ||
             data.optJSONObject("history")?.optBoolean("hasLater")==true || selected?.let(::threadIdentity)!=threadIdentity(thread) ||
             thread.turnIdOrNull("activeTurnId")==null || threadActivity(thread,data.optJSONArray("requests"))!=ThreadActivity.RUNNING)return emptyList()
         return SubmissionMode.entries.filter { mode -> (!queueDisabled || mode!=SubmissionMode.QUEUE) && (0 until modes.length()).any { modes.optString(it)==mode.wire } }
@@ -212,6 +229,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 if(action!="thread.create"){
                     val host=args.optString("hostId","local")
                     check(selected?.optString("id")==key && selected?.optString("hostId","local")==host){"已切换对话，草稿未发送。"}
+                    check(chatSendAccess!=ChatSendAccess.READ_ONLY){ChatSendAccess.READ_ONLY.label}
                     if(action=="message.submit")check(submissionModes().any{it.wire==args.optString("mode")} &&
                         snapshot?.optJSONObject("thread")?.turnIdOrNull("activeTurnId")==args.optString("expectedTurnId")){"任务已变化，草稿未发送。"}
                     if(drafts.text(host,key)==args.optString("text"))drafts=drafts.withDraft(host,key,"")
@@ -317,7 +335,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     val continuationAccepted get() = stoppedTurnId(snapshot)?.let { id ->
         selected?.let { continuedTurns[threadIdentity(it)] } == id
     } == true
-    private var ownerRefusal:Pair<String,String>?=null
+    private var ownerRefusal by mutableStateOf<Pair<String,String>?>(null)
     private var chatSyncRequest:Any?=null
     private var liveChatUpdates=0L
     private var lastChatSnapshotAt=0L
@@ -363,7 +381,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun stop() {
         closePreview();resetHistoryRequest()
         chatSearch.cancel()
-        connectionState=null
+        connectionState=null;connectorRelease=null
         foreground = false; resetChatSync(); reconnect?.let(handler::removeCallbacks); reconnect = null
         cacheWrite?.let(handler::removeCallbacks);cacheWrite=null
         receiptPolling?.cancel();receiptPolling=null
@@ -373,6 +391,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     private fun connect() {
         val p = profile ?: return
+        connectorRelease=null;snapshotFresh=false
         connectionState=ConnectionState.CONNECTING;status=ConnectionState.CONNECTING.label;connected=false
         reconnect?.let(handler::removeCallbacks);reconnect=null
         resetSummaryConnection()
@@ -382,6 +401,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             if (connection !== candidate || !foreground) return@post
             connectionState=state;status = state.label; connected = state.ready
             if(!connected){
+                connectorRelease=null
                 snapshotFresh=false;receiptPolling?.cancel();receiptPolling=null
                 if(pendingOperation!=null){busy=false;pendingStatus="连接恢复后会继续确认操作结果。"}
             }
@@ -392,7 +412,22 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         } }, { event -> handler.post {
             if (connection !== candidate || !foreground) return@post
             when (event.optString("type")) {
-                "hello" -> { resetSummaryConnection();resetHistoryRequest();supportsConversationSearch=event.optJSONObject("capabilities")?.optBoolean("thread.search")==true;event.optJSONObject("threadStatuses")?.let(::applyRuntimeStatuses);supportsFileLinks=event.optJSONObject("capabilities")?.optBoolean("file.resolve")==true;supportsHtmlPreview=event.optJSONObject("capabilities")?.optBoolean("preview.file.open")==true;if(event.has("capabilities")){supportsFiles=event.optJSONObject("capabilities")?.optBoolean("file.upload")==true;supportsReceipts=event.optJSONObject("capabilities")?.optBoolean("command.status")==true};previewRevision++; error = event.optString("error").takeIf { it.isNotBlank() }; if(connected){refresh(); selected?.let { openThread(it) };watchPendingReceipt(0)} }
+                "hello" -> {
+                    resetSummaryConnection();resetHistoryRequest()
+                    val capabilities=event.optJSONObject("capabilities")
+                    connectorRelease=ConnectorRelease.from(event.opt("connectorVersion") as? String,
+                        event.opt("connectorBuild") as? Int,BuildConfig.VERSION_NAME)
+                    supportsConversationSearch=capabilities?.optBoolean("thread.search")==true
+                    event.optJSONObject("threadStatuses")?.let(::applyRuntimeStatuses)
+                    supportsFileLinks=capabilities?.optBoolean("file.resolve")==true
+                    supportsHtmlPreview=capabilities?.optBoolean("preview.file.open")==true
+                    if(event.has("capabilities")){
+                        supportsFiles=capabilities?.optBoolean("file.upload")==true
+                        supportsReceipts=capabilities?.optBoolean("command.status")==true
+                    }
+                    previewRevision++; error = event.optString("error").takeIf { it.isNotBlank() }
+                    if(connected){refresh(); selected?.let { openThread(it) };watchPendingReceipt(0)}
+                }
                 "event" -> {
                     val change = event.optJSONObject("event") ?: return@post
                     if(change.optString("type")=="threads.status")applyRuntimeStatuses(change)
@@ -493,6 +528,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             persist();cacheWrite?.let(handler::removeCallbacks);cacheWrite=null;pairingJob?.cancel();pairingJob=null;reconnect?.let(handler::removeCallbacks);reconnect=null;connection?.close(); connection = null; connected = false;scope.cancel();pairingRequest=null;taskPolling=null;scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
             closePreview(); closeMessage(); threadBackStack.clear(); threads = emptyList(); projects = emptyList(); models = emptyList(); snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); drafts = DraftBook(); outgoing=emptyMap()
             computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;receiptPolling?.cancel();receiptPolling=null
+            connectorRelease=null;snapshotFresh=false
             profile = next;messageImages=MessageImageLoader(context,next.getString("hostId")); pairing = true; error = null; persist()
             sendReceipt=null;progressByThread=emptyMap();listVerified=false;ownerRefusal=null
             TaskMonitorService.releaseUi(context,this)
@@ -842,7 +878,11 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             lastChatSnapshotAt=android.os.SystemClock.elapsedRealtime()
             val live=accepted.optBoolean("live",true)
             val refusal=ownerRefusal
-            if(refusal!=null && accepted.optBoolean("live") && !replaceWindow && !stale && pendingOperation==null &&
+            if(snapshotFresh && error==ChatSendAccess.READ_ONLY.label && accepted.optString("sendAccess")=="direct" && live)
+                error=null
+            // The automatic reread after a refusal can return the exact same
+            // live state. This is not evidence that input has recovered.
+            if(refusal!=null && current?.hasWriterSignal()==false && accepted.hasWriterSignal() && snapshotFresh && pendingOperation==null &&
                 accepted.optJSONObject("thread")?.let(::threadIdentity)==refusal.first){
                 if(error==refusal.second && selected?.let(::threadIdentity)==refusal.first){
                     error=null
@@ -1142,6 +1182,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun send(text: String, model: String? = null) = sendDraft(text,model,null,null)
     internal fun sendDraft(text:String,model:String?,mode:SubmissionMode?,expectedTurnId:String?) {
         val thread = selected ?: return
+        if(chatSendAccess==ChatSendAccess.READ_ONLY){error=ChatSendAccess.READ_ONLY.label;return}
         if(queueDisabled && mode==null && threadActivity(snapshot?.optJSONObject("thread")?:thread).inFlight){
             error="本对话已关闭手机排队。请等待当前任务结束，或开启排队后再发送。";return
         }
@@ -1168,7 +1209,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     private fun canContinue(thread:JSONObject,turnId:String):Boolean {
         val current=snapshot?:return false
-        return foreground && connected && !busy && !checkingContinuation && !loadingThread && !loadingHistory &&
+        return foreground && connected && chatSendAccess!=ChatSendAccess.READ_ONLY && !busy && !checkingContinuation && !loadingThread && !loadingHistory &&
             pendingOperation==null && chatSyncIssue==null && !continuationAccepted && !thread.optBoolean("archived") &&
             thread.optString("managementStatus")!="pending" && current.optJSONObject("thread")?.let(::threadIdentity)==threadIdentity(thread) &&
             current.optBoolean("live",true) && !current.optBoolean("queueUnavailable") && stoppedTurnId(current)==turnId &&

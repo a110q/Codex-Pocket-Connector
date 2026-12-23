@@ -52,6 +52,27 @@ test('downloads enforce size/hash and refuse redirects, remove partial files, re
   u.download();await u.job;assert.equal(u.state().download,'ready');u.open();assert.equal(u.state().error,'');
 });
 
+test('an older running connector rediscovers only the signed matching download; a new app never asks to switch back',async t=>{
+  const f=await updateFixture();t.after(()=>f.close());
+  for(const platform of ['darwin','win32']){
+    const options={config:f.config,directory:resolve(f.directory,platform),platform,version:'0.9.9.3',build:35};
+    const first=new UpdateManager(options);await first.check();first.download();await first.job;
+    const file=first.state().downloadPath;await first.close();
+    const old=new UpdateManager(options);t.after(()=>old.close());
+    const restored=await old.checkAutomatically();
+    assert.equal(restored.currentVersion,options.version);assert.equal(restored.download,'ready');
+    assert.equal(restored.downloadPath,file);assert.equal(restored.prompt,false);
+    assert.equal(restored.status,'available');assert.equal(restored.received,f.package.length);
+    const updated=new UpdateManager({...options,version:f.version,build:f.build});t.after(()=>updated.close());
+    const current=await updated.checkAutomatically();assert.equal(current.status,'current');assert.equal(current.downloadPath,null);
+    f.mode='tampered';assert.equal((await old.check()).status,'error');assert.equal(old.state().downloadPath,null);f.mode='normal';
+    writeFileSync(file,Buffer.alloc(f.package.length));
+    const changed=await old.check();assert.equal(changed.download,'idle');assert.equal(changed.downloadPath,null);
+    assert.throws(()=>old.open(),/先完成下载/);
+  }
+  assert.equal(f.requests.filter(req=>req.url.startsWith('/packages/')).length,2);
+});
+
 test('opening a folder failure preserves the verified download and exposes its path for manual opening',async t=>{
   const f=await updateFixture();t.after(()=>f.close());let fail=true;
   const u=new UpdateManager({config:f.config,directory:resolve(f.directory,'reveal-failure'),platform:'win32',version:'0.9.9.3',build:35,reveal:()=>{if(fail)throw Error('无法自动打开安装包位置。请按下载路径手动打开。')}});t.after(()=>u.close());
