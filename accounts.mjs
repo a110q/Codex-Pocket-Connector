@@ -2,6 +2,7 @@ import { randomUUID, randomBytes, scrypt as derive, timingSafeEqual } from 'node
 import { promisify } from 'node:util';
 import { defaultContacts, validateContacts } from './contacts.mjs';
 import { checkSecret, digest, equalHash, secret } from './protocol.mjs';
+import { PhoneRecovery } from './phone-recovery.mjs';
 
 const scrypt = promisify(derive);
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -70,6 +71,7 @@ export class Accounts {
       if (!db.prepare('PRAGMA table_info(accounts)').all().some(column => column.name === 'max_hosts')) db.exec('ALTER TABLE accounts ADD COLUMN max_hosts INTEGER NOT NULL DEFAULT 5');
       db.exec('CREATE INDEX IF NOT EXISTS account_hosts_user ON account_hosts(user_id); COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
+    this.recovery = new PhoneRecovery(this);
   }
   row(id) { return this.db.prepare('SELECT * FROM accounts WHERE id=?').get(id); }
   state(row) { return !row ? 'revoked' : row.status === 'active' && row.expires_at != null && row.expires_at <= this.clock() ? 'expired' : row.status; }
@@ -188,16 +190,27 @@ export class Accounts {
       this.loginLimit(req, 'register');
       return { user: await this.create(body) };
     }
-    if (path === '/api/account/login') {
+    if (path === '/api/account/phone-recovery/cancel') return this.recovery.cancel(body);
+    if (path === '/api/account/login' || path === '/api/account/phone-recovery/request') {
       const name = username(body.username); this.loginLimit(req, name);
-      const pass = password(body.password), user = this.db.prepare('SELECT * FROM accounts WHERE username=?').get(name);
+      const pass = password(body.password), original = this.db.prepare('SELECT * FROM accounts WHERE username=?').get(name);
       const dummy = 'scrypt1$00000000000000000000000000000000$' + '0'.repeat(64);
-      if (!await this.hash(pass, user?.password_hash ?? dummy) || !user || !this.row(user.id)) throw fail(401, '账号或密码不正确');
+      const valid = await this.hash(pass, original?.password_hash ?? dummy);
+      const user = original && this.row(original.id);
+      if (!valid || !user || original.password_hash !== user.password_hash) throw fail(401, '账号或密码不正确');
       if (!['android', 'desktop'].includes(body.client) || !checkSecret(body.deviceId)) throw fail(400, '设备信息无效');
       const deviceHash = digest(body.deviceId);
+      const recovering = path === '/api/account/phone-recovery/request';
+      if (recovering && (body.client !== 'android' || this.state(user) !== 'active')) throw fail(403,'只有已批准的账号可在手机申请恢复');
       if (body.client === 'android' && this.state(user) === 'active') {
         const phone = this.db.prepare('SELECT device_hash FROM account_phones WHERE user_id=?').get(user.id);
-        if (phone && !equalHash(phone.device_hash, deviceHash)) throw fail(409, '账号已绑定另一部手机，请联系管理员移除旧设备');
+        if (phone && !equalHash(phone.device_hash, deviceHash)) {
+          if (recovering) return { phoneRecovery:this.recovery.request(user,phone,body) };
+          throw Object.assign(fail(409, '账号已绑定另一部手机，请联系管理员移除旧设备'), {
+            phoneRecovery:this.recovery.options(user,body.deviceId)
+          });
+        }
+        if (recovering) throw fail(409,'手机绑定已变化，请重新登录');
         this.db.prepare('INSERT OR IGNORE INTO account_phones VALUES(?,?,?)').run(user.id, deviceHash, String(body.deviceName ?? 'Android').slice(0,80));
       }
       const token = secret(), expiresAt = this.clock() + 30 * 86400_000;
@@ -227,6 +240,8 @@ export class Accounts {
     if (path === '/api/account/password') {
       const { user, session } = this.session(req); if (!await this.hash(password(body.currentPassword), user.password_hash)) throw fail(401, '原密码不正确');
       const next = await this.hash(password(body.password));
+      if (this.session(req).user.password_hash !== user.password_hash) throw fail(409,'密码已变化，请重新登录');
+      this.recovery.invalidate(user.id);
       this.db.prepare('UPDATE accounts SET password_hash=?,updated_at=? WHERE id=?').run(next, this.clock(), user.id);
       this.db.prepare('UPDATE account_sessions SET revoked_at=? WHERE user_id=? AND token_hash<>?').run(this.clock(), user.id, session.token_hash);
       this.event(user.id, user.id, 'password.changed', 'info', '用户修改了登录密码'); return { ok: true };
@@ -248,7 +263,11 @@ export class Accounts {
       return { ok: true, reported };
     }
     if (!path.startsWith('/api/admin/')) return null;
-    const { user: actor } = this.session(req, { admin: true });
+    const { user: actor, session: adminSession } = this.session(req, { admin: true });
+    if (path === '/api/admin/phone-recovery/decision') {
+      if (adminSession.client !== 'android') throw fail(403,'请在管理员已绑定的手机上审批');
+      return this.recovery.decide(body,{admin:actor});
+    }
     if (path === '/api/admin/contacts') {
       const contacts = { ...validateContacts(body), updatedAt:this.clock() };
       this.db.exec('BEGIN IMMEDIATE');
@@ -339,6 +358,7 @@ export class Accounts {
         this.db.prepare('UPDATE mobile_claim_hosts SET pending_user_id=NULL,pending_session_hash=NULL WHERE pending_user_id=?').run(target.id);
         this.db.prepare('DELETE FROM account_sessions WHERE user_id=?').run(target.id);
         this.db.prepare('DELETE FROM account_phones WHERE user_id=?').run(target.id);
+        this.recovery.invalidate(target.id,true);
         this.db.prepare('DELETE FROM account_security_dedup WHERE user_id=?').run(target.id);
         this.db.prepare("UPDATE account_events SET acknowledged_at=? WHERE user_id=? AND severity='warning' AND acknowledged_at IS NULL").run(this.clock(), target.id);
         this.db.prepare('DELETE FROM accounts WHERE id=?').run(target.id);
@@ -356,6 +376,7 @@ export class Accounts {
       if (!status) throw fail(400, '审批操作无效');
       const note = body.note == null || body.note === '' ? '' : text(body.note, 500, '说明');
       const expires = status === 'active' ? this.clock()+this.days(body.days) : target.expires_at;
+      if (status !== 'active' || this.state(target) !== 'active') this.recovery.invalidate(target.id);
       this.db.prepare('UPDATE accounts SET status=?,expires_at=?,rejection_reason=?,updated_at=? WHERE id=?').run(status, expires, note, this.clock(), target.id);
       this.event(target.id, actor.id, 'account.'+body.action, 'info', ({approve:'管理员批准了申请',reject:'管理员拒绝了申请',disable:'管理员停用了账号',enable:'管理员恢复了账号'})[body.action], { days: status === 'active' ? (body.days ?? 30) : null, note });
       this.changed(target.id); return { user: this.public(this.row(target.id)) };
@@ -372,9 +393,11 @@ export class Accounts {
       this.changed(target.id, body.device === 'computer' ? hostIds : undefined);
       for(const computer of computers)this.db.prepare('UPDATE hosts SET mobile_hash=NULL,mobile_name=NULL,pending_hash=NULL,pending_name=NULL,pair_hash=NULL WHERE id=?').run(computer.host_id);
       if (body.device === 'phone') {
+        this.recovery.invalidate(target.id,true);
         this.db.prepare('DELETE FROM account_phones WHERE user_id=?').run(target.id);
         this.db.prepare("UPDATE account_sessions SET revoked_at=? WHERE user_id=? AND client='android'").run(this.clock(),target.id);
       } else for(const computer of computers) {
+        this.db.prepare('DELETE FROM phone_verified_hosts WHERE host_id=?').run(computer.host_id);
         // Keep ownership as a tombstone so old desktop credentials never regain legacy access.
         this.db.prepare('UPDATE hosts SET desktop_hash=? WHERE id=?').run(digest(secret()), computer.host_id);
         this.db.prepare('UPDATE account_hosts SET user_id=? WHERE host_id=?').run('revoked:'+target.id+':'+randomUUID(), computer.host_id);
@@ -383,13 +406,17 @@ export class Accounts {
     }
     if (path === '/api/admin/password/reset') {
       const target=this.row(body.userId);if(!target||target.role==='admin')throw fail(403,'不能重置该账号');
-      const encoded=await this.hash(password(body.password));this.db.prepare('UPDATE accounts SET password_hash=?,updated_at=? WHERE id=?').run(encoded,this.clock(),target.id);
+      const encoded=await this.hash(password(body.password));
+      this.session(req,{admin:true});
+      this.recovery.invalidate(target.id);
+      this.db.prepare('UPDATE accounts SET password_hash=?,updated_at=? WHERE id=?').run(encoded,this.clock(),target.id);
       this.db.prepare('UPDATE account_sessions SET revoked_at=? WHERE user_id=?').run(this.clock(),target.id);this.changed(target.id);
       this.event(target.id,actor.id,'password.reset','info','管理员重置了用户密码');return{ok:true};
     }
     if (path === '/api/admin/events') {
       const events = this.db.prepare('SELECT e.*,a.username,a.display_name FROM account_events e LEFT JOIN accounts a ON a.id=e.user_id ORDER BY e.created_at DESC,e.rowid DESC LIMIT 200').all();
-      return { events: events.map(e=>({id:e.id,userId:e.user_id,username:e.username,displayName:e.display_name,type:e.type,severity:e.severity,summary:e.summary,details:JSON.parse(e.details),createdAt:e.created_at,acknowledgedAt:e.acknowledged_at})), pending: this.db.prepare("SELECT count(*) AS n FROM accounts WHERE status='pending'").get().n, alerts: this.db.prepare("SELECT count(*) AS n FROM account_events WHERE severity='warning' AND acknowledged_at IS NULL").get().n };
+      const phoneRecoveries = adminSession.client === 'android' ? this.recovery.adminRequests() : [];
+      return { phoneRecoveries, events: events.map(e=>({id:e.id,userId:e.user_id,username:e.username,displayName:e.display_name,type:e.type,severity:e.severity,summary:e.summary,details:JSON.parse(e.details),createdAt:e.created_at,acknowledgedAt:e.acknowledged_at})), pending: this.db.prepare("SELECT count(*) AS n FROM accounts WHERE status='pending'").get().n, alerts: this.db.prepare("SELECT count(*) AS n FROM account_events WHERE severity='warning' AND acknowledged_at IS NULL").get().n };
     }
     if (path === '/api/admin/events/ack') {
       if(typeof body.id!=='string')throw fail(400,'记录 ID 无效');this.db.prepare('UPDATE account_events SET acknowledged_at=? WHERE id=? AND acknowledged_at IS NULL').run(this.clock(),body.id);return{ok:true};

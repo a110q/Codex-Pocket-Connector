@@ -41,6 +41,21 @@ export class Enrollment {
       throw error;
     }
   }
+  async reviewPhoneRecovery({ id, accept, code }) {
+    if(this.pairingOnly || !existsSync(this.paths.config))throw new Error('请使用原手机验证过的公网电脑');
+    if(typeof id!=='string'||!id||typeof accept!=='boolean')throw new Error('请刷新恢复申请');
+    if(accept && (typeof code!=='string'||!/^\d{6}$/.test(code)))throw new Error('请输入申请手机上的 6 位核对码');
+    const config=readJson(this.paths.config);
+    try {
+      const result=await this.request(config,'/api/hosts/phone-recovery/decision',{hostId:config.hostId,id,accept,...(accept?{code}:{})});
+      if(result?.ok!==true)throw new Error();
+      return {ok:true};
+    } catch(error) {
+      if(error.statusCode===401)throw new Error('本机身份已失效，请刷新绑定');
+      if(!error.statusCode||error.statusCode>=500)throw new Error('未能确认处理结果，请刷新绑定并在手机上重新登录核实');
+      throw error;
+    }
+  }
   async removeBinding(userId) {
     if(!existsSync(this.paths.config))throw new Error('这台电脑尚未绑定账号');
     if(typeof userId!=='string'||!userId)throw new Error('请选择要解除的账号绑定');

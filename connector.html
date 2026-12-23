@@ -179,6 +179,9 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 .binding-help{margin-top:20px;font-size:13px;overflow-wrap:anywhere}
 #bindings-status{padding:20px 0;color:var(--muted)}
 #binding-dialog-error{margin-top:12px}
+#recovery-phone,#recovery-result{overflow-wrap:anywhere}
+#recovery-result{margin-top:16px;color:var(--green)}
+#recovery-code{font-variant-numeric:tabular-nums;letter-spacing:.18em}
 .path-hint,.subtitle,.mode small{overflow-wrap:anywhere}
 .field input,.field select,.relay-settings textarea,dialog.update-prompt,.notice,.phone-card,.alert,.qr-wrap{border-radius:18px}
 .field input,.field select,.relay-settings textarea{box-shadow:inset 0 2px 3px var(--drop),0 1px var(--rim-low)}
@@ -270,6 +273,9 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <div class="notice" id="lan-notice" hidden>局域网地址已更新，请用手机扫描下方二维码重新连接。</div><div class="card"><div class="pair-layout"><div class="qr-wrap"><img id="qr" alt="手机配对二维码" hidden><div id="qr-empty" class="empty">正在准备二维码…</div><div class="qr-caption" id="qr-caption">配对码仅用于连接这台电脑</div></div><div class="pair-guide"><div class="guide-row"><span>1</span><div><b>打开手机 App</b><p>选择对应连接方式，点击扫码连接。</p></div></div><div class="guide-row"><span>2</span><div><b>在电脑上确认</b><p>扫码后，在这里允许你的手机连接。</p></div></div></div></div><div id="phone-request" class="phone-card" hidden><h2>允许这台手机连接？</h2><p id="phone-name"></p><div class="actions"><button class="primary" id="approve">允许连接</button>
 <button class="secondary" id="reject">拒绝</button></div></div><div id="phone-connected" class="notice" hidden>手机已连接。</div></div><div class="bottom-line"><button id="renew">更新配对二维码</button><span>使用手机时，请保持此软件运行。</span></div></section>
 <section data-panel="bindings" hidden data-title="账号与设备" aria-labelledby="page-title">
+<p id="recovery-result" hidden role="status" tabindex="-1"></p>
+<div class="binding-row" id="recovery-row" hidden><div class="binding-identity"><strong>恢复手机绑定</strong><small id="recovery-phone"></small></div>
+<button class="primary" id="recovery-open">核实并处理</button></div>
 <div class="binding-context"><strong id="bindings-computer">当前电脑</strong><span id="bindings-service"></span></div><div class="binding-heading"><h2>账号绑定</h2><button class="secondary" id="bindings-refresh">刷新绑定</button></div><p id="bindings-status" role="status" aria-live="polite" tabindex="-1">正在读取绑定…</p><p id="bindings-error" class="update-error" role="alert" hidden></p><div id="bindings-list"></div><p class="binding-help" id="bindings-phone" hidden></p><p class="binding-help" id="bindings-help" hidden>解除后，当前电脑的远程连接会断开。账号、其他电脑和本地项目文件会保留。</p><div class="bottom-line"><button id="bindings-back">返回</button><span>绑定信息来自当前中继服务。</span></div></section>
 <section data-panel="diagnostics" hidden data-title="连接诊断" aria-labelledby="page-title">
 <div class="card" id="diagnostic-list"></div><div class="actions"><button class="secondary" id="diagnostic-back">返回</button>
@@ -284,6 +290,14 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <button class="primary" id="update-now">下载更新</button></div></dialog>
 <dialog class="update-prompt" id="binding-prompt" aria-labelledby="binding-prompt-title"><h2 id="binding-prompt-title">解除这台电脑的账号绑定？</h2><p id="binding-prompt-name" class="update-notes"></p><p>将断开这台电脑的远程连接，并作废原配对信息。账号、其他电脑、本地对话和项目文件会保留。再次使用时重新连接并扫码配对。</p><p id="binding-dialog-error" class="update-error" role="alert" hidden></p><div class="actions"><button class="secondary" id="binding-cancel">取消</button>
 <button class="binding-remove" id="binding-confirm">解除绑定</button></div></dialog>
+<dialog class="update-prompt" id="recovery-dialog" aria-labelledby="recovery-title">
+<h2 id="recovery-title">恢复手机绑定？</h2><p id="recovery-detail" class="update-notes"></p>
+<p>只确认你刚刚发起的申请。换绑后旧手机会退出，远程连接将断开，所有电脑需要重新扫码配对。</p>
+<div class="field"><label for="recovery-code">申请手机上的 6 位核对码</label>
+<input id="recovery-code" aria-describedby="recovery-error" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false"></div>
+<p class="update-error" id="recovery-error" role="alert" hidden></p>
+<div class="actions"><button class="secondary" id="recovery-cancel">取消</button><button class="binding-remove" id="recovery-reject">拒绝申请</button>
+<button class="primary" id="recovery-confirm" disabled>确认换绑</button></div></dialog>
 <script>
 /* POCKET_GLASS_OPTICS */
 
@@ -452,6 +466,7 @@ $('#relay-open').setAttribute('aria-expanded',String(open));
   else $('#relay-open').focus();
 }
 function lock(){address.disabled=busy;certificate.disabled=busy;
+for(const button of document.querySelectorAll('#bindings-list button, #recovery-open'))button.disabled=busy;
 $('#connection-export').disabled=busy||exporting;
 $('#diagnostic-export').disabled=busy||exporting;document.querySelector('[data-step="3"]').disabled=!state.connected||busy;
 $('#to-pair').disabled=!state.connected||busy;
@@ -477,6 +492,8 @@ let bindingRequest=0,bindingTarget=null;
 function bindingError(e){return (e instanceof TypeError?'无法连接本机服务，请重新打开电脑连接器':e.message).replace(/[。.!！]+$/u,'')}
 async function loadBindings(){
   const request=++bindingRequest;
+  $('#recovery-row').hidden=true;
+  $('#recovery-result').hidden=true;
   $('#bindings-help').hidden=true;
 $('#bindings-refresh').disabled=true;
 $('#bindings-error').hidden=true;
@@ -489,6 +506,7 @@ $('#bindings-phone').hidden=true;
     $('#bindings-computer').textContent=value.name||state.name||'当前电脑';
 $('#bindings-service').textContent=value.mode==='lan'?'局域网连接':value.service||'';
     const accounts=value.accounts||[];
+    if(value.phoneRecovery)showPhoneRecovery(value.phoneRecovery);
 $('#bindings-help').hidden=!accounts.length;
     $('#bindings-status').hidden=accounts.length>0;
     $('#bindings-status').textContent=value.mode==='lan'?'局域网连接无需账号，通过手机扫码配对。':value.revoked?'这台电脑的旧绑定已失效。重新连接 Codex 后，可绑定新的账号。':!value.registered?'这台电脑尚未注册连接。连接 Codex 后，可用手机扫码绑定账号。':accounts.length?'':'当前没有绑定账号。';
@@ -513,6 +531,53 @@ $('#bindings-phone').textContent='已配对手机：'+value.pairedPhone.name;}
 $('#bindings-error').hidden=false;
 $('#bindings-error').textContent='无法读取绑定：'+bindingError(e)+'。请刷新重试。';}}
   finally{if(request===bindingRequest)$('#bindings-refresh').disabled=busy;}
+}
+const recoveryDialog=$('#recovery-dialog'), recoveryCode=$('#recovery-code');
+let reviewingPhone=null;
+function showPhoneRecovery(item){
+  const info=item.username+' · '+item.deviceName;
+  $('#recovery-row').hidden=false;
+  $('#recovery-phone').textContent=info;
+  $('#recovery-open').onclick=()=>{
+    if(busy)return;
+    reviewingPhone=item.id;
+    $('#recovery-detail').textContent='账号：'+item.username+'\n申请手机：'+item.deviceName+'\n有效至 '+new Date(item.expiresAt).toLocaleString('zh-CN');
+    fieldError(recoveryCode);
+    recoveryCode.value='';$('#recovery-confirm').disabled=true;
+    recoveryDialog.showModal();recoveryCode.focus();
+  };
+}
+recoveryCode.oninput=()=>{
+  recoveryCode.value=recoveryCode.value.replace(/\D/g,'').slice(0,6);
+  $('#recovery-confirm').disabled=busy||recoveryCode.value.length!==6;
+  fieldError(recoveryCode);
+};
+recoveryDialog.oncancel=e=>{if(busy)e.preventDefault()};
+recoveryDialog.onclose=()=>{reviewingPhone=null;recoveryCode.value=''};
+$('#recovery-cancel').onclick=()=>recoveryDialog.close();
+$('#recovery-reject').onclick=()=>reviewPhone(false);
+$('#recovery-confirm').onclick=()=>reviewPhone(true);
+async function reviewPhone(accept){
+  if(busy||!reviewingPhone)return;
+  busy=true;lock();fieldError(recoveryCode);
+  for(const field of recoveryDialog.querySelectorAll('input,button'))field.disabled=true;
+  try{
+    await api('/api/bindings/phone-recovery',{id:reviewingPhone,accept,code:accept?recoveryCode.value:undefined});
+    recoveryDialog.close();await loadBindings();
+    const result=$('#recovery-result');
+    result.textContent=accept?'已恢复绑定。请在申请手机上登录，再到电脑「配对手机 → 更新配对二维码」重新扫码。':'已拒绝申请，原手机绑定不变。';
+    result.hidden=false;result.focus();
+  }catch(e){
+    const message=bindingError(e)+'。';
+    if(accept&&message.includes('核对码不正确'))fieldError(recoveryCode,message);
+    else showError($('#recovery-error'),message);
+  }
+  finally{
+    busy=false;lock();$('#bindings-refresh').disabled=false;
+    for(const field of recoveryDialog.querySelectorAll('input,button'))field.disabled=false;
+    $('#recovery-confirm').disabled=recoveryCode.value.length!==6;
+    if(recoveryDialog.open){recoveryCode.focus();recoveryCode.select()}
+  }
 }
 $('#bindings-nav').onclick=()=>step('bindings');
 $('#bindings-refresh').onclick=loadBindings;

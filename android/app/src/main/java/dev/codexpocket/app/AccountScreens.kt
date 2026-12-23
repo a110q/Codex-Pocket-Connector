@@ -75,16 +75,18 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
             TextButton(onClick=account::logout,enabled=!account.busy){Text("退出账号")}
         }else{
             Text(if(register)"申请使用"else"登录 Codex Pocket",style=MaterialTheme.typography.titleLarge)
-            OutlinedTextField(username,{username=it.take(32)},label={Text("登录账号")},isError=username.isNotEmpty()&&username.length<3,supportingText=if(register||username.isNotEmpty()&&username.length<3){{Text("3–32 位字母、数字、点、短横线或下划线，以字母或数字开头")}}else null,singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(password,{password=it},label={Text("密码")},isError=passwordError!=null,supportingText=if(register||passwordError!=null){{Text(passwordError?:"密码需要 10–128 个字符，无需强制组合大小写、数字或符号",modifier=Modifier.testTag("account-password-hint"))}}else null,visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(username,{username=it.take(32);account.clearRecovery()},enabled=!account.busy,label={Text("登录账号")},isError=username.isNotEmpty()&&username.length<3,supportingText=if(register||username.isNotEmpty()&&username.length<3){{Text("3–32 位字母、数字、点、短横线或下划线，以字母或数字开头")}}else null,singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(password,{password=it;account.clearRecovery()},enabled=!account.busy,label={Text("密码")},isError=passwordError!=null,supportingText=if(register||passwordError!=null){{Text(passwordError?:"密码需要 10–128 个字符，无需强制组合大小写、数字或符号",modifier=Modifier.testTag("account-password-hint"))}}else null,visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
             if(register){
                 OutlinedTextField(displayName,{displayName=it.take(60)},label={Text("你的称呼")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(reason,{reason=it.take(500)},label={Text("申请说明")},placeholder={Text("告诉管理员你希望如何使用")},minLines=3,modifier=Modifier.fillMaxWidth())
             }
             account.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             account.notice?.let{Text(it,color=MaterialTheme.colorScheme.primary)}
-            PocketPrimaryButton(onClick={if(register){submitted=true;account.register(username,password,displayName,reason)}else account.login(username,password)},enabled=!account.busy&&(register||(username.length>=3&&password.length in 10..128)),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(account.busy)"正在处理…"else if(register)"提交申请"else"登录")}
-            TextButton(onClick={register=!register;submitted=false;account.error=null;account.notice=null},modifier=Modifier.fillMaxWidth()){Text(if(register)"已有账号，前往登录"else"没有账号，申请使用")}
+            val recovery=account.phoneRecovery?.takeIf{!register&&username.isNotBlank()&&password.isNotEmpty()}
+            if(recovery!=null)PhoneRecoveryOptions(recovery,account.busy,{account.requestRecovery(username,password,it)},account::cancelRecovery)
+            PocketPrimaryButton(onClick={if(register){submitted=true;account.register(username,password,displayName,reason)}else account.login(username,password)},enabled=!account.busy&&(register||(username.length>=3&&password.length in 10..128)),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(account.busy)"正在处理…"else if(register)"提交申请" else if(recovery?.has("request")==true)"确认后登录" else if(recovery!=null)"重新登录" else "登录")}
+            TextButton(onClick={register=!register;submitted=false;account.clearRecovery()},enabled=!account.busy,modifier=Modifier.fillMaxWidth()){Text(if(register)"已有账号，前往登录"else"没有账号，申请使用")}
             if(register)Text("首次申请由当前服务的管理员批准。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ContactEntry(account)
@@ -115,7 +117,7 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
     }
     UtilityRow("修改登录密码","其他登录会话将失效","设置"){password=true}
     OutlinedButton(onClick={logout=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("退出账号")}
-    if(logout)AlertDialog(onDismissRequest={logout=false},title={Text("退出当前账号？")},text={Text("手机连接会暂停。再次登录后可以继续使用。")},confirmButton={TextButton(onClick={account.logout();logout=false}){Text("退出")}},dismissButton={TextButton(onClick={logout=false}){Text("取消")}})
+    if(logout)AlertDialog(onDismissRequest={logout=false},title={Text("退出当前账号？")},text={Text("退出不会解除手机绑定。清除应用数据、重装或换机后，需要重新验证身份。")},confirmButton={TextButton(onClick={account.logout();logout=false}){Text("退出")}},dismissButton={TextButton(onClick={logout=false}){Text("取消")}})
     if(password)AccountPasswordDialog("修改登录密码",true,{password=false},account.busy,account.error){old,next->account.changePassword(old,next){password=false}}
 }
 
@@ -157,6 +159,9 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     val showingUsers=filter=="pending"||filter=="all"||showingDeleted
     DisposableEffect(account,showingDeleted){account.viewDeleted(showingDeleted);onDispose{account.viewDeleted(false)}}
     val users=remember(account.users,account.deletedUsers,query,filter,state){filterAdminUsers(if(showingDeleted)account.deletedUsers else account.users,query,if(filter=="pending")"pending" else if(showingDeleted)"all"else state)}
+    val recoveries=if(filter=="pending")account.recoveryInbox.filter{row->
+        query.isBlank()||row.optString("username").contains(query.trim(),true)||row.optString("deviceName").contains(query.trim(),true)
+    }else emptyList()
     val events=account.events.filter{event->
         (filter=="events"||event.optString("severity")=="warning")&&
             (query.isBlank()||listOf(event.optString("summary"),event.optString("username"),event.optJSONObject("details")?.optString("username").orEmpty()).any{it.contains(query.trim(),ignoreCase=true)})
@@ -194,7 +199,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("admin-list"),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=12.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             item{
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    account.error?.let{Text(it,color=colors.error,modifier=Modifier.testTag("admin-error"))}
+                    if(target==null||action!="phoneRecovery")account.error?.let{Text(it,color=colors.error,modifier=Modifier.testTag("admin-error"))}
                     account.notice?.let{Text(it,color=colors.primary)}
                     if(showingDeleted)account.deletedError?.let{Text(it,color=colors.error,modifier=Modifier.testTag("deleted-users-error"))}
                     if(account.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -202,7 +207,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                     if(showingUsers&&!showingDeleted&&account.usersLimited)Text("当前服务只返回最近 500 个账号，搜索仅在这些账号中进行。升级服务后可查询全部账号。",fontSize=12.sp,color=colors.onSurfaceVariant)
                     if(showingDeleted)Text("误删的账号可在这里恢复。恢复后需要重新登录、配对设备。",fontSize=13.sp,color=colors.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Text(if(showingDeleted)"${users.size} 个已删除账号"else if(showingUsers)"${users.size} 个账号"else"${events.size} 条记录",Modifier.weight(1f),fontSize=13.sp,color=colors.onSurfaceVariant, maxLines=2)
+                        Text(if(showingDeleted)"${users.size} 个已删除账号"else if(filter=="pending"&&recoveries.isNotEmpty())"${users.size+recoveries.size} 个申请" else if(showingUsers)"${users.size} 个账号"else"${events.size} 条记录",Modifier.weight(1f),fontSize=13.sp,color=colors.onSurfaceVariant, maxLines=2)
                         if(showingUsers&&!showingDeleted)FilledTonalButton(onClick={create=true},enabled=manageable){PocketIcon("新增",Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("新建账号")}
                     }
                     if(filter=="security")Text("这里是客户端状态报告，可能被伪造或遗漏。由你决定是否停用账号。",fontSize=12.sp,color=colors.onSurfaceVariant)
@@ -210,7 +215,15 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                 }
             }
             if(showingUsers){
-                if(users.isEmpty()&&!account.busy&&(!showingDeleted||account.deletedUsersVerified))item{
+                items(recoveries,key={"recovery-${it.getString("id")}"}){row->
+                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Text("恢复手机绑定 · ${row.getString("username")}",style=MaterialTheme.typography.titleMedium)
+                        Text("申请手机：${row.getString("deviceName")}",style=MaterialTheme.typography.bodyMedium)
+                        OutlinedButton({account.error=null;account.notice=null;target=row;action="phoneRecovery"},enabled=manageable&&account.usersVerified,modifier=Modifier.testTag("review-${row.getString("id")}")){Text("核实并处理")}
+                        HorizontalDivider(color=colors.outlineVariant)
+                    }
+                }
+                if(users.isEmpty()&&recoveries.isEmpty()&&!account.busy&&(!showingDeleted||account.deletedUsersVerified))item{
                     AdminEmptyState(if(query.isNotBlank()||state!="all"&&filter=="all")"没有找到匹配的账号"else if(showingDeleted)"暂无已删除账号"else if(filter=="pending")"暂无待审批账号"else"暂无账号",if(query.isNotBlank()||state!="all"&&filter=="all")"换个关键词，或清空筛选后再试。"else if(showingDeleted)"删除后的账号会显示在这里，方便误删时恢复。"else if(filter=="pending")"新申请会显示在这里。"else"可以创建账号并分配使用期限。")
                 }
                 items(users,key={it.getString("id")}){user->
@@ -242,7 +255,8 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
         }
     }
     target?.let{user->
-        if(action=="quota")ComputerQuotaDialog(user,{target=null}){account.computerLimit(user.getString("id"),it);target=null}
+        if(action=="phoneRecovery")PhoneRecoveryReview(user,account){account.error=null;target=null}
+        else if(action=="quota")ComputerQuotaDialog(user,{target=null}){account.computerLimit(user.getString("id"),it);target=null}
         else if(action=="delete")DeleteAccountDialog(user,account.busy,{target=null},account.recoverySupported){account.deleteAccount(user.getString("id"),user.getString("username"));target=null}
         else if(action=="restore")RestoreAccountDialog(user,account.busy,account.error,{target=null}){password,days->account.restoreAccount(user.getString("id"),password,days){target=null}}
         else if(action=="password")AccountPasswordDialog("重置 ${user.optString("username")} 的密码",false,{target=null},account.busy,account.error){_,next->account.resetPassword(user.getString("id"),next){target=null}}

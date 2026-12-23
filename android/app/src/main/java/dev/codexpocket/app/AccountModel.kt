@@ -17,7 +17,7 @@ import org.json.JSONArray
 import java.security.MessageDigest
 
 data class AccountAuthorization(val userId:String,val token:String,val hostId:String?,val relay:String,val pin:String,val hostIds:Set<String> = setOfNotNull(hostId))
-class AccountException(val status:Int,message:String):Exception(message)
+class AccountException(val status:Int,message:String,val phoneRecovery:JSONObject?=null):Exception(message)
 
 class AccountApi(val defaults:JSONObject) {
     private val client=PocketConnection.httpClient(defaults.getString("pin"))
@@ -30,7 +30,7 @@ class AccountApi(val defaults:JSONObject) {
             val json=JSONObject(response.body?.string()?:"{}")
             if(!response.isSuccessful){
                 val message=json.optString("error","请求失败 ${response.code}")
-                throw AccountException(response.code,if(message=="Internal server error")"服务暂时无法完成操作，请稍后重试"else message)
+                throw AccountException(response.code,if(message=="Internal server error")"服务暂时无法完成操作，请稍后重试"else message,json.optJSONObject("phoneRecovery"))
             }
             return json
         }
@@ -59,13 +59,15 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     private var granted:AccountAuthorization?=null
     private var integrityFingerprint:String?=null
     private var integrityReportedAt=0L
-    private var token by mutableStateOf<String?>(saved.optString("token").takeIf{it.isNotBlank()})
+    private var token by mutableStateOf((saved.opt("token") as? String)?.takeIf{it.isNotBlank()})
     private val deviceId=saved.optString("deviceId").takeIf{it.isNotBlank()}?:Encoding.secret().also{saved.put("deviceId",it);store.save(saved)}
     var user by mutableStateOf(saved.optJSONObject("user"));private set
     var verified by mutableStateOf(false);private set
     var busy by mutableStateOf(false);private set
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
+    var phoneRecovery by mutableStateOf<JSONObject?>(null);private set
+    var recoveryInbox by mutableStateOf<List<JSONObject>>(emptyList());private set
     var users by mutableStateOf<List<JSONObject>>(emptyList());private set
     var usersVerified by mutableStateOf(false);private set
     var usersLimited by mutableStateOf(false);private set
@@ -125,6 +127,8 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
                 val lists=withContext(Dispatchers.IO){loadUsers(current) to api.post("/api/admin/events",token=current)}
                 if(epoch!=generation)return@withLock
                 users=lists.first.users;usersLimited=lists.first.limited;recoverySupported=lists.first.recovery;usersVerified=true;events=lists.second.optJSONArray("events").objects();pending=lists.second.optInt("pending");alerts=lists.second.optInt("alerts")
+                recoveryInbox=lists.second.optJSONArray("phoneRecoveries").objects()
+                pending+=recoveryInbox.size
                 if(viewingDeleted){
                     deletedUsersVerified=false;deletedError=null
                     if(!recoverySupported){deletedError="当前中继尚不支持恢复账号，请先更新中继服务。"}
@@ -137,7 +141,7 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
                         deletedError=e.message?:"无法读取已删除账号，请刷新重试"
                     }
                 }
-                AccountNotifications.show(context,events)
+                AccountNotifications.show(context,events,recoveryInbox)
                 AccountNotifications.schedule(context)
             }
             reportIntegrity()
@@ -149,12 +153,48 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
             grant()
         }
     }
-    fun login(username:String,password:String){
-        if(busy)return;busy=true;usersVerified=false;error=null;val epoch=++generation
+    fun clearRecovery(){phoneRecovery=null;notice=null;error=null}
+    fun login(username:String,password:String)=authenticate(username,password,null)
+    fun requestRecovery(username:String,password:String,method:String)=authenticate(username,password,method)
+    private fun authenticate(username:String,password:String,method:String?){
+        if(busy)return;busy=true;usersVerified=false;error=null;notice=null;val epoch=++generation
         scope.launch{try{
-            val result=withContext(Dispatchers.IO){api.post("/api/account/login",JSONObject().put("username",username.trim()).put("password",password).put("client","android").put("deviceId",deviceId).put("deviceName","${Build.MANUFACTURER} ${Build.MODEL}"))}
-            if(epoch==generation){token=result.getString("token");user=result.getJSONObject("user");integrityFingerprint=null;persist();refreshNow()}
-        }catch(e:Exception){if(epoch==generation)error=e.message?:"登录失败"}finally{if(epoch==generation)busy=false}}
+            val body=JSONObject().put("username",username.trim()).put("password",password).put("client","android").put("deviceId",deviceId).put("deviceName","${Build.MANUFACTURER} ${Build.MODEL}")
+            val path=if(method==null)"/api/account/login" else "/api/account/phone-recovery/request"
+            if(method!=null)body.put("method",method)
+            val result=withContext(Dispatchers.IO){api.post(path,body)}
+            if(epoch!=generation)return@launch
+            if(method!=null){phoneRecovery=result.getJSONObject("phoneRecovery");return@launch}
+            phoneRecovery=null;token=result.getString("token");user=result.getJSONObject("user");integrityFingerprint=null;persist();refreshNow()
+        }catch(e:Exception){
+            if(epoch!=generation)return@launch
+            if(e is AccountException && e.status==409 && e.phoneRecovery!=null){
+                phoneRecovery=e.phoneRecovery
+            }else{
+                if(e is AccountException && e.status in listOf(401,403,409))phoneRecovery=null
+                error=if(e is AccountException && e.status==409 && method==null)
+                    "换机、重装或清除应用数据后需要重新验证。当前服务不支持在线恢复，请联系管理员移除旧手机后再登录。"
+                else e.message?:"登录失败，请稍后重试"
+            }
+        }finally{if(epoch==generation)busy=false}}
+    }
+    fun cancelRecovery(){
+        val id=phoneRecovery?.optJSONObject("request")?.optString("id")?:return
+        if(busy)return;busy=true;error=null;val epoch=generation
+        scope.launch{try{
+            withContext(Dispatchers.IO){api.post("/api/account/phone-recovery/cancel",JSONObject().put("deviceId",deviceId).put("id",id))}
+            if(epoch==generation){phoneRecovery=null;notice="申请已撤回，原手机绑定不变。"}
+        }catch(e:Exception){if(epoch==generation)error=e.message?:"未能撤回，请重新登录查看结果"}finally{if(epoch==generation)busy=false}}
+    }
+    fun reviewRecovery(id:String,accept:Boolean,code:String,done:()->Unit){
+        if(!isAdmin||!usersVerified)return
+        val body=JSONObject().put("id",id).put("accept",accept)
+        if(accept)body.put("code",code)
+        operation("/api/admin/phone-recovery/decision",body){
+            recoveryInbox=recoveryInbox.filterNot{it.optString("id")==id}
+            notice=if(accept)"已恢复绑定。请用户在申请手机上登录，重新扫码配对电脑。" else "已拒绝申请，原手机绑定不变。"
+            done()
+        }
     }
     fun register(username:String,password:String,displayName:String,reason:String){
         if(busy)return
@@ -196,6 +236,7 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     fun acknowledge(id:String)=operation("/api/admin/events/ack",JSONObject().put("id",id))
     fun changePassword(old:String,next:String,onSaved:()->Unit={})=operation("/api/account/password",JSONObject().put("currentPassword",old).put("password",next)){notice="登录密码已修改，其他设备需要重新登录";onSaved()}
     fun logout(){
+        phoneRecovery=null;recoveryInbox=emptyList()
         val current=token;generation++;token=null;user=null;verified=false;usersVerified=false;deletedUsersVerified=false;recoverySupported=false;viewingDeleted=false;deletedUsers=emptyList();deletedError=null;busy=false;error=null;notice=null;users=emptyList();events=emptyList();pending=0;alerts=0;hostId=null;hosts=emptyList();persist();grant();AccountNotifications.cancel(context)
         if(current!=null)scope.launch{try{withContext(Dispatchers.IO){api.post("/api/account/logout",token=current)}}catch(_:Exception){}}
     }

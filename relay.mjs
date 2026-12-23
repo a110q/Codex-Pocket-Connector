@@ -241,8 +241,13 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
       }
       if (path === '/api/hosts/accounts') {
         const host=desktopIdentity(req,body.hostId),owner=accounts.row(accounts.owner(host.id));
-        return res.end(JSON.stringify({hostId:host.id,name:host.name,accounts:owner?[{id:owner.id,username:owner.username,displayName:owner.display_name,accessState:accounts.state(owner)}]:[],
+        const phoneRecovery = owner && accounts.recovery.desktopRequest(owner.id,host.id);
+        return res.end(JSON.stringify({phoneRecovery,hostId:host.id,name:host.name,accounts:owner?[{id:owner.id,username:owner.username,displayName:owner.display_name,accessState:accounts.state(owner)}]:[],
           pairedPhone:host.mobile_hash?{name:host.mobile_name?.trim()||'Android 手机（未提供型号）'}:null,accountBindings:'local-desktop-v1'}));
+      }
+      if (path === '/api/hosts/phone-recovery/decision') {
+        const host = desktopIdentity(req,body.hostId);
+        return res.end(JSON.stringify(accounts.recovery.decide(body,{hostId:host.id})));
       }
       if (path === '/api/hosts/accounts/remove') {
         const host=desktopIdentity(req,body.hostId),owner=accounts.owner(host.id);
@@ -253,6 +258,7 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
           db.prepare('UPDATE hosts SET desktop_hash=?,mobile_hash=NULL,mobile_name=NULL,pending_hash=NULL,pending_name=NULL,pair_hash=NULL,pair_expires=NULL WHERE id=?').run(digest(secret()),host.id);
           db.prepare('UPDATE account_hosts SET user_id=? WHERE host_id=?').run('revoked:'+owner+':'+randomUUID(),host.id);
           db.prepare('DELETE FROM account_legacy_mobile WHERE host_id=?').run(host.id);
+          db.prepare('DELETE FROM phone_verified_hosts WHERE host_id=?').run(host.id);
           db.prepare('UPDATE mobile_claim_hosts SET pending_user_id=NULL,pending_session_hash=NULL WHERE host_id=?').run(host.id);
           accounts.event(owner,null,'computer.unbound','info','电脑端解除了本机账号绑定',{hostId:host.id,name:host.name});
           db.exec('COMMIT');
@@ -293,6 +299,7 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
               accounts.bindHost(claim.pending_user_id, body.hostId);
             }
             db.prepare('UPDATE hosts SET mobile_hash=pending_hash,mobile_name=pending_name,pending_hash=NULL,pending_name=NULL,pair_hash=NULL WHERE id=?').run(body.hostId);
+            if (claim && !pairingOnlyHost(body.hostId)) accounts.recovery.trust(body.hostId);
             db.prepare('DELETE FROM mobile_claim_hosts WHERE host_id=?').run(body.hostId);
           } else {
             db.prepare('UPDATE hosts SET pending_hash=NULL,pending_name=NULL WHERE id=?').run(body.hostId);
@@ -306,13 +313,14 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
       if (path === '/api/pair/reset') {
         authenticate(req, 'desktop', body.hostId);
         if (!checkSecret(body.pairCode)) throw error(400, 'Invalid pair code');
+        db.prepare('DELETE FROM phone_verified_hosts WHERE host_id=?').run(body.hostId);
         db.prepare('UPDATE hosts SET pair_hash=?,pair_expires=?,mobile_hash=NULL,mobile_name=NULL,pending_hash=NULL,pending_name=NULL WHERE id=?').run(digest(body.pairCode), clock() + 10 * 60_000, body.hostId);
         db.prepare('UPDATE mobile_claim_hosts SET pending_user_id=NULL,pending_session_hash=NULL WHERE host_id=?').run(body.hostId);
         relayState(body.hostId).mobile?.close(4001, 'Device revoked');
         return res.end(JSON.stringify({ ok: true }));
       }
       throw error(404, 'Not found');
-    } catch (e) { res.statusCode = e.status ?? 500; res.end(JSON.stringify({ error: e.status ? e.message : 'Internal server error' })); }
+    } catch (e) { res.statusCode = e.status ?? 500; res.end(JSON.stringify({ error: e.status ? e.message : 'Internal server error', phoneRecovery:e.phoneRecovery })); }
   }
   const server = cert ? https.createServer({ cert, key, minVersion: 'TLSv1.2' }, handler) : http.createServer(handler);
   server.on('listening', () => diagnosticLog('relay.started', { port: server.address().port }));
@@ -328,6 +336,7 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
       if (!['desktop', 'mobile'].includes(role)) throw error(401, 'Unauthorized');
       authenticate(req, role, id);
       wss.handleUpgrade(req, socket, head, ws => {
+        if (role === 'mobile' && req.headers['x-pocket-session'] && accounts.owner(id)) accounts.recovery.trust(id);
         const route = routes.get(id) ?? {};
         if (route[role]) { route[role].diagnosticReason = 'replaced'; route[role].diagnosticLog('relay.replaced'); route[role].close(4000, 'Reconnected'); }
         route[role] = ws; routes.set(id, route);

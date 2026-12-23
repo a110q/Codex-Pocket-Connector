@@ -155,6 +155,10 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       if (url.pathname === '/api/disconnect') { if(runtime.busy)throw new Error('正在连接，请稍候。');await runtime.stop(); return res.end(JSON.stringify({ stopped: true })); }
       if (url.pathname === '/api/pair/decision') return res.end(JSON.stringify(await managerRequest('/api/decision', body)));
       if (url.pathname === '/api/pair/renew') return res.end(JSON.stringify(await managerRequest('/api/reset', {})));
+      if (url.pathname === '/api/bindings/phone-recovery') {
+        if(mode()!=='cloud'||!profiles.info().builtin)throw new Error('仅公网账号支持恢复手机绑定');
+        return res.end(JSON.stringify(await enrollment().reviewPhoneRecovery(body)));
+      }
       if (url.pathname === '/api/bindings/remove') {
         if(mode()==='lan')throw new Error('局域网连接没有账号绑定');
         if(runtime.busy)throw new Error('正在连接，请稍后解除绑定');
