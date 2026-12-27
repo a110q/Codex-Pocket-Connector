@@ -2,7 +2,52 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {approvalResponse,validateForm} from '../approvals.mjs';
 import {DesktopAdapter} from '../desktop-adapter.mjs';
+import {validateCommand} from '../protocol.mjs';
+import {randomUUID} from 'node:crypto';
 const permission={id:'p',method:'item/permissions/requestApproval',params:{threadId:'t',permissions:{network:{enabled:true},fileSystem:{read:['/project'],write:['/project/out'],globScanMaxDepth:3}}}};
+test('explicit terminal decisions never expand to suggested permanent rules or session grants', () => {
+  const params = { availableDecisions: ['accept', 'decline'], proposedExecpolicyAmendment: ['Write-Output'] };
+  const request = { method: 'item/commandExecution/requestApproval', params };
+  const rule = { acceptWithExecpolicyAmendment: { execpolicy_amendment: params.proposedExecpolicyAmendment } };
+  for (const decision of ['acceptForSession', 'cancel', rule]) {
+    assert.throws(() => approvalResponse(request, { decision }), error => error.notSubmitted);
+  }
+  for (const decision of ['accept', 'decline']) assert.deepEqual(approvalResponse(request, { decision }), { decision });
+  params.availableDecisions = [rule];
+  assert.deepEqual(approvalResponse(request, { decision: rule }), { decision: rule });
+  delete params.availableDecisions;
+  assert.deepEqual(approvalResponse(request, { decision: rule }), { decision: rule });
+});
+
+test('terminal requests keep their version across unrelated updates and reject replaced commands or owners', async t => {
+  const adapter = new DesktopAdapter({ catalog: false }); t.after(() => adapter.close()); adapter.ready = true;
+  const key = 'local:t', request = { id: 4, method: 'item/commandExecution/requestApproval',
+    params: { threadId: 't', command: 'Write-Output 1', availableDecisions: ['accept', 'decline'] } };
+  adapter.subscriptions.set(key, { threadId: 't', hostId: 'local', owner: 'initial', streamId: 'stream' });
+  const set = (pending) => adapter.snapshots.set(key, { state: { id: 't', requests: [pending] } });
+  set(request);
+  const { requestVersion } = adapter.snapshotData(key).requests[0];
+  assert.equal(typeof requestVersion, 'string');
+  set(structuredClone(request));
+  assert.equal(adapter.snapshotData(key).requests[0].requestVersion, requestVersion);
+  const args = { threadId: 't', requestId: '4', requestVersion, decision: 'accept' };
+  validateCommand({ id: randomUUID(), action: 'approval.respond', args, sentAt: Date.now() });
+  const writes = []; adapter.request = async (...params) => { writes.push(params); return { result: {} }; };
+  const replaced = { ...request, params: { ...request.params, command: 'Write-Output 2' } };
+  const reject = () => assert.rejects(adapter.call('approval.respond', args), error => error.notSubmitted);
+  set(replaced); adapter.owner = async () => 'initial'; await reject();
+  set(request); adapter.owner = async () => { set(replaced); return 'initial'; }; await reject();
+  set(request); adapter.owner = async () => 'different'; await reject();
+  adapter.owner = async () => 'initial';
+  for (const change of [{ completed: true }, { status: 'resolved' }, { status: 'cancelled' }, { params: { threadId: 'other' } }]) {
+    set({ ...request, ...change });
+    assert.deepEqual(adapter.snapshotData(key).requests, []);
+    await reject();
+  }
+  set(request); adapter.subscriptions.get(key).resyncRequestedAt = Date.now(); await reject();
+  assert.deepEqual(writes, []);
+});
+
 test('permission responses can only narrow requested paths, network and depth and preserve scope',()=>{
  const response={permissions:{fileSystem:{read:['/project'],globScanMaxDepth:1}},scope:'session'};assert.deepEqual(approvalResponse(permission,{decision:'accept',response}),response);
  assert.deepEqual(approvalResponse(permission,{decision:'decline'}),{permissions:{},scope:'turn'});

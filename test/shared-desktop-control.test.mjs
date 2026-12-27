@@ -513,6 +513,195 @@ test('model and effort selected on an active shared chat are verified before its
   assert.equal(methods.filter(m => m === 'turn/steer').length, 1);
 });
 
+function terminalRequest(id = 0) {
+  return { id, method: 'item/commandExecution/requestApproval', params: {
+    threadId: 'desktop-chat', turnId: 'turn', itemId: 'command',
+    command: "Write-Output '" + '长命令 '.repeat(2000) + "末尾'", availableDecisions: ['accept', 'decline'],
+  } };
+}
+
+test('terminal approval replayed before resume completes reaches the phone exactly once over the shared writer', async t => {
+  for (const decision of ['decline', 'accept']) {
+    const { adapter, backend, main, ipcAttempts } = fixture(t);
+    const request = backend.request.bind(backend);
+    backend.request = async (method, params) => {
+      if (method === 'thread/resume') {
+        backend.emit('request', terminalRequest());
+        backend.emit('request', terminalRequest(1));
+        backend.emit('notification', { method: 'serverRequest/resolved', params: { threadId: 'desktop-chat', requestId: 1 } });
+        backend.emit('request', { ...terminalRequest(2), params: { threadId: 'another-chat' } });
+        assert.equal(adapter.approvals.size, 0, 'nothing can be answered before resume is verified');
+      }
+      return request(method, params);
+    };
+    const snapshot = await adapter.call('thread.read', { threadId: 'desktop-chat' });
+    assert.equal(snapshot.requests.length, 1);
+    const { requestVersion, ...command } = snapshot.requests[0];
+    assert.equal(typeof requestVersion, 'string');
+    assert.deepEqual(command, terminalRequest());
+    const args = { threadId: 'desktop-chat', requestId: '0', decision, requestVersion };
+    await assert.rejects(adapter.call('approval.respond', { ...args, requestVersion: 'stale' }), e => e.notSubmitted);
+    await assert.rejects(adapter.call('approval.respond', { ...args, decision: 'acceptForSession' }), e => e.notSubmitted);
+    await adapter.call('approval.respond', args);
+    await assert.rejects(adapter.call('approval.respond', args), /no longer pending/);
+    assert.deepEqual(backend.replies, [{ id: 0, result: { decision } }]);
+    assert.deepEqual((await adapter.readThread({ threadId: 'desktop-chat' })).requests, []);
+    assert.deepEqual(main.calls, []); assert.equal(ipcAttempts(), 0);
+  }
+});
+
+test('terminal replay never revives a closed request or leaves a closed request blocking the writer', async t => {
+  const { adapter, backend } = fixture(t);
+  const threadId = 'desktop-chat';
+  const request = backend.request.bind(backend);
+  backend.request = async (method, params) => {
+    if (method === 'thread/resume') {
+      backend.emit('request', { ...terminalRequest(0), completed: true });
+      backend.emit('request', { ...terminalRequest(1), status: 'resolved' });
+    }
+    return request(method, params);
+  };
+  assert.deepEqual((await adapter.readThread({ threadId })).requests.map(r => r.id), []);
+  for (const status of ['completed', 'canceled', 'cancelled', 'resolved']) {
+    backend.emit('request', terminalRequest(0));
+    assert.equal(adapter.hasPendingApproval(threadId), true);
+    backend.emit('request', { ...terminalRequest(0), status });
+    assert.equal(adapter.hasPendingApproval(threadId), false);
+    await assert.rejects(adapter.call('approval.respond', { threadId, requestId: 0, decision: 'accept' }), e => e.notSubmitted);
+  }
+  adapter.onServerRequest({ ...terminalRequest(1), params: {} });
+  adapter.onServerRequest({ ...terminalRequest(2), id: null });
+  assert.equal(adapter.approvals.size, 0);
+  assert.equal(adapter.approvalServers.size, 0);
+  assert.deepEqual(backend.replies, []);
+});
+
+test('terminal approvals discarded during resume never leak into a later verified connection', async t => {
+  for (const scenario of ['wrong-thread', 'turn-completed', 'disconnect']) {
+    const { adapter, backend } = fixture(t);
+    const request = backend.request.bind(backend);
+    backend.request = async (method, params) => {
+      const result = await request(method, params);
+      if (method === 'thread/resume') {
+        backend.emit('request', terminalRequest());
+        if (scenario === 'wrong-thread') result.thread.id = 'other';
+        if (scenario === 'turn-completed') backend.emit('notification', { method: 'turn/completed', params: { threadId: 'desktop-chat', turn: { id: 'turn' } } });
+        if (scenario === 'disconnect') backend.emit('disconnect', new Error('offline'));
+      }
+      return result;
+    };
+    assert.equal(await adapter.attachSharedThread('desktop-chat'), scenario === 'turn-completed');
+    backend.request = request;
+    assert.deepEqual((await adapter.readThread({ threadId: 'desktop-chat' })).requests, []);
+    assert.equal(adapter.approvals.size, 0); assert.deepEqual(backend.replies, []);
+  }
+});
+
+test('terminal JSON-RPC replay, desktop resolution and a replacement using the same ID update the phone in order', async t => {
+  const backend = new AppServerClient({ timeoutMs: 200 });
+  const { adapter, main } = fixture(t, { backend });
+  const replies = [];
+  backend.connect = async () => {};
+  backend.thread = { id: 'desktop-chat', status: { type: 'active' }, turns: [{ id: 'turn', status: 'inProgress', items: [] }] };
+  const receive = value => backend.receive(JSON.parse(JSON.stringify(value)));
+  backend.send = ({ method, id, result }) => {
+    if (!method) { replies.push({ id, result }); return; }
+    if (method === 'thread/resume') receive(terminalRequest(2));
+    const data = {
+      'thread/loaded/list': { data: ['desktop-chat'] }, 'thread/resume': { thread: backend.thread },
+      'thread/read': { thread: backend.thread }, 'thread/turns/list': { data: backend.thread.turns },
+      'thread/queue/list': { data: [] },
+    }[method];
+    assert(data, method); receive({ id, result: data });
+  };
+  const args = { threadId: 'desktop-chat', requestId: 2, decision: 'accept' };
+  const first = await adapter.call('thread.read', args);
+  const requestVersion = first.requests[0].requestVersion;
+  assert.equal(first.requests[0].params.command, terminalRequest().params.command);
+  assert.equal((await adapter.call('thread.read', args)).requests[0].requestVersion, requestVersion);
+  const retired = once(adapter, 'event', { signal: AbortSignal.timeout(2000) });
+  receive({ method: 'serverRequest/resolved', params: { threadId: 'desktop-chat', requestId: 2 } });
+  assert.deepEqual((await retired)[0].data.requests, []);
+  const renewed = once(adapter, 'event', { signal: AbortSignal.timeout(2000) });
+  const next = terminalRequest(2); next.params.command = 'Write-Output 2';
+  receive(next);
+  const replacement = (await renewed)[0].data.requests[0];
+  assert.notEqual(replacement.requestVersion, requestVersion);
+  await assert.rejects(adapter.call('approval.respond', { ...args, requestVersion }), error => error.notSubmitted);
+  assert.deepEqual(replies, []);
+  await adapter.call('approval.respond', { ...args, requestVersion: replacement.requestVersion });
+  assert.deepEqual(replies, [{ id: 2, result: { decision: 'accept' } }]);
+  assert.deepEqual((await adapter.call('thread.read', args)).requests, []);
+  assert.deepEqual(main.calls, []);
+});
+
+test('terminal approval already open on desktop can be read and declined via its owner when shared resume only returns a waiting flag', async t => {
+  const { adapter, backend, main } = fixture(t, { readQueuedFollowUps: async () => ({}) });
+  backend.thread.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+  backend.thread.turns = [{ id: 'turn', status: 'inProgress', items: [] }];
+  const writes = [];
+  adapter.owner = async () => 'desktop-owner';
+  adapter.broadcast = (method, params, owners) => {
+    if (!params.following) return;
+    assert.deepEqual(owners, ['desktop-owner']);
+    adapter.handleIpc({ type: 'broadcast', method: 'thread-stream-state-changed', version: 13,
+      sourceClientId: 'desktop-owner', params: { ...params, change: { type: 'snapshot', revision: 5,
+        conversationState: { ...backend.thread, threadRuntimeStatus: backend.thread.status, requests: [terminalRequest(7)] } } } });
+  };
+  adapter.request = async (...args) => { writes.push(args); return { result: { ok: true } }; };
+  const snapshot = await adapter.call('thread.read', { threadId: 'desktop-chat', tailOnly: true });
+  assert.equal(snapshot.requests.length, 1);
+  const { requestVersion, ...command } = snapshot.requests[0];
+  assert.equal(typeof requestVersion, 'string');
+  assert.deepEqual(command, terminalRequest(7));
+  adapter.onServerRequest({ ...terminalRequest(7), params: { threadId: 'different' } });
+  await adapter.call('approval.respond', { threadId: 'desktop-chat', requestId: 7, decision: 'decline', requestVersion });
+  await assert.rejects(adapter.call('approval.respond', { threadId: 'desktop-chat', requestId: 7, decision: 'accept', requestVersion }), e => e.notSubmitted);
+  assert.deepEqual(writes, [['thread-follower-command-approval-decision', {
+    conversationId: 'desktop-chat', requestId: 7, decision: 'decline',
+  }, { hostId: 'local', targetClientId: 'desktop-owner' }]]);
+  assert.deepEqual(backend.replies, []); assert.deepEqual(main.calls, []);
+  backend.thread.status = { type: 'active', activeFlags: [] };
+  assert.deepEqual((await adapter.readThread({ threadId: 'desktop-chat' })).requests, []);
+  await assert.rejects(adapter.call('approval.respond', { threadId: 'desktop-chat', requestId: 7, decision: 'accept' }));
+  assert.equal(writes.length, 1);
+});
+
+test('terminal waiting flags alone never manufacture a command approval from history', async t => {
+  const { adapter, backend } = fixture(t);
+  backend.thread.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+  backend.thread.turns = [{ id: 'turn', status: 'inProgress', items: [{ type: 'commandExecution', id: 'command', command: 'Write-Output 1' }] }];
+  const snapshot = await adapter.call('thread.read', { threadId: 'desktop-chat' });
+  assert.deepEqual(snapshot.requests, []);
+  assert.deepEqual(snapshot.thread.threadRuntimeStatus.activeFlags, ['waitingOnApproval']);
+  await assert.rejects(adapter.call('approval.respond', { threadId: 'desktop-chat', requestId: 'command', decision: 'accept' }));
+  assert.deepEqual(backend.replies, []);
+});
+
+test('terminal request arriving during owner discovery takes priority over a waiting-only read', async t => {
+  const { adapter, backend } = fixture(t);
+  backend.thread.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+  adapter.desktopOwner = async () => { backend.emit('request', terminalRequest(6)); return 'desktop-owner'; };
+  const snapshot = await adapter.call('thread.read', { threadId: 'desktop-chat' });
+  assert.deepEqual(snapshot.requests.map(request => request.id), [6]);
+  assert.equal(adapter.subscriptions.size, 0);
+  assert.deepEqual(backend.replies, []);
+});
+
+test('terminal decisions do not cross a reconnect or drop another writer’s pending request', async t => {
+  const { adapter, main, backend } = fixture(t);
+  const replies = []; main.send = reply => replies.push(reply);
+  await adapter.readThread({ threadId: 'desktop-chat' });
+  backend.emit('request', terminalRequest(9));
+  main.emit('request', { ...terminalRequest(9), params: { threadId: 'private-chat' } });
+  main.emit('disconnect', new Error('disconnected'));
+  adapter.ready = true;
+  await assert.rejects(adapter.call('approval.respond', { threadId: 'private-chat', requestId: 9, decision: 'accept' }), e => e.notSubmitted);
+  assert.deepEqual(replies, []);
+  await adapter.call('approval.respond', { threadId: 'desktop-chat', requestId: 9, decision: 'decline' });
+  assert.deepEqual(backend.replies, [{ id: 9, result: { decision: 'decline' } }]);
+});
+
 test('shared approval replies return through their original connection and ignore unrelated requests', async t => {
   const { adapter, backend, main } = fixture(t);
   await adapter.readThread({ threadId: 'desktop-chat' });

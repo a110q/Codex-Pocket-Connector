@@ -32,7 +32,7 @@ internal fun activityForStatus(status: String): ThreadActivity = when (status) {
 internal fun isApprovalRequest(request: JSONObject) = request.optString("method").contains("requestApproval", true)
 
 internal fun pendingThreadRequests(requests: JSONArray?): List<JSONObject> = requests.objects().filter {
-    !it.optBoolean("completed") && it.optString("status") !in listOf("completed", "cancelled", "resolved")
+    !it.optBoolean("completed") && it.optString("status") !in listOf("completed", "cancelled", "canceled", "resolved")
 }
 
 // Runtime flags and open requests can distinguish approval/input from an active

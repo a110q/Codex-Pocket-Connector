@@ -63,6 +63,10 @@ class UiRedesignTest {
     }
     @After fun cleanup(){try{compose.runOnUiThread{model.stop()}}finally{try{peer.close()}finally{SecureStore(context).save(backup)}}}
     private fun until(timeout:Long=10000,condition:()->Boolean){compose.waitUntil(timeout){var result=false;compose.runOnUiThread{result=condition()};result}}
+    private fun closeKeyboardForNavigation(){
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.waitUntil(5000){compose.onAllNodesWithContentDescription("查看任务动态").fetchSemanticsNodes().isNotEmpty()}
+    }
     private fun chat(){compose.runOnUiThread{model.openThread(peer.threads.getJSONObject(0))};until{!model.loadingThread&&model.selected!=null};compose.waitForIdle()}
     private fun assertTextFullyAboveKeyboard(text:String,viewportBottom:Int){
         val coordinates=compose.onNodeWithText(text,useUnmergedTree=true).assertIsDisplayed().fetchSemanticsNode().layoutInfo.coordinates
@@ -80,6 +84,92 @@ class UiRedesignTest {
         val uri=context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)!!
         context.contentResolver.openOutputStream(uri)!!.use{instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)}
         context.contentResolver.update(uri,ContentValues().apply{put(MediaStore.Images.Media.IS_PENDING,0)},null,null)
+    }
+    @Test fun directoryAndTimelineOnPhone(){
+        val now=System.currentTimeMillis()
+        val turn="qa-active-turn"
+        peer.reference=true
+        peer.active=true
+        peer.directWriter=true
+        while(peer.threads.length()>0)peer.threads.remove(0)
+        listOf(
+            Triple("p1","修复自动重连","waitingForApproval"),
+            Triple("p1","重新设计手机界面","running"),
+            Triple("p1","图片预览优化","idle"),
+            Triple("p1","模型切换与权限设置","idle"),
+            Triple("p2","首页布局优化","running"),
+            Triple("p2","添加博客文章页面","idle"),
+            Triple("p3","生成销售数据图表","waitingForUserInput"),
+            Triple("p3","修复数据导入脚本","idle")
+        ).forEachIndexed{i,(project,title,status)->
+            val at=now-listOf(1,5,12,32,45,120,150,185)[i]*60000L
+            val row=JSONObject().put("id","ui-$i").put("hostId","local").put("projectId",project)
+                .put("title",title).put("status",status).put("updatedAt",java.time.Instant.ofEpochMilli(at).toString())
+            if(i==0)row.put("lastTurnId",turn).put("lastTurnStatus","inProgress")
+            if(i in listOf(2,3,7))row.put("lastTurnId","done-$i").put("lastTurnStatus","completed").put("lastTurnCompletedAt",at)
+            peer.threads.put(row)
+        }
+        fun message(id:String,role:String,text:String)=JSONObject().put("id",id).put("turnId",turn)
+            .put("key","$turn:$id").put("role",role).put("text",text).put("textComplete",true)
+        fun patch(path:String,before:List<String>,after:List<String>)=buildString{
+            appendLine(path)
+            appendLine("@@ -1,${before.size} +1,${after.size} @@")
+            before.forEach{appendLine("-$it")}
+            after.forEach{appendLine("+$it")}
+        }
+        val changes=patch("src/Reconnect.kt",listOf("fun onNetworkAvailable() {","    connect()","}"),
+            listOf("fun onNetworkAvailable() {","    if (connected) return","    retry?.cancel()","    socket?.cancel()",
+                "    retry = scope.launch {","        delay(200)","        connect()","    }","}"))+
+            patch("test/ReconnectTest.kt",listOf("fun reconnect() {","    assertConnected()","}"),
+                listOf("fun reconnect() = runTest {","    disconnect()","    onNetworkAvailable()","    onNetworkAvailable()",
+                    "    advanceTimeBy(200)","    runCurrent()","    assertConnected()","    assertEquals(1, attempts)","}"))
+        while(peer.messages.length()>0)peer.messages.remove(0)
+        peer.messages.put(message("user","user","切回 Wi-Fi 后一直连不上，帮我修一下，再跑一次重连测试。").put("createdAt",now-120000L))
+        peer.messages.put(message("reply","assistant","已更新重连逻辑，等你确认后运行测试。").put("createdAt",now-60000L))
+        peer.messages.put(message("check","tool","切换网络后仍在等待旧连接超时").put("type","mcpToolCall")
+            .put("title","排查连接状态").put("durationMs",2000L).put("status","completed"))
+        peer.messages.put(message("edit","tool",changes).put("type","fileChange").put("title","文件修改").put("status","completed"))
+        val command="Set-Location C:\\Projects\\Pocket\nnpm run test:reconnect"
+        val params=JSONObject().put("threadId","ui-0").put("turnId",turn).put("cwd","C:\\Projects\\Pocket")
+            .put("command",command).put("reason","运行重连测试").put("availableDecisions",JSONArray(listOf("accept","decline")))
+        peer.pendingByThread["ui-0"]=JSONArray().put(JSONObject().put("id","timeline-review").put("requestVersion","timeline-v1")
+            .put("method","item/commandExecution/requestApproval").put("params",params))
+        compose.runOnUiThread{model.renameComputer(peer.profile.getString("hostId"),"工作电脑");model.notice=null;model.refresh()}
+        until{model.connected&&model.threads.size==8&&model.threads.any{it.optString("id")=="ui-0"&&threadActivity(it)==ThreadActivity.APPROVAL}}
+        compose.onNodeWithText("codex_android").assertIsDisplayed()
+        val pending=compose.onNodeWithContentDescription("修复自动重连，等待审批").assertIsDisplayed()
+        shot("A-工作空间")
+        pending.performClick()
+        until{!model.loadingThread&&model.snapshot?.optJSONObject("thread")?.optString("id")=="ui-0"&&model.snapshot?.optJSONArray("requests")?.length()==1}
+        compose.onNodeWithContentDescription("收起执行过程").assertIsDisplayed()
+        compose.onNodeWithText("2 秒").assertIsDisplayed()
+        compose.onNodeWithText("文件修改 · 2 个文件").assertIsDisplayed()
+        compose.onNodeWithText("+18").assertIsDisplayed()
+        compose.onNodeWithText("−6").assertIsDisplayed()
+        val review=compose.onNodeWithText("查看并审批").assertIsDisplayed()
+        shot("A2-执行时间线")
+        compose.onNodeWithContentDescription("收起执行过程").performClick()
+        compose.onNodeWithText("2 秒").assertDoesNotExist()
+        compose.onNodeWithContentDescription("展开执行过程").performClick()
+        compose.onNodeWithText("2 秒").assertIsDisplayed()
+        review.performClick()
+        compose.onNodeWithTag("full-terminal-command").assertIsDisplayed().assertTextEquals(command)
+            .assertTextContains("npm run test:reconnect",substring=true)
+        compose.onNodeWithText("本次会话允许").assertDoesNotExist()
+        Assert.assertFalse(peer.calls.any{it.optString("action")=="approval.respond"})
+        val accept=compose.onNodeWithTag("accept-command-once").assertIsDisplayed()
+        if(!androidx.compose.ui.test.isEnabled().matches(accept.fetchSemanticsNode()))compose.onNodeWithTag("command-review").performTouchInput{swipeUp()}
+        accept.assertIsEnabled().performClick()
+        until{!model.loadingThread&&!model.busy&&model.pendingOperation==null&&model.snapshot?.optJSONArray("requests")?.length()==0&&
+            peer.calls.any{it.optString("action")=="approval.respond"}}
+        val sent=peer.calls.single{it.optString("action")=="approval.respond"}.getJSONObject("args")
+        Assert.assertEquals("ui-0",sent.getString("threadId"))
+        Assert.assertEquals("timeline-review",sent.getString("requestId"))
+        Assert.assertEquals("timeline-v1",sent.getString("requestVersion"))
+        Assert.assertEquals("accept",sent.getString("decision"))
+        Assert.assertNull(model.error)
+        compose.onNodeWithText("审批详情").assertDoesNotExist()
+        compose.onNodeWithText("查看并审批").assertDoesNotExist()
     }
     @Test fun desktopProjectAliasesKeepNewChatsInsideTheirFolderAndShowEmptyProjects(){
         peer.projects.put(0,JSONObject().put("projectId","empty").put("title","YunqiPay"))
@@ -244,7 +334,8 @@ class UiRedesignTest {
         val picker=compose.onNodeWithContentDescription("按来源筛选")
         val list=compose.onNodeWithTag("workspace-list-COMPLETED")
         fun choose(name:String,count:Int){
-            picker.performClick()
+            list.performScrollToIndex(0)
+            picker.assertIsDisplayed().performClick()
             compose.onNode(hasText(name) and hasAnyAncestor(isPopup())).assertTextContains("$count").performClick()
         }
         tab.assertTextContains("6").performClick().assertIsSelected()
@@ -252,7 +343,7 @@ class UiRedesignTest {
         compose.onNode(hasText("核对订单导出结果") and hasText("商城 · 华南")).assertIsDisplayed()
         compose.onNodeWithText("tester",substring=true).assertDoesNotExist()
         shot("workspace-sources")
-        picker.performClick();shot("workspace-source-menu")
+        picker.assertIsDisplayed().performClick();shot("workspace-source-menu")
         compose.onNode(hasText("商城 · 华南") and hasAnyAncestor(isPopup())).assertTextContains("1").performClick()
         tab.assertTextContains("1");compose.onNodeWithText("核对订单导出结果").performClick()
         until{model.selected?.optString("id")=="ui-1" && !model.loadingThread}
@@ -317,7 +408,8 @@ class UiRedesignTest {
                     Assert.assertTrue(op(result));Assert.assertEquals(1,result.single().lineCount);Assert.assertFalse(result.single().hasVisualOverflow)
                 }
             }
-            action("新建对话");action("快速切换电脑");action("按来源筛选")
+            action("新建对话");action("快速切换电脑");action("展开搜索");action("按来源筛选")
+            for(label in listOf("项目列表","查看任务动态","打开工作空间工具","打开设置"))action(label)
             compose.onNodeWithContentDescription("筛选全部对话").assertTextContains("183")
             shot("matrix-list-$key")
         }
@@ -338,6 +430,7 @@ class UiRedesignTest {
         until{ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom?.let{it>0}==true}
         val ime=ViewCompat.getRootWindowInsets(compose.activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.ime()).bottom
         Assert.assertTrue("Search keyboard must be visible",ime>0)
+        compose.onNodeWithContentDescription("查看任务动态").assertDoesNotExist()
         val viewportBottom=compose.activity.window.decorView.height-ime
         shot("large-text-search-keyboard")
         for(label in listOf("筛选全部对话","筛选运行中对话","筛选待我处理对话","筛选刚完成对话")){
@@ -365,9 +458,12 @@ class UiRedesignTest {
         peer.threads.getJSONObject(2).put("projectId",JSONObject.NULL).put("title","商城独立任务").put("status","waitingForUserInput")
         compose.runOnUiThread{model.refresh()}
         until{model.projects.first().label()=="商城"&&model.threads.first().label()=="修复支付"}
+        val projects=compose.onNodeWithContentDescription("项目列表")
+        val activity=compose.onNodeWithContentDescription("查看任务动态")
+        projects.assertIsDisplayed().assertIsSelected()
         compose.onNodeWithContentDescription("展开搜索").performClick()
-        compose.onNodeWithContentDescription("搜索项目或对话").performTextInput(" 商城 ")
-        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithContentDescription("搜索项目或对话").assertIsFocused().performTextInput(" 商城 ")
+        closeKeyboardForNavigation()
         compose.onNodeWithText("修复支付").assertIsDisplayed()
         compose.onNodeWithContentDescription("筛选运行中对话").assertTextContains("1").performClick()
         compose.onNodeWithText("修复支付").assertIsDisplayed()
@@ -375,17 +471,26 @@ class UiRedesignTest {
         compose.onNodeWithText("等待核对账单").assertIsDisplayed()
         compose.onNodeWithTag("workspace-list-PENDING").performScrollToNode(hasText("商城独立任务"))
         compose.onNodeWithText("商城独立任务").assertIsDisplayed()
-        compose.onNodeWithContentDescription("工作空间选项").performClick()
-        compose.onNodeWithText("任务动态",substring=false).performClick()
+        activity.assertIsDisplayed().assertHasClickAction().performClick().assertIsSelected()
+        compose.onNodeWithText("任务动态").assertIsDisplayed()
+        compose.onNodeWithContentDescription("筛选全部对话").assertIsSelected()
         compose.onNodeWithContentDescription("展开搜索").performClick()
-        compose.onNodeWithContentDescription("搜索项目或对话").performTextInput("商城")
-        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNodeWithContentDescription("搜索项目或对话").assertIsFocused().performTextInput("商城")
+        closeKeyboardForNavigation()
         compose.onNodeWithText("修复支付").assertIsDisplayed()
         compose.onNodeWithText("等待核对账单").assertIsDisplayed()
         compose.onNodeWithText("商城独立任务").assertIsDisplayed()
         compose.onNodeWithContentDescription("筛选运行中对话").assertTextContains("1").performClick()
         compose.onNodeWithText("修复支付").assertIsDisplayed()
         compose.onNodeWithText("等待核对账单").assertDoesNotExist()
+        projects.assertIsDisplayed().assertHasClickAction().performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("搜索项目或对话").assertTextContains(" 商城 ")
+        compose.onNodeWithContentDescription("筛选待我处理对话").assertIsSelected().assertTextContains("2")
+        compose.onNodeWithText("商城独立任务").assertIsDisplayed()
+        activity.assertIsDisplayed().performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("搜索项目或对话").assertTextContains("商城")
+        compose.onNodeWithContentDescription("筛选运行中对话").assertIsSelected().assertTextContains("1")
+        compose.onNodeWithText("修复支付").assertIsDisplayed()
         compose.onNodeWithContentDescription("筛选待我处理对话").assertTextContains("2").performClick()
         compose.onNodeWithText("等待核对账单").assertIsDisplayed()
         compose.onNodeWithText("商城独立任务").assertIsDisplayed()
@@ -437,6 +542,10 @@ class UiRedesignTest {
         compose.onNodeWithText("这次需要检查哪个页面？").assertIsNotDisplayed()
         shot("pending-approval-located")
         compose.onNodeWithTag("chat-history").performScrollToIndex(0)
+        shot("pending-approval-scrolled")
+        val history = compose.onNodeWithTag("chat-history").getUnclippedBoundsInRoot()
+        val jump = compose.onNodeWithText("查看待处理（7）").getUnclippedBoundsInRoot()
+        Assert.assertTrue("待处理入口不能盖住历史消息和交付文件", jump.top >= history.bottom)
         compose.onNodeWithText("查看待处理（7）").assertIsDisplayed().performClick()
         compose.onNodeWithText("npm run test:ui").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回项目").performClick()
@@ -745,21 +854,28 @@ class UiRedesignTest {
         compose.onNodeWithContentDescription("搜索项目或对话").assertDoesNotExist()
         compose.onNodeWithTag("workspace-list-ALL").performScrollToNode(hasText("移动端适配问题"))
         compose.onNodeWithText("移动端适配问题").assertIsDisplayed()
+        compose.onNodeWithContentDescription("打开工作空间工具").assertIsDisplayed().performClick()
+        compose.onNode(hasText("工作空间工具") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭工具面板").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("项目列表").assertIsSelected()
+        compose.onNodeWithText("移动端适配问题").assertIsDisplayed()
         compose.onNodeWithContentDescription("新建对话").assertIsDisplayed().assertIsEnabled().performClick()
         compose.onNodeWithContentDescription("新对话指令").assertIsDisplayed()
         compose.onNodeWithContentDescription("取消新建对话").performClick()
         compose.onNodeWithContentDescription("工作空间选项").performClick()
-        compose.onNodeWithText("任务动态").assertIsDisplayed()
-        compose.onNodeWithText("已归档").assertIsDisplayed()
-        compose.onNodeWithText("刷新项目与对话").assertIsDisplayed().performClick()
+        compose.onNode(hasText("任务动态") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        compose.onNode(hasText("已归档") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        compose.onNode(hasText("刷新项目与对话") and hasAnyAncestor(isPopup())).assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("展开搜索").performClick()
-        compose.onNodeWithContentDescription("搜索项目或对话").performClick().performTextInput("图片")
+        compose.onNodeWithContentDescription("搜索项目或对话").assertIsFocused().performTextInput("图片")
         val bounds=compose.onNodeWithContentDescription("搜索项目或对话").fetchSemanticsNode().boundsInRoot
         Assert.assertTrue("Expanded search must keep its touch height",bounds.height>=52*context.resources.displayMetrics.density-1)
         compose.onNodeWithText("图片预览优化").assertIsDisplayed()
         shot("12-compact-search-keyboard")
-        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        closeKeyboardForNavigation()
         compose.onNodeWithContentDescription("收起搜索").performClick()
+        compose.onNodeWithContentDescription("搜索项目或对话").assertDoesNotExist()
+        compose.onNodeWithContentDescription("项目列表").assertIsDisplayed().assertIsSelected()
         compose.onNodeWithText("个人网站").assertIsDisplayed()
     }
     @Test fun transcriptToolDetailsSettingsAndSendRemainFunctional(){
@@ -1008,7 +1124,7 @@ class UiRedesignTest {
         executionTranscript(listOf(running,execution("read","读取状态")),reply=false)
         chat()
         compose.onNodeWithText("执行过程 · 2 项").assertIsDisplayed()
-        compose.onNodeWithText("运行中",substring=false).assertIsDisplayed()
+        compose.onNode(hasContentDescription("展开执行过程") and hasText("运行中")).assertIsDisplayed()
         val tail=execution("next","重新检查","inProgress")
         peer.messages.put(tail);peer.publish()
         until{model.snapshot!!.getJSONArray("messages").length()==4}
@@ -1411,7 +1527,7 @@ class UiRedesignTest {
         compose.onNodeWithContentDescription("关闭预览").performClick()
         compose.onNodeWithContentDescription("返回项目").performClick()
         compose.onNodeWithContentDescription("打开设置").performClick()
-        compose.onNodeWithText("深色").performClick()
+        compose.onNodeWithText("深色").performScrollTo().assertIsDisplayed().performClick()
         Assert.assertEquals("dark",SecureStore(context).load().getString("appearance"))
         compose.onNodeWithContentDescription("返回工作空间").performClick();shot("05-dark-workspace")
         compose.onNodeWithContentDescription("展开搜索").performClick()
@@ -1444,6 +1560,7 @@ class UiRedesignTest {
         val projects=JSONArray().put(JSONObject().put("projectId","p1").put("title","codex_android").put("path","/workspace/codex_android")).put(JSONObject().put("projectId","p2").put("title","个人网站").put("path","/workspace/website")).put(JSONObject().put("projectId","p3").put("title","数据分析").put("path","/workspace/analysis"))
         val threads=JSONArray()
         val pendingByThread=ConcurrentHashMap<String,JSONArray>()
+        @Volatile var directWriter=false
         @Volatile var sendModes=false
         @Volatile var receipts=false
         val messages=JSONArray()
@@ -1471,7 +1588,7 @@ class UiRedesignTest {
                 override fun onMessage(webSocket:WebSocket,text:String){
                     val payload=codec.decode(text);val channel=payload.getString("channel")
                     channels[webSocket]=channel
-                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("desktopReady",!clockSkew).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL).apply{if(receipts)put("capabilities",JSONObject().put("command.status",true))});return}
+                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("connectorVersion",BuildConfig.VERSION_NAME).put("connectorBuild",BuildConfig.VERSION_CODE).put("desktopReady",!clockSkew).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL).apply{if(receipts)put("capabilities",JSONObject().put("command.status",true))});return}
                     calls.add(payload)
                     if(ignoreMessages&&payload.optString("action")=="message.send")return
                     workers.execute{
@@ -1502,7 +1619,7 @@ class UiRedesignTest {
         private fun snapshot(id:String):JSONObject{
             val thread=JSONObject((threads.objects().firstOrNull{it.optString("id")==id}?:threads.getJSONObject(0)).toString()).put("id",id).put("settings",JSONObject(settings.toString())).put("cwd","/workspace/codex_android")
             if(active)thread.put("activeTurnId","qa-active-turn")
-            return JSONObject().apply{if(sendModes&&active)put("live",true).put("sendModes",JSONArray(listOf("steer","queue")))}
+            return JSONObject().apply{if(directWriter)put("live",true).put("sendAccess","direct");if(sendModes&&active)put("live",true).put("sendModes",JSONArray(listOf("steer","queue")))}
                 .put("thread",thread).put("messages",if(id=="ui-side")JSONArray()else JSONArray(messages.toString())).put("artifacts",if(reference)JSONArray()else artifacts).put("historyComplete",true).put("history",JSONObject().put("total",messages.length()).put("hasEarlier",false)).put("requests",pendingByThread[id]?:if(approval)JSONArray().put(JSONObject().put("id","ui-approval").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command",if(reference)"./gradlew :app:testDebugUnitTest --tests \"*ReconnectAckTest\""else"npm test").put("reason","仅用于隔离界面验收").put("cwd","~/Projects/codex_android")))else JSONArray())
         }
         private fun handle(action:String,args:JSONObject):JSONObject=when(action){

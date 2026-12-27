@@ -1,6 +1,7 @@
 package dev.codexpocket.app
 
 import android.content.ClipData
+import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9,19 +10,28 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -39,25 +49,29 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
     }
 }
 
-@Composable fun MessageCard(message:JSONObject,onLink:(String)->Unit,onDetail:(String)->Unit={},onRelated:(JSONObject)->Unit={},imageSupport:MarkdownImageSupport?=null,onCodeInteraction:()->Unit={},showAuthor:Boolean=true,queueControls:@Composable ()->Unit={},images:@Composable ()->Unit={}){
+@Composable fun MessageCard(
+    message: JSONObject, onLink: (String) -> Unit, onDetail: (String) -> Unit = {},
+    onRelated: (JSONObject) -> Unit = {}, imageSupport: MarkdownImageSupport? = null,
+    onCodeInteraction: () -> Unit = {}, showAuthor: Boolean = true, queueControls: @Composable () -> Unit = {},
+    timelineStart: Boolean = true, timelineEnd: Boolean = true, images: @Composable () -> Unit = {}
+) {
     val role=message.optString("role");val text=message.optString("text")
     val replies=remember(message){questionReplies(message)}
-    val clipboard=LocalClipboard.current;val scope=rememberCoroutineScope()
     when(role){
-        "tool","summary"->ToolRecord(message,onDetail,onRelated,images)
+        "tool","summary" -> ExecutionTimelineStep(message, timelineStart, timelineEnd, onDetail, onRelated, onCodeInteraction, images)
         "user"->BoxWithConstraints(Modifier.fillMaxWidth()){
             val bubbleWidth=minOf(maxWidth*.9f,560.dp)
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.End){
-                Surface(color=MaterialTheme.colorScheme.primaryContainer,contentColor=MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape=RoundedCornerShape(topStart=16.dp,topEnd=16.dp,bottomStart=16.dp,bottomEnd=8.dp),modifier=Modifier.widthIn(max=bubbleWidth)){
-                    Column(Modifier.padding(horizontal=14.dp,vertical=10.dp)){
+                Surface(color = PocketWorkspaceColors.bubble, contentColor = PocketWorkspaceColors.ink,
+                    shape = RoundedCornerShape(20.dp), modifier = Modifier.widthIn(max = bubbleWidth)){
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)){
                         images()
                         if(replies.isNotEmpty())Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                             replies.forEach { reply->Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
-                                Text(reply.question,fontSize=13.sp,lineHeight=19.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                SelectionContainer{Text(reply.answer,fontSize=15.sp,lineHeight=23.5.sp,fontWeight=FontWeight.Medium)}
+                                Text(reply.question,fontSize=13.sp,lineHeight=19.sp,color=PocketWorkspaceColors.muted)
+                                SelectionContainer{Text(reply.answer,fontSize=16.sp,lineHeight=25.sp,fontWeight=FontWeight.Medium)}
                             } }
-                        }else if(text.isNotBlank())SelectionContainer{Text(text,fontSize=15.sp,lineHeight=23.5.sp)}
+                        }else if(text.isNotBlank())SelectionContainer{Text(text,fontSize=16.sp,lineHeight=25.sp)}
                         if(!message.optBoolean("textComplete",true))TextButton(onClick={onDetail("text")}){Text("查看完整内容")}
                     }
                 }
@@ -69,20 +83,31 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
                         else->"已排队 · 等待电脑处理"
                     }
                     Row(Modifier.padding(top=4.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
-                        CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("时钟",Modifier.size(12.dp))}
-                        Spacer(Modifier.width(4.dp));Text(queuedLabel,Modifier.weight(1f,false),fontSize=13.sp,lineHeight=19.sp,color=PocketPalette.muted)
+                        CompositionLocalProvider(LocalContentColor provides PocketWorkspaceColors.muted){PocketIcon("时钟",Modifier.size(12.dp))}
+                        Spacer(Modifier.width(4.dp));Text(queuedLabel,Modifier.weight(1f,false),fontSize=13.sp,lineHeight=19.sp,color=PocketWorkspaceColors.muted)
                         queueControls()
                     }
                 }
             }
         }
         else->Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Row(Modifier.fillMaxWidth().heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically){
-                if(showAuthor)Text("Codex",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick={scope.launch{clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Codex",text)))}},modifier=Modifier.size(48.dp).semantics{contentDescription="复制回复"}){
-                    CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("复制",Modifier.size(14.dp))}
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=4.dp),verticalAlignment=Alignment.CenterVertically){
+                if (showAuthor) {
+                    Image(painterResource(R.drawable.codex_mark), contentDescription = null,
+                        modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Codex", style = MaterialTheme.typography.titleMedium, color = PocketWorkspaceColors.ink)
+                    val rawDate = message.optString("createdAt")
+                    val time = remember(rawDate) {
+                        threadTimestamp(rawDate)?.takeIf { it > 0 }?.let { millis ->
+                            DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))
+                        }
+                    }
+                    if (time != null) Text(time, Modifier.padding(start = 12.dp),
+                        style = MaterialTheme.typography.labelMedium, color = PocketWorkspaceColors.muted)
                 }
+                Spacer(Modifier.weight(1f))
+                ChatCopyAction("复制回复", text, partial = !message.optBoolean("textComplete", true))
             }
             MarkdownText(text,Modifier.fillMaxWidth(),imageSupport,onCodeInteraction,onLink)
             if(!message.optBoolean("textComplete",true))TextButton(onClick={onDetail("text")}){Text("查看完整内容（${message.optInt("textLength")} 字符）",fontSize=12.sp)}
@@ -90,15 +115,45 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
     }
 }
 
-private enum class ExecutionState { RUNNING, FAILED, COMPLETED, UNKNOWN }
-
-private fun executionState(message:JSONObject):ExecutionState {
-    val status=message.optString("status")
-    return when {
-        status in listOf("inProgress","running","active")->ExecutionState.RUNNING
-        status in listOf("failed","error","declined","cancelled","canceled")||(!message.isNull("exitCode")&&message.optInt("exitCode")!=0)->ExecutionState.FAILED
-        status=="completed"||(!message.isNull("exitCode")&&message.optInt("exitCode")==0)->ExecutionState.COMPLETED
-        else->ExecutionState.UNKNOWN
+@Composable
+internal fun ChatCopyAction(label: String, text: String, partial: Boolean = false) {
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800)
+            copied = false
+        }
+    }
+    IconButton(
+        enabled = text.isNotBlank(),
+        onClick = {
+            scope.launch {
+                try {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Codex", text)))
+                    copied = true
+                    if (partial) Toast.makeText(context, "已复制当前片段", Toast.LENGTH_SHORT).show()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    copied = false
+                    Toast.makeText(context, "复制失败，请重试或长按选择文字", Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = if (copied) PocketWorkspaceColors.good else PocketWorkspaceColors.muted
+        ),
+        modifier = Modifier.size(48.dp).semantics {
+            contentDescription = label
+            if (copied) stateDescription = if (partial) "已复制当前片段" else "已复制"
+            else if (partial) stateDescription = "仅复制当前片段"
+            liveRegion = LiveRegionMode.Polite
+        }
+    ) {
+        PocketIcon(if (copied) "检查" else "复制", Modifier.size(18.dp))
     }
 }
 
@@ -115,100 +170,42 @@ private fun executionState(message:JSONObject):ExecutionState {
     }
 }
 
-@Composable fun ExecutionGroupHeader(records:List<JSONObject>,expanded:Boolean,onToggle:()->Unit){
-    val states=records.map(::executionState)
-    val pictures=records.count{it.isImageTool()}
-    val running=states.count{it==ExecutionState.RUNNING};val failed=states.count{it==ExecutionState.FAILED}
-    val complete=states.all{it==ExecutionState.COMPLETED}
-    val status=when{running>0->"运行中";complete->"已完成";failed>0&&states.none{it==ExecutionState.UNKNOWN}->"已结束";else->"查看记录"}
-    Surface(onClick=onToggle,color=Color.Transparent,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().semantics{
-        contentDescription=if(expanded)"收起执行过程" else "展开执行过程"
-        stateDescription=if(expanded)"已展开" else "已折叠"
-    }){
-        Row(Modifier.heightIn(min=48.dp).padding(horizontal=4.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-            if(running>0)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=1.8.dp)
-            else CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon(if(complete)"检查"else"时钟",Modifier.size(17.dp))}
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                Text("执行过程 · ${records.size} 项",fontSize=13.sp,fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(failed>0)Text("$failed 条未成功记录",fontSize=12.sp,color=PocketPalette.muted)
-                if(!expanded && pictures>0)Text("含 $pictures 条图片记录",fontSize=12.sp,color=PocketPalette.muted)
-            }
-            Text(status,fontSize=13.sp,color=if(running>0)MaterialTheme.colorScheme.primary else PocketPalette.muted)
-            Spacer(Modifier.width(10.dp))
-            CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon(if(expanded)"上拉"else"下拉",Modifier.size(14.dp))}
+@Composable fun ComposerSettings(settings: JSONObject, enabled: Boolean, onOpen: (String) -> Unit) {
+    val model = settings.optString("model").takeIf { it.isNotBlank() && it != "null" } ?: "默认模型"
+    val effort = effortLabel(settings.optString("reasoningEffort")) + "推理"
+    val permission = permissionLabel(settings.optString("permissionMode"))
+    val muted = PocketWorkspaceColors.muted
+    Surface(
+        onClick = { onOpen("model") }, enabled = enabled, color = Color.Transparent,
+        contentColor = if (enabled) PocketWorkspaceColors.ink else muted, shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+            contentDescription = "打开模型与权限设置面板"
         }
-    }
-}
-
-@Composable private fun ToolRecord(message:JSONObject,onDetail:(String)->Unit,onRelated:(JSONObject)->Unit,images:@Composable ()->Unit){
-    var expanded by remember(message.optString("id")){mutableStateOf(false)}
-    val type=message.optString("type");val state=message.optString("status")
-    val recordState=executionState(message)
-    val failed=recordState==ExecutionState.FAILED
-    val running=recordState==ExecutionState.RUNNING
-    val completed=recordState==ExecutionState.COMPLETED
-    val command=message.optString("command").takeIf{it.isNotBlank()&&it!="null"}
-    val title=message.optString("title").ifBlank{if(message.optString("role")=="summary")"思考摘要" else "工具调用"}
-    val icon=when{command!=null||type=="commandExecution"->"终端";type in listOf("fileChange","turnDiff")->"编辑";type.contains("search",true)->"搜索";message.optString("role")=="summary"->"推理";else->"文件"}
-    val detail=message.optString("tool").takeIf{it.isNotBlank()&&it!="null"}
-    val outcome=when{
-        message.isImageTool() && !failed && !running -> if(expanded)"收起图片" else "展开查看图片"
-        running->"正在执行…"
-        state=="declined"->"已拒绝"
-        state in listOf("cancelled","canceled")->"已取消"
-        failed&&!message.isNull("exitCode")->"命令返回非零 · 退出码 ${message.optInt("exitCode")}"
-        failed->"工具返回错误"
-        completed->"已完成"
-        else->"点击查看记录"
-    }
-    Surface(color=Color.Transparent,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
-        Column{
-            Row(Modifier.fillMaxWidth().clickable{expanded=!expanded}.heightIn(min=52.dp).padding(horizontal=6.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon(if(message.isImageTool())"图片"else icon,Modifier.size(20.dp))}
-                Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){
-                    Text(title+(command?.let{" · ${it.lineSequence().first().take(100)}"}?:""),fontSize=13.sp,lineHeight=19.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Text(if(detail!=null)"$detail · $outcome"else outcome,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            CompositionLocalProvider(LocalContentColor provides muted) { PocketIcon("运行配置", Modifier.size(18.dp)) }
+            Spacer(Modifier.width(10.dp))
+            val style = MaterialTheme.typography.labelLarge.copy(lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val density = LocalDensity.current
+                val minWidth = with(density) { style.fontSize.toDp() } * (effort.length + permission.length + 8)
+                if (density.fontScale > 1.2f || maxWidth < minWidth) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(model, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("$effort · $permission", style = MaterialTheme.typography.labelMedium, color = muted)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(model, Modifier.weight(1f, false), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("  ·  ", style = style, color = muted)
+                        Text(effort, style = style)
+                        Text("  ·  ", style = style, color = muted)
+                        Text(permission, style = style)
+                    }
                 }
-                Spacer(Modifier.width(6.dp))
-                when{running->CircularProgressIndicator(Modifier.size(13.dp),strokeWidth=1.5.dp);completed->CompositionLocalProvider(LocalContentColor provides pocketSuccess()){PocketIcon("检查",Modifier.size(15.dp))};failed->Text("!",color=MaterialTheme.colorScheme.error,fontWeight=FontWeight.Bold)}
-                Spacer(Modifier.width(9.dp));PocketIcon(if(expanded)"上拉" else "下拉",Modifier.size(14.dp))
             }
-            if(expanded){
-                if(message.optBoolean("sourceTruncated"))Text("桌面接口已截断这段输出",Modifier.padding(horizontal=12.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.error)
-                if(message.isImageTool())images()
-                else Surface(color=PocketPalette.subtle,contentColor=MaterialTheme.colorScheme.onSurface,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
-                    SelectionContainer{Text((command?.let{"> $it\n\n"}?:"")+message.optString("text"),Modifier.padding(12.dp),fontFamily=FontFamily.Monospace,fontSize=13.sp,lineHeight=19.sp,maxLines=18,overflow=TextOverflow.Ellipsis)}
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                    TextButton(onClick={onDetail(if(message.optBoolean("hasDetail"))"detail" else "text")}){Text("查看完整详情",fontSize=12.sp)}
-                    if(!message.isNull("exitCode"))Text("退出 ${message.optInt("exitCode")}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                message.optJSONArray("relatedThreads").objects().forEach{agent->TextButton(onClick={onRelated(agent)}){Text("查看 ${agent.label()} 对话",fontSize=12.sp)}}
-            }
-        }
-    }
-}
-
-@Composable fun ComposerSettings(settings:JSONObject,enabled:Boolean,onOpen:(String)->Unit){
-    val model=settings.optString("model").takeIf{it.isNotBlank()&&it!="null"}?:"默认模型"
-    Surface(onClick={onOpen("model")},enabled=enabled,color=Color.Transparent,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="打开模型与权限设置面板"}){
-        Row(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-            PocketIcon("运行配置",Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            if(LocalDensity.current.fontScale>1.2f)Column(Modifier.weight(1f)){
-                Text(model,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(effortLabel(settings.optString("reasoningEffort"))+"推理 · "+permissionLabel(settings.optString("permissionMode")),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-            }else{
-            Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically){
-                Text(model,Modifier.weight(1f,false),fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(" · ",fontSize=12.sp,color=PocketPalette.muted)
-                Text(effortLabel(settings.optString("reasoningEffort"))+"推理",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(" · ",fontSize=12.sp,color=PocketPalette.muted)
-                Text(permissionLabel(settings.optString("permissionMode")),fontSize=13.sp,fontWeight=FontWeight.Medium,color=MaterialTheme.colorScheme.primary)
-            }
-            }
-            Spacer(Modifier.width(8.dp));CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("下拉",Modifier.size(16.dp))}
+            CompositionLocalProvider(LocalContentColor provides muted) { PocketIcon("下拉", Modifier.size(18.dp)) }
         }
     }
 }

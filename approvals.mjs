@@ -1,10 +1,34 @@
 import { isDeepStrictEqual } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { digest } from './protocol.mjs';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 const decisions=new Set(['accept','acceptForSession','decline','cancel']);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const equal=isDeepStrictEqual;
 const fail=message=>{throw Object.assign(new Error(message),{notSubmitted:true});};
+
+const closedStatuses = new Set(['completed', 'resolved', 'cancelled', 'canceled']);
+export function pendingRequest(request, threadId) {
+  return request?.id != null && request.completed !== true && !closedStatuses.has(request.status) &&
+    (request.params?.threadId == null || request.params.threadId === threadId);
+}
+
+// The desktop can replace whole snapshots without changing a pending command.
+// A JSON-RPC request instead lives on one connection until it is resolved.
+const requestVersions = new WeakMap();
+export function approvalVersion(request, streamId) {
+  if (streamId) return digest(JSON.stringify([streamId, request.id, request.method, request.params]));
+  if (!requestVersions.has(request)) requestVersions.set(request, randomUUID());
+  return requestVersions.get(request);
+}
+
+export function checkApproval(request, args, streamId) {
+  if (!pendingRequest(request, args.threadId)) fail('Approval is no longer pending; refresh the thread');
+  const version = approvalVersion(request, streamId);
+  if (args.requestVersion !== undefined && version !== args.requestVersion) fail('审批内容已变化，请刷新对话后重新核对。');
+  return version;
+}
 
 const ajv=new Ajv({strict:false,allErrors:true,validateFormats:true});addFormats(ajv);ajv.addFormat('password',true);
 export function normalizeForm(schema){
@@ -61,8 +85,12 @@ export function approvalResponse(request,args) {
   }
   if(method==='item/commandExecution/requestApproval'||method==='item/fileChange/requestApproval') {
     const offered=request.params?.availableDecisions;
+    if (offered != null && !Array.isArray(offered)) fail('无法确认可用的授权选项，请在电脑处理。');
     if(object(args.decision)){
-      const candidates=[...(offered??[]).filter(object),...(request.params?.proposedNetworkPolicyAmendments??[]).map(rule=>({applyNetworkPolicyAmendment:{network_policy_amendment:rule}})),...(request.params?.proposedExecpolicyAmendment?[{acceptWithExecpolicyAmendment:{execpolicy_amendment:request.params.proposedExecpolicyAmendment}}]:[])];
+      const candidates = offered ?? [
+        ...(request.params?.proposedNetworkPolicyAmendments ?? []).map(rule => ({ applyNetworkPolicyAmendment: { network_policy_amendment: rule } })),
+        ...(request.params?.proposedExecpolicyAmendment ? [{ acceptWithExecpolicyAmendment: { execpolicy_amendment: request.params.proposedExecpolicyAmendment } }] : []),
+      ];
       if(!candidates.some(value=>equal(value,args.decision)))fail('不能授予未请求的规则');
     }else if(!decisions.has(args.decision)||Array.isArray(offered)&&!offered.some(value=>equal(value,args.decision)))fail('Unsupported approval decision / 无效或未提供的授权选项');
     return {decision:args.decision};

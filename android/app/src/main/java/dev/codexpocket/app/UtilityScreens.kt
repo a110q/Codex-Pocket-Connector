@@ -12,10 +12,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -80,25 +85,97 @@ import androidx.compose.ui.window.DialogProperties
 }
 
 @Composable fun UtilityRow(title:String,description:String,icon:String,onClick:()->Unit){
+    if(LocalSettingsList.current){
+        SettingsRow(title,description,icon,onClick=onClick)
+        return
+    }
     Surface(onClick=onClick,color=androidx.compose.ui.graphics.Color.Transparent,shape=MaterialTheme.shapes.small){
         Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=6.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant){PocketIcon(icon,Modifier.size(22.dp))};Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.bodyLarge,fontWeight=FontWeight.Medium);if(description.isNotBlank())Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};PocketIcon("展开",Modifier.size(15.dp))}
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+// ContactEntry and UpdateEntry also appear on the login and connection screens.
+private val LocalSettingsList=staticCompositionLocalOf{false}
+
+@Composable internal fun SettingsHeading(title:String){
+    Text(title,Modifier.padding(start=4.dp,top=16.dp,bottom=8.dp).semantics{heading()},
+        style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable internal fun SettingsList(content:@Composable ()->Unit){
+    Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface){
+        CompositionLocalProvider(LocalSettingsList provides true){
+            Column{content()}
+        }
+    }
+}
+
+@Composable internal fun SettingsDivider(){
+    HorizontalDivider(Modifier.padding(start=60.dp,end=14.dp),color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.65f))
+}
+
+@Composable internal fun SettingsRow(
+    title:String,description:String,icon:String,
+    tint:Color=MaterialTheme.colorScheme.primary,enabled:Boolean=true,
+    descriptionLines:Int=Int.MAX_VALUE,onClick:()->Unit
+){
+    val colors=MaterialTheme.colorScheme
+    Surface(onClick=onClick,enabled=enabled,color=Color.Transparent,modifier=Modifier.fillMaxWidth()){
+        Row(Modifier.heightIn(min=56.dp).padding(horizontal=14.dp,vertical=10.dp).alpha(if(enabled)1f else .45f),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            PocketIconTile(icon,Modifier.size(36.dp),tint=tint)
+            Column(Modifier.weight(1f)){
+                Text(title,Modifier.fillMaxWidth(),style=MaterialTheme.typography.bodyLarge.copy(lineBreak=LineBreak.Heading),
+                    fontWeight=FontWeight.SemiBold,color=colors.onSurface)
+                if(description.isNotBlank())Text(description,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,
+                    maxLines=descriptionLines,overflow=TextOverflow.Ellipsis)
+            }
+            CompositionLocalProvider(LocalContentColor provides colors.outline){PocketIcon("展开",Modifier.size(18.dp))}
+        }
+    }
+}
+
 @Composable fun SettingsScreen(model:PocketModel,onComputer:()->Unit={},onTasks:()->Unit={},account:AccountModel?=null,onAdmin:()->Unit={},onUsers:()->Unit=onAdmin,onExitLan:(()->Unit)?=null,onEnterLan:(()->Unit)?=null,onSwitchService:(()->Unit)?=null){
     var forget by remember{mutableStateOf(false)}
-    Column(Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        PocketSection("连接")
-        onSwitchService?.let{ConnectionMethodEntry(it,enabled=!model.busy&&model.pendingOperation==null)}
-        if(onExitLan!=null){Text("局域网直连",fontWeight=FontWeight.SemiBold);Text("同一网络中使用，无需账号审批。离开局域网后，请切换公网远程。",fontSize=13.sp);OutlinedButton(onClick=onExitLan,modifier=Modifier.fillMaxWidth()){Text("切换到公网远程登录")}}
-        if(onEnterLan!=null)OutlinedButton(onClick=onEnterLan,modifier=Modifier.fillMaxWidth()){Text("切换到局域网直连")}
-        UtilityRow("我的电脑","${model.computers.size} 台已添加 · 点击切换","电脑",onComputer)
-        account?.let{PocketSection("账号");AccountSettings(it,onAdmin,onUsers)}
-        PocketSection("任务与通知")
-        UtilityRow("任务动态","查看运行中、等待操作和出错的对话","任务",onTasks)
-        TaskNotificationSettings()
-        PocketSection("外观")
+    val colors=MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,bottom=24.dp)){
+        SettingsHeading("连接")
+        SettingsList{
+            onSwitchService?.let{
+                val mode=when{
+                    onExitLan!=null->"局域网直连"
+                    account!=null->"公网远程"
+                    onEnterLan!=null->"自建中继"
+                    else->null
+                }
+                ConnectionMethodEntry(it,enabled=!model.busy&&model.pendingOperation==null,mode=mode)
+                SettingsDivider()
+            }
+            if(onExitLan!=null){
+                SettingsRow("切换到公网远程登录","离开局域网后，登录账号远程访问电脑","网页",onClick=onExitLan)
+                SettingsDivider()
+            }
+            if(onEnterLan!=null){
+                SettingsRow("切换到局域网直连","同一网络内连接，无需账号审批","局域网",tint=pocketSuccess(),onClick=onEnterLan)
+                SettingsDivider()
+            }
+            val computers=(listOfNotNull(model.profile)+model.computers).distinctBy{it.optString("hostId")}
+            val current=model.profile?.computerName()
+            val summary=when{
+                computers.isEmpty()->"扫码或粘贴配对内容，添加第一台电脑"
+                current==null->"已添加 ${computers.size} 台，选择要连接的电脑"
+                else->"已添加 ${computers.size} 台 · 当前 $current"
+            }
+            SettingsRow("我的电脑",summary,"电脑",descriptionLines=2,onClick=onComputer)
+        }
+        account?.let{AccountSettings(it,onAdmin,onUsers)}
+        SettingsHeading("任务与通知")
+        SettingsList{
+            SettingsRow("任务动态","查看运行中、等待操作和出错的对话","时钟",onClick=onTasks)
+            SettingsDivider()
+            TaskNotificationSettings()
+        }
+        SettingsHeading("外观")
         val options=remember{listOf("system" to "跟随系统","light" to "浅色","dark" to "深色")}
         val selected=options.indexOfFirst{it.first==model.appearance}.coerceAtLeast(0)
         val page=animateFloatAsState(selected.toFloat(),tween(200),label="外观选中项")
@@ -106,21 +183,28 @@ import androidx.compose.ui.window.DialogProperties
         Row(Modifier.fillMaxWidth().selectableGroup().liquidSelection(weights){page.value}.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
             options.forEachIndexed{index,(id,label)->
                 Box(Modifier.weight(weights[index]).heightIn(min=48.dp).selectable(selected==index,role=androidx.compose.ui.semantics.Role.RadioButton){model.updateAppearance(id)}.padding(vertical=8.dp),contentAlignment=Alignment.Center){
-                    Text(label,style=MaterialTheme.typography.labelLarge,textAlign=TextAlign.Center,fontWeight=if(selected==index)FontWeight.SemiBold else FontWeight.Normal,color=if(selected==index)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(label,Modifier.fillMaxWidth(),style=MaterialTheme.typography.labelLarge,textAlign=TextAlign.Center,fontWeight=if(selected==index)FontWeight.SemiBold else FontWeight.Normal,color=if(selected==index)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-        PocketSection("连接与隐私")
-        Surface(color=MaterialTheme.colorScheme.surface,shape=MaterialTheme.shapes.medium,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
-            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Text("配对信息与聊天缓存加密保存在手机上。",fontSize=14.sp)
-                Text("回到 App 会重新连接并读取状态。可开启后台任务提醒，在锁屏时接收任务动态。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("要撤销手机访问权限，请在电脑配对页面撤销设备。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        SettingsHeading("连接与隐私")
+        SettingsList{
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text("配对信息与聊天缓存加密保存在手机上。",style=MaterialTheme.typography.bodyMedium)
+                Text("回到应用会自动重连并同步状态。开启后台任务提醒后，锁屏时也能收到通知。",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                Text("要撤销手机访问权限，请在电脑配对页面撤销设备。",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            }
+            HorizontalDivider(color=colors.outlineVariant.copy(alpha=.65f))
+            TextButton(onClick={forget=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                Text("移除当前电脑和缓存",Modifier.fillMaxWidth(),textAlign=TextAlign.Center,color=colors.error)
             }
         }
-        OutlinedButton(onClick={forget=true},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=MaterialTheme.shapes.medium){Text("移除当前电脑和缓存",color=MaterialTheme.colorScheme.error)}
-        ContactEntry(account)
-        UpdateEntry()
+        SettingsHeading("关于")
+        SettingsList{
+            ContactEntry(account)
+            SettingsDivider()
+            UpdateEntry()
+        }
     }
     if(forget)AlertDialog(onDismissRequest={forget=false},title={Text("移除本机连接？")},text={Text("清除手机保存的配对信息、草稿和缓存，电脑上的对话仍然保留。")},confirmButton={TextButton(onClick={model.forget();forget=false}){Text("移除")}},dismissButton={TextButton(onClick={forget=false}){Text("取消")}})
 }

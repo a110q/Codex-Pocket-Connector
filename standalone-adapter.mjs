@@ -1,4 +1,4 @@
-import { approvalResponse, APPROVAL_METHODS } from './approvals.mjs';
+import { approvalResponse, APPROVAL_METHODS, checkApproval, pendingRequest } from './approvals.mjs';
 import { ExtensionTools } from './extensions-tools.mjs';
 import { WorkspaceTools } from './workspace-tools.mjs';
 import { attachmentText } from './file-uploads.mjs';
@@ -53,6 +53,9 @@ function queuedPhoto(part, cwd) {
 const threadHasActiveWork = state => state.status?.type === 'active' ||
   (state.status?.type !== 'idle' && state.turns?.some(turn => turn.status === 'inProgress')) ||
   state.requests?.some(request => !request.completed);
+const approvalFlags = new Set(['waitingOnApproval', 'waitingForApproval', 'awaitingApproval']);
+const awaitingApproval = status => approvalFlags.has(status?.type) ||
+  (status?.type === 'active' && Array.isArray(status.activeFlags) && status.activeFlags.some(flag => approvalFlags.has(flag?.type ?? flag)));
 
 export class StandaloneAdapter extends DesktopAdapter {
   constructor(options = {}) {
@@ -62,6 +65,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.nextAutomaticReset = 0;
     this.sharedDesktop = null; this.sharedConnecting = null; this.sharedRetryAt = 0; this.sharedGeneration = 0;
     this.sharedThreads = new Set(); this.sharedAttachments = new Map(); this.approvalServers = new Map();
+    this.joiningApprovals = new Map();
     this.queueUnsupportedServers = new WeakSet();
     this.queueWriteUnsupported = new WeakSet();
     this.largeHistories = new Map();
@@ -89,6 +93,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.server.on('disconnect', error => {
       this.stopRuntimeMonitor();
       this.stopDesktopManagementMonitor();
+      this.forgetApprovals(this.server);
       for (const id of this.ownedThreads) if (!this.threadServers.has(id)) this.ownedThreads.delete(id);
       if (this.ready) { this.ready = false; this.emit('event', { type: 'desktop.disconnected', error: error.message }); }
     });
@@ -152,15 +157,19 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (this.options.codexHome) env.CODEX_HOME = this.options.codexHome;
     return new AppServerClient({ ...this.options, env, controlSocket: undefined, proxy: true, timeoutMs: this.options.sharedTimeoutMs ?? 2500 });
   }
-  forgetSharedThread(threadId, client) {
-    this.sharedThreads.delete(threadId);
-    for (const [key, server] of this.approvalServers) if (server === client && this.approvals.get(key)?.params?.threadId === threadId) {
+  forgetApprovals(client, threadId) {
+    for (const [key, server] of this.approvalServers) if (server === client && (threadId == null || this.approvals.get(key)?.params?.threadId === threadId)) {
       this.approvals.delete(key); this.approvalServers.delete(key);
     }
+  }
+  forgetSharedThread(threadId, client) {
+    this.sharedThreads.delete(threadId);
+    this.forgetApprovals(client, threadId);
   }
   disconnectSharedDesktop(client) {
     if (!client || this.sharedDesktop !== client) return;
     this.sharedGeneration++; this.sharedDesktop = null;
+    this.joiningApprovals.clear();
     for (const id of this.sharedThreads) this.forgetSharedThread(id, client);
     client.close();
   }
@@ -182,10 +191,19 @@ export class StandaloneAdapter extends DesktopAdapter {
     const transport = localMac ? 'shared-socket' : 'shared-proxy';
     const diagnostic = (event, error) => this.emit('diagnostic', { event, details: { stage: transport, transport, ...(error?.code != null ? { code: error.code } : {}) } });
     client.on('diagnostic', value => this.emit('diagnostic', value));
-    client.on('notification', message => { if (this.sharedDesktop === client) this.onServerEvent(message); });
+    client.on('notification', message => {
+      if (this.sharedDesktop !== client) return;
+      const replay = this.joiningApprovals.get(message.params?.threadId);
+      if (message.method === 'serverRequest/resolved') replay?.delete(String(message.params?.requestId));
+      if (message.method === 'turn/completed') replay?.clear();
+      this.onServerEvent(message);
+    });
     client.on('request', message => {
       // Do not reject desktop requests we do not implement or have not joined.
-      if (this.sharedDesktop === client && this.sharedThreads.has(message.params?.threadId) && APPROVAL_METHODS.has(message.method)) this.onServerRequest(message, client);
+      if (this.sharedDesktop !== client || !APPROVAL_METHODS.has(message.method)) return;
+      const id = message.params?.threadId;
+      if (this.sharedThreads.has(id)) this.onServerRequest(message, client);
+      else this.joiningApprovals.get(id)?.set(String(message.id), message);
     });
     client.on('disconnect', error => {
       if (this.sharedDesktop !== client) return;
@@ -250,11 +268,18 @@ export class StandaloneAdapter extends DesktopAdapter {
         // Joining an already-loaded thread subscribes this client to the same
         // writer. No second app-server process or new thread is created.
         if (!this.sharedThreads.has(threadId)) {
-          const response = await client.request('thread/resume', { threadId, excludeTurns: true });
+          // JSON-RPC can deliver an existing request before resolving resume.
+          // Keep it private until this exact connection and chat are verified.
+          const replay = new Map();
+          this.joiningApprovals.set(threadId, replay);
+          let response;
+          try { response = await client.request('thread/resume', { threadId, excludeTurns: true }); }
+          finally { if (this.joiningApprovals.get(threadId) === replay) this.joiningApprovals.delete(threadId); }
           if (!current()) return false;
           if (response.thread?.id !== threadId || (original && (response.thread.path !== original.path || response.thread.cwd !== original.cwd))) throw new Error('Codex 返回的对话与请求不一致。');
           this.sharedThreads.add(threadId);
           this.rememberSettings(response);
+          for (const message of replay.values()) this.onServerRequest(message, client);
           this.emit('diagnostic', { event: 'desktop.shared.thread.attached', details: { stage } });
         }
         this.ownerErrors.delete(`local:${threadId}`);
@@ -275,9 +300,9 @@ export class StandaloneAdapter extends DesktopAdapter {
       client.on('notification', message => this.onServerEvent(message));
       client.on('request', message => this.onServerRequest(message, client));
       client.on('disconnect', () => {
+        this.forgetApprovals(client);
         for (const [id, server] of this.threadServers) if (server === client) {
           this.threadServers.delete(id); this.ownedThreads.delete(id);
-          for (const [key, request] of this.approvals) if (request.params.threadId === id) { this.approvals.delete(key); this.approvalServers.delete(key); }
           this.wakeThreadManagement(id);
         }
       });
@@ -331,7 +356,10 @@ export class StandaloneAdapter extends DesktopAdapter {
       const old = threads.get(value.id) ?? {};
       threads.set(value.id, { ...old, id: value.id, kind: 'codex', hostId: 'local', title: value.name || old.title || value.preview || '新对话', cwd: value.cwd,
         projectId: old.membershipKnown ? old.projectId : value.projectId, archived: value._pocketArchived ?? old.archived ?? false,
-        status: value.status?.type ?? 'unknown', model: value.model, reasoningEffort: value.reasoningEffort,
+        // The catalog may be the only status source for an unopened desktop chat.
+        // Keep its waiting flag for the workspace; only a live read can supply the request.
+        status: awaitingApproval(value.status) ? 'waitingForApproval' : value.status?.type ?? 'unknown',
+        model: value.model, reasoningEffort: value.reasoningEffort,
         updatedAt: new Date(value.updatedAt * 1000).toISOString(), recencyAt: new Date((value.recencyAt ?? value.updatedAt) * 1000).toISOString() });
     }
     for (const [id, status] of runtime) {
@@ -566,7 +594,10 @@ export class StandaloneAdapter extends DesktopAdapter {
     try { return await pending; } finally { if (this.threadQueues.get(threadId) === pending) this.threadQueues.delete(threadId); }
   }
   hasPendingApproval(threadId) {
-    return [...this.approvals.values()].some(request => request.params?.threadId === threadId && !request.completed);
+    return this.pendingApprovals(threadId).length > 0;
+  }
+  pendingApprovals(threadId) {
+    return [...this.approvals.values()].filter(request => request.params?.threadId === threadId && !request.completed);
   }
   async releaseThread(threadId) {
     return this.withThread(threadId, () => this.releaseThreadLocked(threadId));
@@ -688,7 +719,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     else if (thread.historyMode !== 'paginated') turns = thread.turns;
     if (!Array.isArray(turns)) throw protocolMismatch();
     const old = this.states.get(threadId) ?? {};
-    const state = { ...old, ...thread, title: thread.name || old.title || thread.preview || '新对话', turns, threadRuntimeStatus: thread.status, turnsPagination: { hasLoadedOldest }, requests: [...this.approvals.values()].filter(r => r.params.threadId === threadId), latestModel: thread.model ?? old.latestModel, latestReasoningEffort: thread.reasoningEffort ?? old.latestReasoningEffort };
+    const state = { ...old, ...thread, title: thread.name || old.title || thread.preview || '新对话', turns, threadRuntimeStatus: thread.status, turnsPagination: { hasLoadedOldest }, requests: this.pendingApprovals(threadId), latestModel: thread.model ?? old.latestModel, latestReasoningEffort: thread.reasoningEffort ?? old.latestReasoningEffort };
     this.states.set(threadId, state); return state;
   }
   async readThread(args, options = {}) {
@@ -724,6 +755,22 @@ export class StandaloneAdapter extends DesktopAdapter {
     const state = await this.storedState(threadId);
     const live = this.ownedThreads.has(threadId) || (shared && this.sharedThreads.has(threadId) && !!this.sharedDesktop);
     if (!live && options.liveOnly) throw this.ownerUnavailable(threadId);
+    if (shared && live && this.sharedDesktop === server) {
+      // Some writers only report the waiting flag to a late subscriber. Only
+      // the original owner's live snapshot can supply an actionable request.
+      const key = `local:${threadId}`;
+      if (!state.requests?.length && awaitingApproval(state.status)) {
+        const owner = await this.desktopOwner(threadId);
+        if (owner && this.sharedDesktop === server && !this.hasPendingApproval(threadId)) try {
+          const snapshot = await super.readThread(args, { owner, liveOnly: true, loadHistory: false, refresh: true });
+          if (snapshot.requests.length && !this.hasPendingApproval(threadId)) return { ...snapshot, live: true };
+        } catch (error) { if (!this.ready) throw error; }
+        if (!this.ready || this.serverFor(threadId) !== server) throw new Error('审批连接已变化，请刷新对话。');
+        // The shared request can arrive while the desktop owner is being found.
+        state.requests = this.pendingApprovals(threadId);
+      }
+      this.unfollowThread(key);
+    }
     const queuedMessages = server === this.serverFor(threadId) ? this.normalizeServerQueue(threadId, queue, state) : [];
     const snapshot = normalizeSnapshot(state, { queuedMessages, live });
     if (state.turnsPagination?.hasLoadedOldest === false) {
@@ -1205,8 +1252,18 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (!APPROVAL_METHODS.has(message.method)) {
       server.send({ id: message.id, error: { code: -32601, message: 'Codex Pocket does not support this request type.' } }); return;
     }
-    this.approvals.set(`${message.params.threadId}:${message.id}`, { ...message, completed: false });
-    this.approvalServers.set(`${message.params.threadId}:${message.id}`, server);
+    const threadId = message.params?.threadId;
+    if (!threadId || message.id == null) return;
+    const key = `${threadId}:${message.id}`;
+    if (!pendingRequest(message, threadId)) {
+      // A closed replay may retire a prior request only on its original connection.
+      if (this.approvalServers.get(key) !== server) return;
+      this.approvals.delete(key);
+      this.approvalServers.delete(key);
+    } else {
+      this.approvals.set(key, { ...message });
+      this.approvalServers.set(key, server);
+    }
     this.onServerEvent({ params: message.params });
   }
   saveThreadManagement(threadId, entry) {
@@ -1523,12 +1580,20 @@ export class StandaloneAdapter extends DesktopAdapter {
         return server.request('turn/interrupt', { threadId: args.threadId, turnId });
       }
       case 'approval.respond': {
-        const pending = this.approvals.get(`${args.threadId}:${args.requestId}`) ?? [...this.approvals.values()].find(p => String(p.id) === String(args.requestId));
-        if (!pending) return super.call(action, args);
-        if (pending.params.threadId !== args.threadId) throw new Error('权限请求属于其他对话');
+        const key = `${args.threadId}:${args.requestId}`;
+        const pending = this.approvals.get(key);
+        if (!pending) {
+          if (!this.snapshots.has(`local:${args.threadId}`) && [...this.approvals.values()].some(p => String(p.id) === String(args.requestId))) {
+            throw notSubmitted(new Error('权限请求属于其他对话'));
+          }
+          return super.call(action, args);
+        }
+        checkApproval(pending, args);
         const result=approvalResponse(pending,args);
-        const key = `${args.threadId}:${pending.id}`;
-        (this.approvalServers.get(key) ?? this.serverFor(args.threadId)).send({ id: pending.id, result }); this.approvals.delete(key); this.approvalServers.delete(key); this.onServerEvent({ params: pending.params }); return { submitted: true };
+        const server = this.approvalServers.get(key);
+        if (!server || server !== this.serverFor(args.threadId)) throw notSubmitted(new Error('审批连接已变化，请刷新对话后重新核对。'));
+        server.send({ id: pending.id, result });
+        this.approvals.delete(key); this.approvalServers.delete(key); this.onServerEvent({ params: pending.params }); return { submitted: true };
       }
       default: return super.call(action, args);
     }
@@ -1536,7 +1601,7 @@ export class StandaloneAdapter extends DesktopAdapter {
   close() {
     this.sharedGeneration++;
     if (this.sharedDesktop) this.disconnectSharedDesktop(this.sharedDesktop);
-    this.sharedAttachments.clear(); this.sharedThreads.clear(); this.approvalServers.clear();
+    this.sharedAttachments.clear(); this.sharedThreads.clear(); this.joiningApprovals.clear(); this.approvalServers.clear(); this.approvals.clear();
     this.managementGeneration++; clearTimeout(this.managementTimer); this.managementTimer = null; this.managementWakeups.clear();
     this.initializationAttempt = null;
     this.stopRuntimeMonitor();

@@ -203,6 +203,31 @@ test('unopened desktop chats get live runtime summaries instead of a separate se
   assert.equal((await a.listThreads()).threads[0].projectId,'project');
 });
 
+test('terminal approval flags reach the workspace before a chat is opened, without superseding live completion', async t => {
+  const server = new Server();
+  let status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+  server.pages = async method => {
+    assert.equal(method, 'thread/list');
+    return [{ id: 'qa', status, updatedAt: 1 }];
+  };
+  const adapter = fixtureAdapter({ server, catalog: false });
+  t.after(() => adapter.close());
+  const summary = async () => (await adapter.listThreads()).threads[0];
+  assert.equal((await summary()).status, 'waitingForApproval');
+  status = { type: 'active', activeFlags: [{ type: 'waitingOnApproval' }] };
+  assert.equal((await summary()).status, 'waitingForApproval');
+  status = { type: 'active', activeFlags: [] };
+  assert.equal((await summary()).status, 'active');
+  status = { type: 'idle', activeFlags: ['waitingOnApproval'] };
+  assert.equal((await summary()).status, 'idle');
+  status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+  adapter.runtimeReader = { async connect() {}, async read() { return new Map([['qa', { status: 'idle' }]]); }, close() {} };
+  assert.equal((await summary()).status, 'idle');
+  assert.equal(adapter.approvals.size, 0);
+  assert.deepEqual(server.calls, []);
+  assert.deepEqual(server.replies, []);
+});
+
 test('Pocket-owned runtime comes from its own process and replaces active status on completion', async t => {
   const server=new Server();server.pages=async()=>[{id:'qa',status:{type:'notLoaded'},updatedAt:1}];
   let status='active';const requests=[];

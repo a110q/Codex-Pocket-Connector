@@ -158,18 +158,83 @@ internal fun supportsForm(schema:JSONObject)=supportsSimpleForm(normalizedForm(s
     }
 }
 
-@Composable fun ApprovalDecisionList(request:JSONObject,model:PocketModel,onSubmitted:()->Unit){
-    val params=request.optJSONObject("params")?:JSONObject();val available=params.optJSONArray("availableDecisions")
-    val choices=if(available!=null)(0 until available.length()).map{available.get(it)}else listOf("accept","acceptForSession","decline","cancel")
-    val amendments=buildList<Any>{addAll(choices);params.optJSONArray("proposedNetworkPolicyAmendments")?.objects()?.forEach{rule->val decision=JSONObject().put("applyNetworkPolicyAmendment",JSONObject().put("network_policy_amendment",rule));if(none{it.toString()==decision.toString()})add(decision)};params.optJSONArray("proposedExecpolicyAmendment")?.let{prefix->val decision=JSONObject().put("acceptWithExecpolicyAmendment",JSONObject().put("execpolicy_amendment",prefix));if(none{it.toString()==decision.toString()})add(decision)}}
-    params.optJSONObject("networkApprovalContext")?.let{Text("网络目标：${it.optString("host")} (${it.optString("protocol")})",fontWeight=FontWeight.Medium)}
+internal fun JSONObject.approvalHost(): String? =
+    (opt("host") as? String)?.takeIf { it.isNotBlank() }
+
+// Explicit choices belong to this request. A proposed rule alone does not expand that list.
+internal fun approvalDecisions(request: JSONObject): List<Any> {
+    val params = request.optJSONObject("params") ?: return emptyList()
+    val canReview = request.optString("method") != "item/commandExecution/requestApproval" || when {
+        !params.isNull("networkApprovalContext") -> params.optJSONObject("networkApprovalContext")?.approvalHost() != null
+        else -> !(params.opt("command") as? String).isNullOrBlank()
+    }
+    val offered = params.optJSONArray("availableDecisions")
+    val base = listOf("accept", "acceptForSession", "decline", "cancel")
+    val choices = buildList<Any> {
+        if (offered != null) {
+            for (i in 0 until offered.length()) add(offered.get(i))
+        } else if (params.isNull("availableDecisions")) {
+            addAll(base)
+            params.optJSONArray("proposedNetworkPolicyAmendments").objects().forEach { rule ->
+                add(JSONObject().put("applyNetworkPolicyAmendment", JSONObject().put("network_policy_amendment", rule)))
+            }
+            params.optJSONArray("proposedExecpolicyAmendment")?.let { prefix ->
+                add(JSONObject().put("acceptWithExecpolicyAmendment", JSONObject().put("execpolicy_amendment", prefix)))
+            }
+        }
+    }
+    return choices.filter { choice ->
+        if (!canReview) return@filter choice == "decline" || choice == "cancel"
+        when (choice) {
+            is String -> choice in base
+            is JSONObject -> approvalRuleLabel(choice) != null
+            else -> false
+        }
+    }.distinctBy { it.toString() }
+}
+
+private fun approvalRuleLabel(choice: JSONObject): String? {
+    if (choice.length() != 1) return null
+    choice.optJSONObject("applyNetworkPolicyAmendment")?.optJSONObject("network_policy_amendment")?.let { rule ->
+        val host = rule.approvalHost() ?: return null
+        return when (rule.optString("action")) {
+            "allow" -> "保存允许规则 · $host"
+            "deny" -> "保存拒绝规则 · $host"
+            else -> null
+        }
+    }
+    val prefix = choice.optJSONObject("acceptWithExecpolicyAmendment")?.optJSONArray("execpolicy_amendment")
+    return if (prefix != null && prefix.length() > 0) "保存命令前缀规则：$prefix" else null
+}
+
+@Composable internal fun ApprovalDecisionList(
+    request: JSONObject, model: PocketModel, separateActions: Boolean = false, onSubmitted: () -> Unit
+) {
+    val options = approvalDecisions(request)
+    val secondary = if (separateActions) options.filter { it != "accept" && it != "decline" } else options
+    if (options.isEmpty()) {
+        Text("电脑没有提供可用的审批选项，请在电脑处理。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    if (secondary.isEmpty()) return
     HorizontalDivider()
-    Text("授权范围",style=MaterialTheme.typography.titleMedium)
-    if("acceptForSession" in choices)Text(
-        if("accept" in choices)"「允许本次」只针对当前请求；「本次会话允许」在当前会话内持续有效。"
-        else "「本次会话允许」在当前会话内持续有效。",style=MaterialTheme.typography.bodyMedium)
-    if(amendments.any{it is JSONObject})Text("保存规则会影响今后匹配该规则的请求。",color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.bodyMedium)
-    amendments.forEach{choice->val label=if(choice is JSONObject){val network=choice.optJSONObject("applyNetworkPolicyAmendment")?.optJSONObject("network_policy_amendment");if(network!=null)"${if(network.optString("action")=="allow")"保存允许规则"else"保存拒绝规则"} · ${network.optString("host")}"else"保存命令前缀规则：${choice.optJSONObject("acceptWithExecpolicyAmendment")?.optJSONArray("execpolicy_amendment")}"}else when(choice.toString()){ "accept"->"允许本次";"acceptForSession"->"本次会话允许";"decline"->"拒绝";"cancel"->"取消请求";else->choice.toString()}
-        OutlinedButton(onClick={model.approve(request,choice);onSubmitted()},enabled=model.canRespond(request),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=MaterialTheme.shapes.medium){Text(label,fontSize=14.sp)}
+    Text(if (separateActions) "其他选项" else "授权范围", style = MaterialTheme.typography.titleMedium)
+    if ("acceptForSession" in options) Text(
+        "「本次会话允许」在当前会话内持续有效。", style = MaterialTheme.typography.bodyMedium)
+    if (options.any { it is JSONObject }) Text("保存规则会影响今后匹配该规则的请求。",
+        color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodyMedium)
+    secondary.forEach { choice ->
+        val label = when (choice) {
+            "accept" -> "允许本次"
+            "acceptForSession" -> "本次会话允许"
+            "decline" -> "拒绝"
+            "cancel" -> "取消请求"
+            is JSONObject -> approvalRuleLabel(choice)
+            else -> null
+        } ?: return@forEach
+        OutlinedButton(
+            onClick = { model.approve(request, choice); onSubmitted() }, enabled = model.canRespond(request),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium
+        ) { Text(label, fontSize = 14.sp) }
     }
 }

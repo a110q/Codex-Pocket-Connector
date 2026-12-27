@@ -1,4 +1,4 @@
-import { approvalResponse } from './approvals.mjs';
+import { approvalResponse, approvalVersion, checkApproval, pendingRequest } from './approvals.mjs';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
@@ -323,6 +323,31 @@ function contentText(content) {
 
 function userItemText(item) { return contentText(item.content) || contentText(item.input) || (typeof item.text === 'string' ? item.text : ''); }
 
+// An item's own clock is independent of the turn, which may span many steps.
+// Keep the desktop's millisecond precision and never assume a local time zone.
+function itemTime(value, milliseconds = false) {
+  if (typeof value === 'string') {
+    if (/^\d+(?:\.\d+)?$/.test(value)) value = Number(value);
+    else if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) {
+      value = Date.parse(value);
+      milliseconds = true;
+    }
+  }
+  if (!Number.isFinite(value)) return;
+  const ms = Math.trunc(milliseconds || value >= 1e11 ? value : value * 1000);
+  if (ms > 0 && ms <= 8.64e15) return ms;
+}
+
+function itemTiming(item) {
+  const createdAt = itemTime(item.createdAtMs, true) ?? itemTime(item.createdAt)
+    ?? itemTime(item.timestampMs, true) ?? itemTime(item.timestamp)
+    ?? itemTime(item.startedAtMs, true) ?? itemTime(item.startedAt);
+  return {
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    ...(Number.isSafeInteger(item.durationMs) && item.durationMs >= 0 ? { durationMs: item.durationMs } : {}),
+  };
+}
+
 function userMessage(text, parts) {
   // Image authority comes from typed desktop input, never from a path in text.
   const attachments = [...new Set((parts ?? []).filter(part => part?.type === 'localImage' && typeof part.path === 'string' && (path.isAbsolute(part.path)||path.win32.isAbsolute(part.path))).map(part => part.path))].map(path => ({ type: 'image', path }));
@@ -408,7 +433,7 @@ export function checkContinuation(args, snapshot) {
   }
 }
 
-export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', revision = null, queuedMessages = [], live = true } = {}) {
+export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', revision = null, queuedMessages = [], live = true, streamId } = {}) {
   const turns = orderedTurns(state); const messages = []; const artifacts = []; const diffs = [];
   const userItems = turns.flatMap(turn => turn.items ?? []).filter(item => item.type === 'userMessage');
   const userIds = new Set(userItems.map(item => item.id).filter(Boolean));
@@ -435,7 +460,8 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
       if ((text || input.attachments?.length) && ![...delegationTexts.values()].includes(text)) messages.push({ id: `${turnId}:input`, turnId, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input });
     }
     for (const [index, item] of items.entries()) {
-      const base = { id: item.id ?? `${turnId}:item:${index}`, turnId, type: item.type, status: item.status };
+      const identity = { id: item.id ?? `${turnId}:item:${index}`, turnId, type: item.type, status: item.status };
+      const base = { ...identity, ...itemTiming(item) };
       if (item.type === 'userMessage' || item.type === 'steeringUserMessage') {
         // A desktop steering placeholder can survive in an older turn after
         // the accepted user message appears in canonical history. Match only
@@ -454,7 +480,7 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
         const output = item.aggregatedOutput ?? item.output ?? '';
         messages.push({ ...base, role: 'tool', title: '命令执行', text: typeof output === 'string' ? output : output.text ?? JSON.stringify(output, null, 2), sourceTruncated: output?.truncated === true, detail: JSON.stringify(item, null, 2), command: item.command, cwd: item.cwd, exitCode: item.exitCode });
       } else if (item.type === 'fileChange') {
-        diffs.push({ ...base, changes: item.changes ?? [] });
+        diffs.push({ ...identity, changes: item.changes ?? [] });
         messages.push({ ...base, role: 'tool', title: '文件修改', text: (item.changes ?? []).map(change => `${change.path}\n${change.diff ?? ''}`).join('\n'), detail: JSON.stringify(item, null, 2) });
       } else if (item.type === 'reasoning') {
         // Only desktop-visible summaries are transportable. Never forward raw
@@ -469,7 +495,7 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
         if (['imageGeneration', 'imageView'].includes(item.type)) {
           const imagePath = item.savedPath ?? item.path ?? item.result;
           if (typeof imagePath === 'string' && (path.isAbsolute(imagePath)||path.win32.isAbsolute(imagePath))) {
-            artifacts.push({ ...base, path: imagePath });
+            artifacts.push({ ...identity, path: imagePath });
             // This is only a reference. FileAccess grants no user-upload
             // exception to tool records; the project boundary still applies.
             if (/\.(?:png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(imagePath)) message.attachments = [{ type:'image', path:imagePath }];
@@ -504,7 +530,8 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
       model: settings.model, reasoningEffort: settings.reasoningEffort, settings, currentPermissions: state.currentPermissions ?? null, updatedAt: state.updatedAt,
       ...(Number.isFinite(completedAt) && completedAt > 0 ? { lastTurnCompletedAt: completedAt < 1e11 ? completedAt * 1000 : completedAt } : {}),
       lastTurnId: last?.turnId ?? last?.id ?? null, lastTurnStatus: unconfirmed ? 'unknown' : last?.status ?? null, activeTurnId: activeTurn?.turnId ?? activeTurn?.id ?? null },
-    messages, requests: (state.requests ?? []).map(request => ({ id: request.id, method: request.method, params: request.params })),
+    messages, requests: (state.requests ?? []).filter(request => pendingRequest(request, state.id))
+      .map(request => ({ id: request.id, method: request.method, params: request.params, requestVersion: approvalVersion(request, streamId) })),
     tokenUsage: state.latestTokenUsageInfo ?? state.tokenUsage ?? null,
     artifacts, diffs, revision, source: 'desktop-live',
     historyComplete: state.turnHistory?.history?.isComplete ?? state.turnsPagination?.hasLoadedOldest ?? false,
@@ -643,7 +670,14 @@ export class DesktopAdapter extends EventEmitter {
     const snapshot = this.snapshots.get(key);
     if (!snapshot) return null;
     const sub = this.subscriptions.get(key);
-    return snapshot.normalized ??= { ...normalizeSnapshot(snapshot.state, { hostId: sub?.hostId ?? 'local', revision: snapshot.revision, queuedMessages: sub?.queuedMessages }), streamId: sub?.streamId, queueRevision: sub?.queueRevision ?? 0 };
+    if (!snapshot.normalized) {
+      const data = normalizeSnapshot(snapshot.state, { hostId: sub?.hostId ?? 'local', revision: snapshot.revision, queuedMessages: sub?.queuedMessages, streamId: sub?.streamId });
+      for (const version of sub?.submittedApprovals ?? []) {
+        if (!data.requests.some(request => request.requestVersion === version)) sub.submittedApprovals.delete(version);
+      }
+      snapshot.normalized = { ...data, streamId: sub?.streamId, queueRevision: sub?.queueRevision ?? 0 };
+    }
+    return snapshot.normalized;
   }
   setQueuedMessages(key, messages, { server = false } = {}) {
     const sub = this.subscriptions.get(key);
@@ -774,6 +808,15 @@ export class DesktopAdapter extends EventEmitter {
     const response = await this.request('thread-owner-discovery', { conversationId: threadId, hostId });
     const key = `${hostId}:${threadId}`; this.owners.set(key, response.handledByClientId); return response.handledByClientId;
   }
+  unfollowThread(key) {
+    const sub = this.subscriptions.get(key);
+    if (!sub) return;
+    this.subscriptions.delete(key); this.snapshots.delete(key); this.owners.delete(key);
+    clearTimeout(this.streamTimers.get(key)); this.streamTimers.delete(key);
+    if (sub.owner) try {
+      this.broadcast('thread-stream-following-changed', { conversationId: sub.threadId, hostId: sub.hostId, following: false }, [sub.owner]);
+    } catch { /* The original owner may already have disconnected. */ }
+  }
   async readThread(args, { owner: knownOwner, liveOnly = false, loadHistory = true, refresh = false } = {}) {
     const threadId = requireString(args.threadId, 'threadId'); const hostId = args.hostId ?? 'local'; const key = `${hostId}:${threadId}`;
     try {
@@ -788,10 +831,7 @@ export class DesktopAdapter extends EventEmitter {
       }
       // The phone displays one chat at a time; retain only a small recent set.
       while (this.subscriptions.size > 4) {
-        const [oldKey, old] = this.subscriptions.entries().next().value;
-        this.broadcast('thread-stream-following-changed', { conversationId: old.threadId, hostId: old.hostId, following: false }, this.owners.has(oldKey) ? [this.owners.get(oldKey)] : undefined);
-        this.subscriptions.delete(oldKey); this.snapshots.delete(oldKey); this.owners.delete(oldKey);
-        clearTimeout(this.streamTimers.get(oldKey)); this.streamTimers.delete(oldKey);
+        this.unfollowThread(this.subscriptions.keys().next().value);
       }
       await this.refreshQueuedMessages();
       if (this.subscriptions.get(key) !== sub) throw new Error('Desktop subscription changed');
@@ -972,15 +1012,35 @@ export class DesktopAdapter extends EventEmitter {
       }
       case 'approval.respond': {
         const threadId = requireString(args.threadId, 'threadId'); const hostId = args.hostId ?? 'local';
-        const snapshot = this.snapshots.get(`${hostId}:${threadId}`);
-        const request = snapshot?.state.requests?.find(item => String(item.id) === String(args.requestId) && item.completed !== true);
-        if (!request) throw new Error('Approval is no longer pending; refresh the thread');
+        const key = `${hostId}:${threadId}`, sub = this.subscriptions.get(key);
+        const current = () => {
+          const state = this.snapshots.get(key)?.state;
+          if (sub !== this.subscriptions.get(key) || sub?.resyncRequestedAt || sub?.snapshotFailed || (state?.id != null && state.id !== threadId)) return;
+          return state?.requests?.find(item => pendingRequest(item, threadId) && String(item.id) === String(args.requestId));
+        };
+        const request = current();
+        const requestVersion = checkApproval(request, args, sub?.streamId);
         const result=approvalResponse(request,args);
         const method=request.method==='item/commandExecution/requestApproval'?'thread-follower-command-approval-decision':request.method==='item/fileChange/requestApproval'?'thread-follower-file-approval-decision':request.method==='item/permissions/requestApproval'?'thread-follower-permissions-request-approval-response':request.method==='mcpServer/elicitation/request'?'thread-follower-submit-mcp-server-elicitation-response':'thread-follower-submit-user-input';
         const response=['item/commandExecution/requestApproval','item/fileChange/requestApproval'].includes(request.method)?result:{response:result};
-        const owner = await this.owner(threadId, hostId);
-        if (!this.snapshots.get(`${hostId}:${threadId}`)?.state.requests?.some(item => item.id === request.id && item.method === request.method && item.completed !== true)) throw new Error('Approval is no longer pending; refresh the thread');
-        return (await this.request(method, { conversationId: threadId, requestId: request.id, ...response }, { hostId, targetClientId: owner })).result;
+        let owner;
+        try { owner = await this.owner(threadId, hostId); }
+        catch (error) { throw Object.assign(error, { notSubmitted: true }); }
+        if (!owner || (sub && sub.owner !== owner)) throw Object.assign(new Error('电脑上的对话连接已变化，请刷新后重新核对审批。'), { notSubmitted: true });
+        checkApproval(current(), { ...args, requestVersion }, sub?.streamId);
+        // A successful response can precede the patch removing the request.
+        // Two taps (even under distinct command IDs) must not send two decisions.
+        if (sub) {
+          sub.submittedApprovals ??= new Set();
+          if (sub.submittedApprovals.has(requestVersion)) throw Object.assign(new Error('已提交这条审批，请刷新对话查看结果。'), { notSubmitted: true });
+          sub.submittedApprovals.add(requestVersion);
+        }
+        try {
+          return (await this.request(method, { conversationId: threadId, requestId: request.id, ...response }, { hostId, targetClientId: owner })).result;
+        } catch (error) {
+          if (error.rejected || error.notSubmitted) sub?.submittedApprovals.delete(requestVersion);
+          throw error;
+        }
       }
       default: throw new Error('Unsupported phone action');
     }

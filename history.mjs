@@ -7,6 +7,8 @@ function compact(message) {
   const text = String(message.text ?? ''), detail = message.detail ?? text;
   const end = text.length > 4000 && /[\uD800-\uDBFF]/.test(text[3999]) ? 3999 : 4000;
   return { id: message.id, key: keyOf(message), turnId: message.turnId, order: message.order, role: message.role, type: message.type, status: message.status, title: message.title, tool: message.tool,
+    ...(Number.isSafeInteger(message.createdAt) && message.createdAt > 0 && message.createdAt <= 8.64e15 ? { createdAt: message.createdAt } : {}),
+    ...(Number.isSafeInteger(message.durationMs) && message.durationMs >= 0 ? { durationMs: message.durationMs } : {}),
     ...(message.type === 'queuedUserMessage' && message.queueVersion ? { queueVersion: message.queueVersion, queueActions: message.queueActions } : {}),
     ...(message.type === 'queuedUserMessage' && message.queueImageCount ? { queueImageCount: message.queueImageCount } : {}),
     ...(message.role === 'user' && typeof message.clientUserMessageId === 'string' && message.clientUserMessageId.length <= 256

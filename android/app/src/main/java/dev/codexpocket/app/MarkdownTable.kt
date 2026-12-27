@@ -56,7 +56,10 @@ internal class MarkdownTextView(context:Context):TextView(context){
         super.onLayout(changed,left,top,right,bottom)
         val available=right-left-compoundPaddingLeft-compoundPaddingRight
         if(available>0&&layout!=null&&layout.width!=available){
-            super.onMeasure(MeasureSpec.makeMeasureSpec(right-left,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED))
+            // Bypass any cached result for the prefetch width, but still let
+            // View.measure update the framework's measurement and layout flags.
+            forceLayout()
+            measure(MeasureSpec.makeMeasureSpec(right-left,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED))
             super.onLayout(true,left,top,right,bottom)
             requestLayout()
         }

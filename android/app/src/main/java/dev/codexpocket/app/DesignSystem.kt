@@ -98,6 +98,28 @@ object PocketPalette {
             "终端"->{rect(.1f,.14f,.8f,.72f);line(.25f,.33f,.4f,.48f);line(.4f,.48f,.25f,.63f);line(.51f,.64f,.72f,.64f)}
             "会话"->{rect(.13f,.16f,.74f,.58f,.15f);line(.3f,.74f,.23f,.87f);line(.23f,.87f,.48f,.74f);for(x in listOf(.33f,.5f,.67f))drawCircle(color,s*.028f,Offset(s*x,s*.45f))}
             "电脑"->{rect(.1f,.13f,.8f,.58f);line(.5f,.72f,.5f,.88f);line(.3f,.88f,.7f,.88f)}
+            "用户","用户组"->{
+                val group=kind=="用户组"
+                val center=if(group).38f else .5f
+                val width=if(group).58f else .67f
+                drawCircle(color,.18f*s,Offset(center*s,.31f*s),style=stroke)
+                drawArc(color,180f,180f,false,Offset((center-width/2)*s,.61f*s),Size(width*s,.48f*s),style=stroke)
+                if(group){
+                    drawArc(color,-76f,152f,false,Offset(.47f*s,.13f*s),Size(.36f*s,.36f*s),style=stroke)
+                    drawArc(color,-71f,71f,false,Offset(.45f*s,.61f*s),Size(.46f*s,.48f*s),style=stroke)
+                }
+            }
+            "通知"->{
+                val bell=Path().apply{
+                    moveTo(.16f*s,.72f*s)
+                    cubicTo(.34f*s,.5f*s,.13f*s,.18f*s,.5f*s,.18f*s)
+                    cubicTo(.87f*s,.18f*s,.66f*s,.5f*s,.84f*s,.72f*s)
+                    close()
+                }
+                drawPath(bell,color,style=stroke)
+                line(.5f,.11f,.5f,.17f)
+                drawArc(color,25f,130f,false,Offset(.4f*s,.69f*s),Size(.2f*s,.2f*s),style=stroke)
+            }
             "搜索"->{drawCircle(color,s*.28f,Offset(s*.43f,s*.43f),style=stroke);line(.65f,.65f,.87f,.87f)}
             "新增"->{line(.5f,.2f,.5f,.8f);line(.2f,.5f,.8f,.5f)}
             "返回"->{line(.63f,.2f,.33f,.5f);line(.33f,.5f,.63f,.8f)}

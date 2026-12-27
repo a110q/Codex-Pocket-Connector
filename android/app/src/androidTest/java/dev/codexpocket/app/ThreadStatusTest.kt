@@ -646,8 +646,9 @@ class ThreadStatusTest {
         compose.runOnUiThread{model.refresh()}
         until{row().optLong("updatedAt")==now}
         Assert.assertEquals(end,row().recentCompletionAt(now))
-        compose.onNodeWithContentDescription("工作空间选项").performClick()
-        compose.onNodeWithText("任务动态").performClick()
+        compose.onNodeWithContentDescription("项目列表").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithContentDescription("查看任务动态").assertIsDisplayed().assertHasClickAction().performClick().assertIsSelected()
+        compose.onNodeWithText("任务动态").assertIsDisplayed()
         compose.onNodeWithContentDescription("筛选刚完成对话").assertTextContains("1").performClick()
         compose.onNodeWithText("重构手机工作空间").assertIsDisplayed()
         peer.event(runtimeEvent(3,"waitingForApproval","failed"))
@@ -720,7 +721,8 @@ class ThreadStatusTest {
         compose.onNodeWithContentDescription("codex_android：1 个运行中").assertDoesNotExist()
         compose.runOnUiThread { appearance.value = "light" }
         compose.onNodeWithContentDescription("工作空间选项").performClick()
-        compose.onNodeWithText("任务动态").performClick()
+        compose.onNode(hasText("任务动态") and hasAnyAncestor(isPopup())).assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("查看任务动态").assertIsDisplayed().assertIsSelected()
         compose.onNodeWithText("任务动态").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回工作空间").assertIsDisplayed()
         compose.onNodeWithContentDescription("筛选全部对话").assertTextContains("2")

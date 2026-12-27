@@ -43,6 +43,20 @@ Release 使用自己的签名。参考 `config/android-signing.properties.exampl
 
 输出位于 `releases/android/`。自己的签名无法覆盖维护者 APK。需要签名异常检测时，取得自己 APK 的 SHA-256 签名证书指纹后，用配置脚本的 `--signing-sha256 <64位十六进制指纹>` 参数更新，再构建一次，并在中继环境变量配置相同指纹。
 
+### 0.9.33 手机端导读
+
+界面代码位于 `android/app/src/main/java/dev/codexpocket/app/`，实际操作路径见[使用手册](USER_GUIDE.md#项目和对话)。
+
+| 从哪里开始 | 相关代码与行为 |
+| --- | --- |
+| 首页与电脑切换 | `MainActivity.kt` 的 `PocketApp` 负责导航。`PocketWorkspace.kt` 的 `DirectoryTopBar` 在「项目」顶栏放置当前电脑选择器。`WorkspaceNavigation` 在「项目」和「动态」页提供「项目」「动态」「工具」「设置」四个入口，键盘打开时隐藏。工具打开目录，电脑管理另由「管理电脑与名称」进入。 |
+| 搜索与任务动态 | `WorkspaceDirectoryUi.kt` 提供放大镜和筛选栏。`WorkspaceScreen.kt` 的 `ThreadList` 在点搜索后才显示并聚焦输入框。项目和动态使用独立搜索词。动态的「全部」按 `threadActivity` 的 `actionable` 筛选，「刚完成」单独取最近 24 小时的完成记录。 |
+| 执行时间线 | `ChatScreen` 配合 `TranscriptBlocks.kt` 将同一轮连续的 `tool`、`summary` 记录分组。`ExecutionTimeline.kt` 显示整组状态和可展开的步骤详情。搜索定位到组内记录时展开该组。 |
+| 命令审批 | `CommandApproval.kt` 显示当前请求和详情。`PocketModel.canRespond` 校验请求是否仍可答复，`ExtendedApprovals.kt` 解析可用决定。手机随决定带回电脑提供的 `requestVersion`，连接器核对请求版本。历史执行记录和单独的等待状态都不能用于授权。 |
+| 设置和后台 | `UtilityScreens.kt` 组织连接、任务通知和外观，`AccountScreens.kt` 与 `AdminToolbar.kt` 处理账号列表和筛选。管理员的「用户中心」默认显示全部账号，「管理中心」默认显示待审批。测试返回时要区分设置入口和管理通知入口。 |
+
+消息时间经 `desktop-adapter.mjs` 的 `normalizeSnapshot` 和 `history.mjs` 的历史分页传到手机。`messages[].createdAt` 是该条记录的 Unix 时间戳，`durationMs` 是该步的非负耗时，两者均为整数毫秒。零耗时有效。缺少单条记录的时间或耗时时省略对应字段，不从整轮、相邻消息或本机时间推算。
+
 ## macOS
 
 ```sh
@@ -85,6 +99,30 @@ Node 测试包含真实 TLS / WebSocket 与加密传输、图片/文件分片和
 
 `SelfHostingFlowTest` 会真正发送图片与文字，只能在明确授权的专用测试会话中运行。先按自建文档启动独立 Docker 中继、初始化测试管理员并连接测试电脑，再提供 `selfRelay`、`selfPin`、`selfUsername`、`selfPassword`、`selfPairing`、`selfDesktop`、`selfThread` 参数。不得使用其他人的账号或工作会话。已执行的流程和环境边界见 [0.7.7 验收记录](verification-0.7.7.md)。
 
+### 工作空间、时间线与后台回归
+
+从项目根目录运行时间字段测试，覆盖桌面记录转换、近期消息、历史分页与搜索定位。
+
+```sh
+node --test --test-name-pattern='message timing' test/desktop-adapter.test.mjs test/history.test.mjs
+```
+
+在独立 Android 模拟器上按上面的 `class` 参数选择 `dev.codexpocket.app` 包内的测试。使用隔离的应用数据，避免覆盖日常使用的配对资料。
+
+- `UiRedesignTest` 覆盖首页、筛选与搜索、待处理定位、执行记录和审批。`CommandApprovalTest` 检查长命令读到末尾才能允许、拒绝入口、缺少内容、请求替换和切换电脑。
+- `SettingsLayoutTest` 检查窄屏大字和深浅外观。`SettingsAdminFlowTest` 从设置进入两种管理入口并返回。`AdminUsersTest` 检查五个分类、搜索与筛选、失败后保留输入和回读。
+
+### 终端审批联动
+
+在独立模拟器中测试手机与本机连接器之间的完整回执流程。夹具只监听本机回环地址，模拟 Windows 共享桌面发来的审批事件。此项不能替代 Windows 实机和用户原对话的验收。
+
+1. 从项目根目录运行 `node test/support/terminal-approval-ui-server.mjs`，等待 `TERMINAL_APPROVAL_READY`。记下 `relayPort`、`fixturePath` 和 `resultsPath`，以下用 `<端口>` 表示该次启动的 `relayPort`。
+2. 用 `adb reverse tcp:<端口> tcp:<端口>` 转发到本机。将 `fixturePath` 指向的文件放入调试应用私有目录的 `files/qa-terminal-approval-<端口>.json`。该文件含一次性配对资料，勿打印、提交或放进发布包。
+3. 运行 `dev.codexpocket.app.TerminalApprovalIntegrationTest` 时传入仪器参数 `terminalFixturePort=<端口>`。未传参数时该测试会跳过，须确认 `allowAndDeclineThroughConnectorThenReopenBothThreads` 实际执行。
+4. 核对两条原对话重新打开后均无待处理请求、最后一条消息分别为允许和拒绝的回执。还要检查 `resultsPath` 中的 `passed` 为 `true`。夹具要求两条请求都在 `thread/resume` 返回前送达、版本匹配、各收到一次对应决定并完成回读。
+
+本版的界面、升级和终端回执检查见 [0.9.33 验收记录](../design-qa.md)。
+
 ## 跨端删除和归档验收
 
 当独立 App Server 明确报告对话已有写入方时，连接器只会把操作交给**已经持有同一对话**的本地共享 App Server。连接器不会尝试接管写入锁，也不会仅隐藏手机列表项。请求回执丢失时，用原生接口核对结果，不重复提交删除。
@@ -116,10 +154,11 @@ relay.mjs                HTTPS / WSS 中继
 companion.mjs            电脑连接服务与加密消息处理
 desktop-adapter.mjs       桌面 IPC 适配
 standalone-adapter.mjs    Codex App Server 适配
+history.mjs               消息分页、历史窗口与搜索定位
 relay-profiles.mjs        自建中继校验与服务身份隔离
 image-uploads.mjs         加密通道中的图片分片接收与校验
 file-uploads.mjs          普通文件上传、校验与本地附件引用
-approvals.mjs             目录/网络权限范围及 MCP 响应校验
+approvals.mjs             审批版本、命令决定、目录和网络权限范围及 MCP 响应校验
 .private/                本机私密数据，禁止提交
 releases/                本地构建产物，只发布到 Release
 ```

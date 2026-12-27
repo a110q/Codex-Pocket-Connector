@@ -36,6 +36,43 @@ test('canonical islands preserve message order and expose active turn and diffs'
   assert.equal(result.historyComplete, true);
 });
 
+test('message timing normalizes only item timestamps and explicit step durations to milliseconds', () => {
+  const items = [
+    { id: 'user', type: 'userMessage', text: '开始', createdAt: 1_800_000_000.125 },
+    { id: 'answer', type: 'agentMessage', text: '结果', createdAt: '2026-12-27T10:11:12.345+08:00' },
+    { id: 'command', type: 'commandExecution', startedAtMs: 1_800_000_001_555, durationMs: 321 },
+    { id: 'summary', type: 'reasoning', summary: ['摘要'], timestamp: 1_800_000_002_890, durationMs: 0, content: ['HIDDEN_CONTENT'] },
+    { id: 'file', type: 'fileChange', createdAtMs: 1_800_000_003_210, createdAt: 1_800_000_003, durationMs: 2070 },
+  ];
+  const state = { id: 't', turnHistory: { kind: 'canonical', history: {
+    islands: [{ entries: [{ value: 'one' }] }], entitiesByKey: { one: { id: 'one', items, durationMs: 9000 } },
+  } } };
+  const snapshot = normalizeSnapshot(state);
+  assert.deepEqual(snapshot.messages.map(m => [m.id, m.createdAt, m.durationMs]), [
+    ['user', 1_800_000_000_125, undefined], ['answer', Date.UTC(2026, 11, 27, 2, 11, 12, 345), undefined],
+    ['command', 1_800_000_001_555, 321], ['summary', 1_800_000_002_890, 0], ['file', 1_800_000_003_210, 2070],
+  ]);
+  assert(!JSON.stringify(snapshot).includes('HIDDEN_CONTENT'));
+});
+
+test('message timing never falls back to the turn, adjacent items or private nested fields', () => {
+  const when = 1_800_000_000_000;
+  const turn = { id: 'turn', createdAt: when, turnStartedAtMs: when, finalAssistantStartedAtMs: when,
+    status: 'completed', completedAt: when + 999, durationMs: 999, params: { input: [{ type: 'text', text: '输入' }] },
+    items: [
+      { id: 'first', type: 'agentMessage', text: '一', createdAt: when },
+      { id: 'second', type: 'agentMessage', text: '二', metadata: { createdAt: when, durationMs: 33, hidden: 'HIDDEN_DATA' } },
+      { id: 'tool', type: 'commandExecution', createdAt: -1, durationMs: -10 },
+      { id: 'invalid', type: 'agentMessage', text: '三', createdAt: '2026-12-27T10:11:12', durationMs: Infinity },
+      { id: 'bad', type: 'agentMessage', text: '四', createdAt: { raw: 'HIDDEN_DATE' }, durationMs: 'HIDDEN_DURATION' },
+    ], diff: '本轮完成' };
+  const snapshot = normalizeSnapshot({ id: 'qa', createdAt: when, updatedAt: when, turns: [turn] });
+  assert.equal(snapshot.thread.lastTurnCompletedAt, when + 999);
+  assert.deepEqual(snapshot.messages.filter(m => 'createdAt' in m).map(m => m.id), ['first']);
+  assert(!snapshot.messages.some(m => 'durationMs' in m));
+  assert(!JSON.stringify(snapshot).includes('HIDDEN_'));
+});
+
 test('real App Tools canonical turn shape renders each delegated human prompt once', () => {
   const delivery = (name, prompt) => ({ name, namespace: 'codex_app', output: `<codex_delegation>\n  <source_thread_id>parent-chat</source_thread_id>\n  <input>${prompt}</input>\n</codex_delegation>` });
   const create = delivery('create_thread', 'Acceptance check. Reply READY only.');

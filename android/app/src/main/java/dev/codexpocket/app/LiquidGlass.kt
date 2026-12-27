@@ -68,7 +68,11 @@ internal fun Modifier.pocketGlass(radius:Dp=24.dp,strong:Boolean=false)=composed
             val rim=Brush.linearGradient(listOf(Color.White.copy(alpha=if(dark).30f else .95f),Color.White.copy(alpha=if(dark).04f else .20f),Color.White.copy(alpha=if(dark).17f else .70f)),Offset.Zero,Offset(size.width,size.height))
             val blur=8.dp.toPx()
             val sheen=Brush.verticalGradient(listOf(Color.White.copy(alpha=if(dark).065f else .38f),Color.Transparent,Color.Black.copy(alpha=if(dark).055f else .018f)))
-            val effect=if(lens!=null)lens.effect(size,r,blur)else if(Build.VERSION.SDK_INT>=31)BlurEffect(blur,blur,TileMode.Clamp)else null
+            val effect=when {
+                Build.VERSION.SDK_INT>=33 && lens!=null -> lens.effect(size,r,blur)
+                Build.VERSION.SDK_INT>=31 -> BlurEffect(blur,blur,TileMode.Clamp)
+                else -> null
+            }
             layer.renderEffect=effect
             onDrawWithContent{
                 if(backdrop!=null&&!backdrop.layer.isReleased){

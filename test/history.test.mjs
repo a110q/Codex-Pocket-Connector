@@ -3,6 +3,33 @@ import assert from 'node:assert/strict';
 import { HistoryStore } from '../history.mjs';
 import { normalizeSnapshot, DesktopAdapter } from '../desktop-adapter.mjs';
 
+test('message timing survives bounded tails, older pages and search navigation without extra fields', () => {
+  const store = new HistoryStore(), base = 1_800_000_000_123;
+  const items = Array.from({ length: 45 }, (_, index) => ({
+    id: String(index), type: 'commandExecution', createdAt: base + index, durationMs: index,
+    output: '步骤' + index + '。'.repeat(4200), context: { internal: 'HIDDEN_CONTEXT' },
+  }));
+  const snapshot = normalizeSnapshot({ id: 'qa', turns: [{ id: 't', items }] });
+  const tail = store.put(snapshot);
+  const older = store.page({ threadId: 'qa', before: tail.history.before });
+  const around = store.page({ threadId: 'qa', around: 't:2' });
+  for (const page of [tail, older, around]) {
+    for (const message of page.messages) {
+      assert.equal(message.createdAt, base + Number(message.id));
+      assert.equal(message.durationMs, Number(message.id));
+      assert.equal(message.textComplete, false);
+      assert(!('detail' in message));
+    }
+    assert(!JSON.stringify(page).includes('HIDDEN_CONTEXT'));
+  }
+  assert.equal(older.messages[0].durationMs, 0);
+  const invalid = store.put({ thread: { id: 'bad' }, messages: [
+    { id: 'a', createdAt: { internal: 'HIDDEN_DATE' }, durationMs: -1 },
+    { id: 'b', createdAt: 0, durationMs: Number.MAX_SAFE_INTEGER + 1 },
+  ] });
+  assert(invalid.messages.every(m => !('createdAt' in m) && !('durationMs' in m)));
+});
+
 test('phone history preserves receipt identity from queue through dequeue, live tail and older pages', () => {
   const store = new HistoryStore();
   const input = [{ type: 'text', text: '好' }];

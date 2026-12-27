@@ -1109,8 +1109,14 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 else->"chat.send.confirmed"
             })
             if (problem != null) {
-                error = problem
-                if(op.optString("action")=="queue.manage" && selected?.let(op::targetsThread)==true)refreshSelectedSnapshot(force=true)
+                error = if (op.optString("action") == "approval.respond") when {
+                    problem.startsWith("Approval is no longer pending") -> "这条审批已失效，请刷新对话查看结果。"
+                    problem.startsWith("Unsupported approval decision") -> "电脑没有提供此授权选项，请刷新对话后核对。"
+                    problem.startsWith("Invalid question answer") -> "回答格式无效，请检查后再提交。"
+                    else -> problem
+                } else problem
+                if(op.optString("action") in listOf("queue.manage","approval.respond") && selected?.let(op::targetsThread)==true)
+                    refreshSelectedSnapshot(force=true)
                 if (message) {
                     val args = op.getJSONObject("args"); val host = args.optString("hostId", "local"); val id = args.optString("threadId")
                     if (continuation==null && drafts.text(host, id).isEmpty()) drafts = drafts.withDraft(host, id, args.optString("text"))
@@ -1382,16 +1388,27 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val data=snapshot?:return false
         val thread=selected?:return false
         val params=request.optJSONObject("params")
+        val liveThread=data.optJSONObject("thread")?:return false
+        val activeTurn=liveThread.turnIdOrNull("activeTurnId")
+        val requestTurn=params?.turnIdOrNull("turnId")
         return connected && snapshotFresh && !loadingThread && !loadingHistory && !busy && pendingOperation==null && chatSyncIssue==null &&
             data.optBoolean("live",true) && data.optJSONObject("history")?.optBoolean("hasLater")!=true &&
-            data.optJSONObject("thread")?.let(::threadIdentity)==threadIdentity(thread) && request.turnIdOrNull("id")!=null &&
+            !liveThread.optBoolean("runtimeInvalidated") && threadIdentity(liveThread)==threadIdentity(thread) && request.turnIdOrNull("id")!=null &&
+            (activeTurn==null || requestTurn==null || activeTurn==requestTurn) &&
+            (!request.has("requestVersion") || (request.opt("requestVersion") as? String)?.isNotBlank()==true) &&
             (params?.turnIdOrNull("threadId")?:thread.optString("id"))==thread.optString("id") &&
             pendingThreadRequests(data.optJSONArray("requests")).singleOrNull{it.optString("id")==request.optString("id")}===request
     }
     fun respondApproval(request:JSONObject,decision:Any,response:JSONObject?=null) {
         val thread=selected?:return
         if(!canRespond(request)){error="请求已变化，请刷新对话后核对。";return}
+        if(request.optString("method") in listOf("item/commandExecution/requestApproval","item/fileChange/requestApproval") &&
+            approvalDecisions(request).none{it==decision || (it is JSONObject && decision is JSONObject && it.toString()==decision.toString())}){
+            error="电脑没有提供此授权选项，请刷新对话后核对。";return
+        }
         val args=JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local")).put("requestId",request.get("id")).put("decision",decision)
+        // Echo the exact live request version. Older connectors publish only the original ID.
+        if(request.has("requestVersion"))args.put("requestVersion",request.getString("requestVersion"))
         response?.let{args.put("response",it)};mutate("approval.respond",args)
     }
     fun approve(request: JSONObject, decision: Any, answers: JSONObject? = null) {

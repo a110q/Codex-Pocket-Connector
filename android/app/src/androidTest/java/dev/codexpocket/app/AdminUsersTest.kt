@@ -5,9 +5,18 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import okhttp3.mockwebserver.*
 import okhttp3.tls.HandshakeCertificates
@@ -25,12 +34,14 @@ class AdminUsersTest {
     private val context get()=InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var server:MockWebServer
     private lateinit var account:AccountModel
+    private val narrow = mutableStateOf(false)
     private val failing=AtomicBoolean(false)
     private val legacy=AtomicBoolean(false)
     private val recovery=AtomicBoolean(false)
     private val deletedFailing=AtomicBoolean(false)
     private val resetUnavailable=AtomicBoolean(true)
     private val resetReceived=AtomicBoolean(false)
+    private val managementWrites=CopyOnWriteArrayList<String>()
     private val offsets=CopyOnWriteArrayList<Int>()
     private val deletedOffsets=CopyOnWriteArrayList<Int>()
     @Before fun setup(){
@@ -48,7 +59,12 @@ class AdminUsersTest {
                     val count=if(legacy.get())500 else minOf(100,503-offset)
                     val users=JSONArray()
                     repeat(count){n->val i=offset+n;users.put(JSONObject().put("id","user-$i").put("username","user_$i").put("displayName",if(i==502)"较早注册的用户"else"用户 $i").put("role","user").put("accessState","active").put("computers",JSONArray().put(JSONObject().put("id","pc-$i").put("name",if(i==502)"研发电脑"else"电脑 $i"))))}
+                    if (offset == 0) users.getJSONObject(0).put("phoneBound", true).put("phone", "测试手机")
                     JSONObject().put("users",users).apply{if(recovery.get())put("accountRecovery","recycle-v1");if(!legacy.get())put("nextOffset",if(offset+count<503)offset+count else JSONObject.NULL)}
+                }
+                "/api/admin/users/create", "/api/admin/devices/remove" -> {
+                    managementWrites.add(request.path.orEmpty())
+                    JSONObject()
                 }
                 "/api/admin/users/deleted"->{
                     if(deletedFailing.get())return MockResponse().setResponseCode(503).setBody("{\"error\":\"已删除账号暂时无法读取，请刷新重试\"}")
@@ -70,7 +86,16 @@ class AdminUsersTest {
         val api=AccountApi(JSONObject().put("relay",server.url("/").toString()).put("pin",pin))
         compose.runOnUiThread{account=AccountModel(context,api);account.login("owner","admin-ui-test-password")}
         until{account.isAdmin&&!account.busy}
-        compose.setContent{PocketTheme("light"){Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){AdminScreen(account,"all")}}}
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides if (narrow.value) Density(density.density, 1.5f) else density) {
+                PocketTheme(if (narrow.value) "dark" else "light") {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        Box { Box(if (narrow.value) Modifier.width(320.dp) else Modifier.fillMaxSize()) { AdminScreen(account,"all") } }
+                    }
+                }
+            }
+        }
     }
     @After fun cleanup(){
         try{if(::account.isInitialized){compose.runOnUiThread{account.close()};SecureStore(context,"pocket-account${AccountApi.suffix(context,account.api.defaults)}.enc").save(JSONObject())}}
@@ -82,6 +107,54 @@ class AdminUsersTest {
         val instrument=InstrumentationRegistry.getInstrumentation()
         instrument.waitForIdleSync();android.os.SystemClock.sleep(400);instrument.waitForIdleSync()
         File(compose.activity.getExternalFilesDir(null),"mobile-$name.png").outputStream().use{instrument.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)}
+    }
+    @Test fun allFiveSectionsFitAndCanBeSelectedWithoutHorizontalScrolling() {
+        val tabs = listOf("pending" to "待审批", "security" to "安全提醒", "events" to "操作记录",
+            "deleted" to "已删除", "all" to "全部账号")
+        for (compact in listOf(false, true)) {
+            compose.runOnUiThread { narrow.value = compact }
+            for ((id, label) in tabs) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                val details = "$label compact=$compact text=${layout.size} " +
+                    "paragraph=${layout.multiParagraph.width}x${layout.multiParagraph.height} " +
+                    "x=${layout.getLineLeft(0)}..${layout.getLineRight(0)} " +
+                    "y=${layout.getLineTop(0)}..${layout.getLineBottom(0)} " +
+                    "widthOverflow=${layout.didOverflowWidth} heightOverflow=${layout.didOverflowHeight}"
+                Assert.assertFalse(details, layout.hasVisualOverflow)
+                Assert.assertEquals(details, 1, layout.lineCount)
+                Assert.assertFalse(details, layout.isLineEllipsized(0))
+                Assert.assertEquals(details, label.length, layout.getLineEnd(0, visibleEnd = true))
+                compose.onNodeWithTag("admin-tab-$id").assertIsDisplayed().performClick().assertIsSelected()
+                if (id == "deleted") until { !account.busy && account.deletedError != null }
+                val hints = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithTag("admin-search-hint", useUnmergedTree = true).assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(hints) }
+                Assert.assertEquals("$label 搜索提示换行", 1, hints.single().lineCount)
+                Assert.assertFalse("$label 搜索提示溢出", hints.single().hasVisualOverflow)
+            }
+            compose.onNodeWithText("新建账号").assertIsDisplayed().assertIsEnabled()
+            shot(if (compact) "admin-narrow-dark" else "admin-overview")
+        }
+    }
+    @Test fun cancelCreateAndDirectPhoneRemovalWithoutChangingTheAccount() {
+        compose.onNodeWithText("新建账号").assertIsDisplayed().performClick()
+        compose.onNodeWithText("创建并批准").assertIsNotEnabled()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("创建用户账号").assertDoesNotExist()
+        compose.onNodeWithTag("admin-search").performTextInput("测试手机")
+        compose.onNodeWithTag("admin-search").performImeAction()
+        compose.onNodeWithText("1 个账号").assertIsDisplayed()
+        compose.onNodeWithTag("remove-phone-user-0").assertIsDisplayed().performClick()
+        compose.onNodeWithText("移除绑定手机").assertIsDisplayed()
+        compose.onNodeWithText("手机：测试手机").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithTag("phone-name-user-0").assertTextEquals("测试手机")
+        compose.onNodeWithContentDescription("清空搜索", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("503 个账号").assertIsDisplayed()
+        Assert.assertTrue(managementWrites.isEmpty())
     }
     @Test fun statusFilterPreservesSearchAndUpdatesResults(){
         compose.onNodeWithTag("admin-search").performTextInput("user_502")
@@ -145,16 +218,16 @@ class AdminUsersTest {
         compose.onNodeWithText("当前服务只返回最近 500 个账号，搜索仅在这些账号中进行。升级服务后可查询全部账号。").assertIsDisplayed()
     }
     @Test fun legacyRelayExplainsRecoverySupportWithoutBreakingExistingAccountManagement(){
-        compose.onNodeWithText("已删除",substring=false).performScrollTo().performClick()
+        compose.onNodeWithText("已删除",substring=false).assertIsDisplayed().performClick()
         until{!account.busy&&account.deletedError!=null}
         compose.onNodeWithTag("deleted-users-error").assertTextEquals("当前中继尚不支持恢复账号，请先更新中继服务。")
         Assert.assertTrue(deletedOffsets.isEmpty());Assert.assertTrue(account.usersVerified)
-        compose.onNodeWithText("全部账号",substring=false).performScrollTo().performClick()
+        compose.onNodeWithText("全部账号",substring=false).assertIsDisplayed().performClick()
         compose.onNodeWithText("新建账号",substring=false).assertIsEnabled()
     }
     @Test fun deletedPaginationAndReadOrWriteFailuresNeverPretendRecoverySucceeded(){
         recovery.set(true);compose.runOnUiThread{account.refresh()};until{!account.busy&&account.recoverySupported}
-        compose.onNodeWithText("已删除",substring=false).performScrollTo().performClick();until{!account.busy&&account.deletedUsersVerified}
+        compose.onNodeWithText("已删除",substring=false).assertIsDisplayed().performClick();until{!account.busy&&account.deletedUsersVerified}
         Assert.assertEquals(503,account.deletedUsers.size);Assert.assertEquals(listOf(0,100,200,300,400,500),deletedOffsets.toList())
         compose.onNodeWithTag("admin-search").performTextInput("deleted_502");androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNodeWithTag("admin-list").performScrollToNode(hasTestTag("restore-account-deleted-502"))
