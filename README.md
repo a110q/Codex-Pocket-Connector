@@ -11,17 +11,18 @@
 </p>
 <p align="center"><a href="#下载安装">下载安装</a> · <a href="#第一次使用">第一次使用</a> · <a href="docs/USER_GUIDE.md">使用手册</a> · <a href="docs/SELF_HOSTING.md">自建中继</a> · <a href="docs/DEVELOPMENT.md">源码构建</a></p>
 
-![电脑连接器 0.9.25.2：选择连接方式，鼠标停在自建中继](design/review/0.9.25.2/mac-hover.png)
+![Android 0.9.33 的工作空间、执行时间线和账号管理](design/review/0.9.33/mobile.png)
 
-> 独立社区项目，与 OpenAI 无隶属关系。需要先安装并登录官方 Codex 桌面应用。新版界面截图来自 Mac App 与 Android 模拟器；项目与对话使用隔离测试数据，不包含真实账号、二维码或生产服务地址。
+> 独立社区项目，与 OpenAI 无隶属关系。需要先安装并登录官方 Codex 桌面应用。手机截图来自中文 Android 模拟器，项目、对话和账号均为隔离测试数据。
 
 ## 能做什么
 
 | 在手机上 | 支持的操作 |
 | --- | --- |
 | 项目与对话 | 查看本地项目及其对话，搜索、新建、继续聊天，长按重命名、归档、恢复或删除 |
-| 完整过程 | 问答、可见思考摘要、命令、文件修改及工具调用；执行过程默认折叠，可展开查看全部记录；历史分页、长内容详情 |
-| [工作空间](docs/verification-0.9.25.md) | 按“全部、运行中、待我处理”筛选对话，切换电脑，查看任务动态 |
+| [执行时间线](docs/USER_GUIDE.md#查看-codex-的执行过程) | 展开执行步骤，查看命令、工具调用和文件修改。电脑提供数据时会显示耗时和增删行数 |
+| [工作空间](docs/USER_GUIDE.md#项目和对话) | 按项目整理对话，可切换电脑，按「全部」「运行中」「待我处理」「刚完成」筛选 |
+| [终端审批](docs/USER_GUIDE.md#在手机上处理电脑的终端命令) | 点「待我处理」，核对发起电脑、工作目录和完整命令，允许一次或拒绝。系统权限弹窗仍需在电脑处理 |
 | [连接与任务状态修复](docs/patch-0.9.9.1.md) | 0.9.9.1 修复首次确认丢失的恢复缺口，列表直接同步桌面运行状态，并保留连接诊断 |
 | [桌面排队任务](docs/patch-0.9.8.2.md) | 支持查看等待自动发送的内容，队列变更同步、发送后去重 |
 | 模型与权限 | 切换可用模型、推理强度、权限模式，处理命令、文件修改、目录/网络权限审批及常见 MCP 表单，停止任务 |
@@ -40,21 +41,23 @@
 | [电脑在线状态](docs/patch-0.9.12.md) | 在线显示绿点，离线灰点，未知空心灰点；前台约 15 秒刷新 |
 | 账号管理 | 一个 APK 按角色展示菜单；管理员审批、停用、续期、[删除账号](docs/account-deletion.md)、管理设备和查看安全提醒 |
 
-<p align="center"><img src="design/review/0.9.25/android-workspace.png" width="240" alt="工作空间与任务筛选"> <img src="design/review/0.9.25/android-chat.png" width="240" alt="对话和执行记录"> <img src="design/review/0.9.25/android-tools.png" width="240" alt="按用途分组的工作空间工具"></p>
+[手机审批实测](design/review/0.9.33/approval.png) · [设置与账号管理](design/review/0.9.33/settings.png) · [界面验收](design-qa.md)
+
+![电脑连接器选择连接方式](design/review/0.9.25.2/mac-hover.png)
 
 ## 下载安装
 
-**0.9.31（构建号 91）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.31) 发布。** 建议手机和电脑连接器一起升级。已安装的用户可在两端分别点「检测更新」，首次安装请从下表下载。[发布与验证记录](docs/release-0.9.31.md)。
+**0.9.33（构建号 93）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.33) 发布。** 建议手机和电脑连接器一起升级。已安装的用户可在两端分别点「检测更新」，首次安装请从下表下载。[发布与验证记录](docs/release-0.9.33.md)。
 
 清除应用数据、重装或换手机后，在「公网连接」中输入原账号和密码。若出现绑定冲突，点「恢复手机绑定」，在原手机验证过的电脑上确认；普通账号也可以申请管理员审批。[查看换绑步骤](docs/USER_GUIDE.md#清除应用数据重装或换手机后如何登录)
 
-电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.31.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.31/SHA256SUMS.txt)
+电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.33.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/SHA256SUMS.txt)
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.31/Codex-Pocket-0.9.31.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.31/Codex-Pocket-Connector-0.9.31-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.31/Codex-Pocket-Connector-0.9.31-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.31/Codex-Pocket-Connector-0.9.31-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-0.9.33.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-Connector-0.9.33-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-Connector-0.9.33-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-Connector-0.9.33-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 
