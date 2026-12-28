@@ -26,12 +26,12 @@
 | [连接与任务状态修复](docs/patch-0.9.9.1.md) | 0.9.9.1 修复首次确认丢失的恢复缺口，列表直接同步桌面运行状态，并保留连接诊断 |
 | [桌面排队任务](docs/patch-0.9.8.2.md) | 支持查看等待自动发送的内容，队列变更同步、发送后去重 |
 | 模型与权限 | 切换可用模型、推理强度、权限模式，处理命令、文件修改、目录/网络权限审批及常见 MCP 表单，停止任务 |
-| 图片与文件发送 | 图片、文档、代码等附件配合文字发送；普通文件每条最多 4 个、每个最多 50 MB，支持断点恢复 |
+| [图片与文件发送](docs/USER_GUIDE.md#图片文件和网页) | 每条最多 4 个普通文件，支持断点恢复。单个文件默认 50 MB，管理员可在手机上输入自定义上限，例如 1024 MB |
 | 多电脑任务提醒 | 前台切换电脑与后台运行时接收任务结果和审批提醒，点击打开对应电脑和对话 |
 | [连接恢复](docs/patch-0.9.8.1.md) | 区分中继在线与 Codex 就绪，端到端加密心跳、自动恢复及发送回执检查 |
 | [任务状态](docs/task-status.md) | 对话左侧显示运行、等待审批或输入；项目折叠后保留活动数量，前台自动刷新，无需开启通知 |
 | 自建中继 | 电脑配置地址与公开证书，手机扫码切换服务，无需重新构建客户端 |
-| 文件与网页 | 图片缩放、文本和代码预览、PDF 分页、文件下载，以及电脑本地网页预览 |
+| [文件与网页](docs/USER_GUIDE.md#在手机上打开交付文件) | 在聊天里点文件名，查看 PDF、Word、Excel、PowerPoint、图片、文本和代码。可保存原件、交给其他应用打开，也可预览电脑本地网页 |
 | [历史与命令结果展示](docs/patch-0.9.9.3.md) | 历史命令结果不再重复告警；向上自动分页；本地 HTML 交互预览；Markdown 表格按行列显示 |
 | [检测更新](docs/patch-0.9.10.md) | 安卓与电脑连接器内检测、查看说明、下载校验；维护者的更新服务已上线，0.9.9.3 及更早版本需先手动安装新版 |
 | 工作空间工具 | 文件树、搜索、@引用、Git 状态与红绿差异、审查、提交/推送；0.9.1 暂时移除手机草稿 PR 入口 |
@@ -41,23 +41,25 @@
 | [电脑在线状态](docs/patch-0.9.12.md) | 在线显示绿点，离线灰点，未知空心灰点；前台约 15 秒刷新 |
 | 账号管理 | 一个 APK 按角色展示菜单；管理员审批、停用、续期、[删除账号](docs/account-deletion.md)、管理设备和查看安全提醒 |
 
+[办公文件预览](design/review/0.9.34/office.png) · [PDF 和外部应用](design/review/0.9.34/pdf.png) · [上传设置](design/review/0.9.34/limits.png)
+
 [手机审批实测](design/review/0.9.33/approval.png) · [设置与账号管理](design/review/0.9.33/settings.png) · [界面验收](design-qa.md)
 
 ![电脑连接器选择连接方式](design/review/0.9.25.2/mac-hover.png)
 
 ## 下载安装
 
-**0.9.33（构建号 93）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.33) 发布。** 建议手机和电脑连接器一起升级。已安装的用户可在两端分别点「检测更新」，首次安装请从下表下载。[发布与验证记录](docs/release-0.9.33.md)。
+**0.9.34（构建号 94）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.34) 发布。** 建议手机和电脑连接器一起升级。已安装的用户可在两端分别点「检测更新」，首次安装请从下表下载。[发布与验证记录](docs/release-0.9.34.md)。
 
 清除应用数据、重装或换手机后，在「公网连接」中输入原账号和密码。若出现绑定冲突，点「恢复手机绑定」，在原手机验证过的电脑上确认；普通账号也可以申请管理员审批。[查看换绑步骤](docs/USER_GUIDE.md#清除应用数据重装或换手机后如何登录)
 
-电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.33.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/SHA256SUMS.txt)
+电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.34.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/SHA256SUMS.txt)
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-0.9.33.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-Connector-0.9.33-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-Connector-0.9.33-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.33/Codex-Pocket-Connector-0.9.33-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-0.9.34.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-Connector-0.9.34-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-Connector-0.9.34-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-Connector-0.9.34-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 
@@ -96,7 +98,7 @@ Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来
 - 手机配对与缓存加密保存。安装包包含公开连接配置，不包含服务器 root 密码、SSH 私钥、管理员密码或其他用户配对数据。
 - 混淆和完整性检测增加篡改成本，无法保证禁止反编译或发现离线分析。
 - 只同步可见事件与摘要，不读取隐藏推理。当前覆盖本机 Codex 项目与聊天；远程主机、ChatGPT Work 全量目录、完整终端及 OpenAI 专用身份验证/专用 MCP 控件尚未覆盖。Pocket 定时任务独立于官方任务，需连接器运行；用量取决于账号接口，缺失时显示原因。
-- 网页预览不共享电脑浏览器 Cookie、标签或扩展。文件下载上限 100 MB，预览上限 50 MB，文本预览上限 512 KB。
+- 网页预览不共享电脑浏览器 Cookie、标签或扩展。交付文件保存原件上限 100 MB，应用内预览和项目文件读取上限 50 MB，文本预览上限 512 KB。手机上传到电脑的普通文件上限单独设置。
 - 断网后不自动重发结果不确定的操作。先恢复连接并核对任务，再决定是否重发。
 
 **0.9.16.1** 修复 v13 会话和运行状态兼容、无关广播断连及 Windows 更新下载位置打开失败；更新页显示完整路径并保留已下载文件。225 项 Node 测试及真实 Mac v13 读取通过；Windows 仍待实机验收。详见 [更新说明](docs/patch-0.9.16.1.md) 与 [验证记录](docs/verification-0.9.16.1.md)。
