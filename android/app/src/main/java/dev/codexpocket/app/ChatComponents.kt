@@ -109,7 +109,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
                 Spacer(Modifier.weight(1f))
                 ChatCopyAction("复制回复", text, partial = !message.optBoolean("textComplete", true))
             }
-            MarkdownText(text,Modifier.fillMaxWidth(),imageSupport,onCodeInteraction,onLink)
+            MarkdownText(text,Modifier.fillMaxWidth(),imageSupport,onCodeInteraction,fileCitations=role=="assistant",onLink=onLink)
             if(!message.optBoolean("textComplete",true))TextButton(onClick={onDetail("text")}){Text("查看完整内容（${message.optInt("textLength")} 字符）",fontSize=12.sp)}
         }
     }

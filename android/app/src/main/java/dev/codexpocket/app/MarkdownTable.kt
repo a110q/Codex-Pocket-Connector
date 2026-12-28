@@ -30,11 +30,18 @@ sealed interface MarkdownPart {
     data class Prose(val content:Spanned):MarkdownPart
     data class Grid(val table:Table):MarkdownPart
     data class Code(val text:String,val language:String):MarkdownPart
+    data class Citation(val name:String,val link:String):MarkdownPart
 }
-internal fun markdownParts(markwon:Markwon,text:String):List<MarkdownPart> = buildList {
-    val document=markwon.parse(text)
+internal fun markdownParts(markwon:Markwon,text:String,fileCitations:Boolean=false):List<MarkdownPart> = buildList {
+    val citations=if(fileCitations&&":codex-file-citation{" in text)FileCitationMarkup(text) else null
+    val document=citations?.parse(markwon)?:markwon.parse(text)
     var prose=Document()
-    fun flush(){if(prose.firstChild!=null){add(MarkdownPart.Prose(markwon.render(prose)));prose=Document()}}
+    fun flush(){
+        if(prose.firstChild==null)return
+        val rendered=markwon.render(prose)
+        if(citations==null)add(MarkdownPart.Prose(rendered)) else citations.appendParts(rendered,this)
+        prose=Document()
+    }
     var node=document.firstChild
     while(node!=null){
         val next=node.next

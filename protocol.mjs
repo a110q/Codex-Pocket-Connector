@@ -2,6 +2,13 @@ import { randomBytes, randomUUID, createHash, hkdfSync, createCipheriv, createDe
 
 export const PROTOCOL = 1;
 export const MAX_FRAME = 2 * 1024 * 1024;
+// Ordinary attachments only. Whole MB must fit Android Int and byte counts
+// must stay exact in JavaScript. Presets in the phone UI are not limits.
+export const DEFAULT_UPLOAD_MB = 50;
+export const MAX_UPLOAD_MB = 2_147_483_647;
+export function validUploadMB(value) {
+  return Number.isInteger(value) && value >= 1 && value <= MAX_UPLOAD_MB;
+}
 export const secret = () => randomBytes(32).toString('base64url');
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function equalHash(a, b) {

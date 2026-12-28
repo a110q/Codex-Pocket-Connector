@@ -79,16 +79,35 @@ import org.json.JSONObject
             if(kind=="browser")BrowserPreview(model,Modifier.weight(1f),onAddressFocusChange)
             else {
                 val artifact=model.previewArtifact
-                val matching=artifact!=null&&artifact.optString("mime").startsWith("image/")==(kind=="image")
-                if(matching) {
-                    Row(Modifier.fillMaxWidth().padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){PocketAction("返回","返回文件列表"){model.showArtifactList(kind)};Text(artifact!!.optString("name"),Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium);TextButton(onClick={model.download(artifact)},enabled=model.connected&&model.downloadStatus==null){Text("保存",fontSize=12.sp)}}
-                    if(model.previewLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
-                    model.previewError?.let{Column(Modifier.padding(16.dp)){Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.error);TextButton(onClick={model.preview(artifact!!)},enabled=model.connected){Text("重新加载")}}}
+                if(artifact!=null && artifact.documentMime().startsWith("image/")==(kind=="image")) {
+                    Row(Modifier.fillMaxWidth().padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        PocketAction("返回","返回文件列表"){model.showArtifactList(kind)}
+                        Text(artifact.optString("name"),Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
+                        if(kind=="image")TextButton(onClick={model.download(artifact)},enabled=model.connected&&model.downloadStatus==null){Text("保存",fontSize=12.sp)}
+                    }
+                    if(model.previewLoading)Column(Modifier.fillMaxWidth().weight(1f)){
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text("正在从电脑读取文件…",Modifier.padding(14.dp),style=MaterialTheme.typography.bodySmall)
+                    }
+                    model.previewError?.let{problem->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)){
+                        Text(problem,fontSize=13.sp,color=MaterialTheme.colorScheme.error)
+                        if(artifact.optLong("size")<=50L*1024*1024)TextButton(onClick={model.preview(artifact)},enabled=model.connected){Text("重新加载")}
+                    }}
+                    if(artifact.needsViewer())Box(Modifier.fillMaxWidth().weight(1f).padding(16.dp),contentAlignment=Alignment.Center){
+                        Column(Modifier.verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                            PocketIcon("文件",Modifier.size(36.dp))
+                            Text("选择手机上的应用查看此文件",style=MaterialTheme.typography.titleMedium)
+                            Text("文件会先保存到下载 / CodexPocket。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    val office=officeExtension(artifact.optString("name"))
                     model.previewFile?.let{file->when {
-                        artifact!!.optString("mime")=="application/pdf"->PdfPreview(file,Modifier.weight(1f))
+                        artifact.documentMime()=="application/pdf"->PdfPreview(file,Modifier.weight(1f))
+                        office!=null->OfficeContentPreview(file,office,Modifier.weight(1f))
                         kind=="image"&&artifact.optString("mime")!="image/svg+xml"->RasterPreview(file,Modifier.weight(1f))
                         else->TextFilePreview(file,artifact.optString("name"),Modifier.weight(1f),model::openLink)
                     }}
+                    if(kind=="file")DocumentActions(model,artifact)
                 }else if(model.previewLoading||model.previewError!=null){
                     Column(Modifier.fillMaxWidth().weight(1f).padding(18.dp)){
                         if(model.previewLoading){LinearProgressIndicator(Modifier.fillMaxWidth());Text("正在打开电脑上的文件…",Modifier.padding(top=12.dp),fontSize=13.sp)}
@@ -250,12 +269,46 @@ import org.json.JSONObject
     var page by remember(file){mutableIntStateOf(0)};var total by remember(file){mutableIntStateOf(0)};var bitmap by remember(file){mutableStateOf<Bitmap?>(null)};var problem by remember(file){mutableStateOf<String?>(null)};var loading by remember(file){mutableStateOf(false)}
     LaunchedEffect(file,page){
         loading=true;problem=null
-        try{val rendered=withContext(Dispatchers.IO){PdfRenderer(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)).use{pdf->require(pdf.pageCount>0){"PDF 没有可显示的页面"};pdf.openPage(page).use{p->val scale=minOf(2f,2048f/maxOf(p.width,p.height));val image=Bitmap.createBitmap((p.width*scale).toInt().coerceAtLeast(1),(p.height*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888);image.eraseColor(android.graphics.Color.WHITE);p.render(image,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);pdf.pageCount to image}}};total=rendered.first;bitmap=rendered.second}catch(e:CancellationException){throw e}catch(e:Exception){problem=e.message}finally{loading=false}
+        bitmap=null
+        try{
+            val rendered=withContext(Dispatchers.IO){
+                ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use{descriptor->
+                    PdfRenderer(descriptor).use{pdf->
+                        require(pdf.pageCount>0)
+                        pdf.openPage(page).use{p->
+                            val scale=minOf(4f,2560f/maxOf(p.width,p.height))
+                            val image=Bitmap.createBitmap((p.width*scale).toInt().coerceAtLeast(1),(p.height*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+                            image.eraseColor(android.graphics.Color.WHITE)
+                            p.render(image,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            pdf.pageCount to image
+                        }
+                    }
+                }
+            }
+            total=rendered.first;bitmap=rendered.second
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){problem="无法预览这份 PDF。文件可能已加密或损坏，可以保存后用其他应用打开。"}
+        finally{loading=false}
     }
     Column(modifier){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){TextButton(onClick={page--},enabled=page>0&&!loading){Text("上一页",fontSize=12.sp)};Text(if(total==0)"读取中…" else "${page+1} / $total",fontSize=12.sp);TextButton(onClick={page++},enabled=page+1<total&&!loading){Text("下一页",fontSize=12.sp)}}
+        if(total>0)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){TextButton(onClick={if(page>0)page--},enabled=page>0&&!loading){Text("上一页",fontSize=12.sp)};Text("${page+1} / $total",fontSize=12.sp);TextButton(onClick={if(page+1<total)page++},enabled=page+1<total&&!loading){Text("下一页",fontSize=12.sp)}}
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
-        bitmap?.let{Image(it.asImageBitmap(),"PDF 第 ${page+1} 页",Modifier.weight(1f).fillMaxWidth())}
+        bitmap?.let{image->
+            var zoom by remember(image){mutableFloatStateOf(1f)}
+            var x by remember(image){mutableFloatStateOf(0f)}
+            var y by remember(image){mutableFloatStateOf(0f)}
+            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(0.dp))){
+                Image(image.asImageBitmap(),"PDF 第 ${page+1} 页",Modifier.fillMaxSize()
+                    .pointerInput(image){detectTapGestures(onDoubleTap={zoom=if(zoom>1f)1f else 2f;x=0f;y=0f})}
+                    .pointerInput(image){detectTransformGestures{_,pan,scale,_->
+                        zoom=(zoom*scale).coerceIn(1f,6f)
+                        val fit=minOf(size.width.toFloat()/image.width,size.height.toFloat()/image.height)
+                        val maxX=((image.width*fit*zoom-size.width)/2).coerceAtLeast(0f)
+                        val maxY=((image.height*fit*zoom-size.height)/2).coerceAtLeast(0f)
+                        x=(x+pan.x).coerceIn(-maxX,maxX);y=(y+pan.y).coerceIn(-maxY,maxY)
+                    }}.graphicsLayer{scaleX=zoom;scaleY=zoom;translationX=x;translationY=y})
+            }
+        }
         problem?.let{Text(it,Modifier.padding(14.dp),color=MaterialTheme.colorScheme.error,fontSize=12.sp)}
     }
 }

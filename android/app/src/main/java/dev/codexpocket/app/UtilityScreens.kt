@@ -226,11 +226,13 @@ private val LocalSettingsList=staticCompositionLocalOf{false}
                         TextButton(onClick=pickImages,enabled=!model.busy){PocketIcon("图片");Spacer(Modifier.width(6.dp));Text("添加图片")}
                         TextButton(onClick=pickFiles,enabled=!model.busy&&model.supportsFiles){PocketIcon("文件");Spacer(Modifier.width(6.dp));Text("添加文件")}
                     }
-                    Text(if(model.supportsFiles)"最多 4 张图片，单个文件不超过 50 MB。"else"最多 4 张图片。当前连接不支持添加文件。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if(model.supportsFiles)"最多 4 张图片。"+model.fileUploadHint else "最多 4 张图片。当前连接不支持添加文件。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     OutgoingImageStrip(model,"__new__")
                     OutgoingFileStrip(model,"__new__")
                     DropdownPicker("模型",model.models.map{it.getString("id") to it.getString("id")},selectedModel,"使用电脑默认模型"){selectedModel=it}
                 }
+                model.imageStatus?.let { Text(it,Modifier.padding(horizontal=20.dp),style=MaterialTheme.typography.bodySmall) }
+                model.error?.let { ErrorBanner(it){model.error=null} }
                 Button(onClick={create(text,project,selectedModel)},enabled=(text.isNotBlank()||model.imagesFor("__new__").isNotEmpty()||model.filesFor("__new__").isNotEmpty())&&model.connected&&!model.busy&&model.pendingOperation==null,modifier=Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=14.dp).heightIn(min=52.dp),shape=RoundedCornerShape(12.dp)){Text("开始对话",fontWeight=FontWeight.SemiBold);Spacer(Modifier.width(8.dp));PocketIcon("前往",Modifier.size(18.dp))}
             }
         }

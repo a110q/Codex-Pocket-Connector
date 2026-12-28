@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -172,6 +173,7 @@ internal fun CommandApprovalPreview(request: JSONObject, model: PocketModel, rev
     // Kept outside saved state. An exchanged request or subscription must start a fresh review.
     val review = remember { ScrollState(0) }
     val density = LocalDensity.current
+    val compact = LocalConfiguration.current.screenHeightDp < 680
     val atEnd by remember { derivedStateOf { review.value == review.maxValue } }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -187,7 +189,7 @@ internal fun CommandApprovalPreview(request: JSONObject, model: PocketModel, rev
         CompositionLocalProvider(LocalDensity provides density) {
             Surface(Modifier.fillMaxSize(), color = colors.surface) {
                 Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()) {
-                    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp).heightIn(min = 60.dp),
+                    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp).heightIn(min = if (compact) 48.dp else 60.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         CompositionLocalProvider(LocalContentColor provides colors.primary) {
                             PocketIcon("终端", Modifier.size(23.dp))
@@ -198,9 +200,9 @@ internal fun CommandApprovalPreview(request: JSONObject, model: PocketModel, rev
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     // Stop the review at the final content pixel, without an extra swipe through empty space.
-                    Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp).testTag("command-review")
-                        .verticalScroll(review).padding(horizontal = 18.dp).padding(top = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = if (compact) 8.dp else 16.dp).testTag("command-review")
+                        .verticalScroll(review).padding(horizontal = if (compact) 14.dp else 18.dp).padding(top = if (compact) 8.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PocketIcon("电脑", Modifier.size(18.dp))
                             Text(model.profile?.computerName() ?: "电脑", style = MaterialTheme.typography.titleMedium)
@@ -217,8 +219,8 @@ internal fun CommandApprovalPreview(request: JSONObject, model: PocketModel, rev
                             Text("完整命令", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.surfaceContainerLow) {
                                 SelectionContainer {
-                                    Text(command, Modifier.fillMaxWidth().padding(12.dp).testTag("full-terminal-command"),
-                                        fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 21.sp)
+                                    Text(command, Modifier.fillMaxWidth().padding(if (compact) 8.dp else 12.dp).testTag("full-terminal-command"),
+                                        fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = if (compact) 20.sp else 21.sp)
                                 }
                             }
                         } else if (params.isNull("networkApprovalContext")) {
@@ -234,7 +236,7 @@ internal fun CommandApprovalPreview(request: JSONObject, model: PocketModel, rev
                     }
                     if (canDecline || canAllowOnce) {
                         HorizontalDivider(color = colors.outlineVariant)
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (canAllowOnce || !enabled) Text(when {
                                 !enabled -> "当前无法提交，请返回对话刷新后核对。"

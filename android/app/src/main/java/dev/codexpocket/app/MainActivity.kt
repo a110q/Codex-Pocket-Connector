@@ -317,7 +317,10 @@ class MainActivity : ComponentActivity() {
     }
     if(showTools)ToolboxScreen(model,onClose={showTools=false})
     if(showPair||incoming!=null)PairDialog(incoming.orEmpty(),{showPair=false;dismissIncoming()}){model.pair(it);showPair=false;dismissIncoming()}
-    if(showNew)NewTaskDialog(model,presetProject,{showNew=false}){text,project,id->model.create(text,project,id);showNew=false}
+    if(showNew)NewTaskDialog(model,presetProject,{showNew=false}){text,project,id->
+        if(model.filesFor("__new__").isEmpty()){model.create(text,project,id);showNew=false}
+        else model.create(text,project,id){showNew=false}
+    }
     }
 }
 
@@ -414,7 +417,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val editingAddress = model.previewKind == "browser" && addressFocused && keyboardOpen
     val previewExpanded = (model.previewExpanded || editingAddress) && !previewCollapsed
     val browserFullscreen = previewExpanded && model.previewKind == "browser"
-    val imageFullscreen = previewExpanded && model.previewKind == "image"
+    val mediaFullscreen = previewExpanded && model.previewKind in listOf("image","file")
     BackHandler(enabled=browserFullscreen){focus.clearFocus();model.expandPreview(false)}
     val requests=pendingThreadRequests(snapshot?.optJSONArray("requests")).sortedByDescending(::isApprovalRequest)
     val approvalNotSynced=activity==ThreadActivity.APPROVAL && requests.isEmpty() && snapshot!=null &&
@@ -623,7 +626,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         var menu by remember{mutableStateOf(false)}
         var connectionDetails by remember{mutableStateOf(false)}
-        if(!browserFullscreen&&!imageFullscreen){
+        if(!browserFullscreen&&!mediaFullscreen){
             val sources=remember(model.projects){WorkspaceSources(model.projects)}
             val source=remember(sources,thread,runtimeThread.optString("cwd")){sources.resolve(thread,runtimeThread)}
             val stale=!model.connected || model.chatSyncIssue!=null
@@ -797,7 +800,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             }
         }
         snackbar?.let{SnackbarHost(it,Modifier.fillMaxWidth().padding(horizontal=14.dp))}
-        if(!editingAddress&&!browserFullscreen&&!imageFullscreen)Column(Modifier.fillMaxWidth()){
+        if(!editingAddress&&!browserFullscreen&&!mediaFullscreen)Column(Modifier.fillMaxWidth()){
 
             if (requests.isNotEmpty() && !pendingInView && !model.loadingThread && !focusPendingAction &&
                 !jumpToPending && !(previewExpanded && model.previewKind != null)) {
@@ -950,7 +953,7 @@ fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low
     }
 }
 
-@Composable fun MarkdownText(text:String,modifier:Modifier=Modifier,imageSupport:MarkdownImageSupport?=null,onCodeInteraction:()->Unit={},onLink:(String)->Unit={}){
+@Composable fun MarkdownText(text:String,modifier:Modifier=Modifier,imageSupport:MarkdownImageSupport?=null,onCodeInteraction:()->Unit={},fileCitations:Boolean=false,onLink:(String)->Unit={}){
     val colors=MaterialTheme.colorScheme;val context=LocalContext.current
     val bubbleBorder=PocketPalette.bubbleBorder
     val linkCallback by rememberUpdatedState(onLink)
@@ -987,13 +990,15 @@ fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low
             builder.appendFactory(org.commonmark.node.BlockQuote::class.java){_,_->arrayOf<Any>(android.text.style.RelativeSizeSpan(.87f),android.text.style.ForegroundColorSpan(argb(colors.onSurfaceVariant)),android.text.style.LineHeightSpan.Standard(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,20f,context.resources.displayMetrics).toInt()))}
         }
     }).build()}
-    val parts=remember(markwon,text){markdownParts(markwon,text)}
+    val parts=remember(markwon,text,fileCitations){markdownParts(markwon,text,fileCitations)}
     Column(modifier,verticalArrangement=Arrangement.spacedBy(8.dp)){
         var codeOrdinal=0
+        var fileOrdinal=0
         parts.forEach{part->when(part){
             is MarkdownPart.Prose->MarkdownSpanned(part.content,argb(colors.onSurface),argb(colors.primary),imageSupport=imageSupport)
             is MarkdownPart.Grid->MarkdownTable(part.table,argb(colors.onSurface),argb(colors.primary),imageSupport)
             is MarkdownPart.Code->{val ordinal=codeOrdinal++;key("code:$ordinal"){MarkdownCodeBlock(part.text,part.language,ordinal,onCodeInteraction)}}
+            is MarkdownPart.Citation->FileCitationRow(part,fileOrdinal++,onLink)
         }}
     }
 }

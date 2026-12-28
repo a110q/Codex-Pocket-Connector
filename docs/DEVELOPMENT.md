@@ -43,6 +43,16 @@ Release 使用自己的签名。参考 `config/android-signing.properties.exampl
 
 输出位于 `releases/android/`。自己的签名无法覆盖维护者 APK。需要签名异常检测时，取得自己 APK 的 SHA-256 签名证书指纹后，用配置脚本的 `--signing-sha256 <64位十六进制指纹>` 参数更新，再构建一次，并在中继环境变量配置相同指纹。
 
+### 0.9.34 文件上传与交付
+
+账号服务启动时按需创建 `upload_settings`。无配置行时读取 50 MB、版本 0。仅当前已绑定手机的有效管理员可以向 `POST /api/admin/upload-settings` 提交 `{}` 读取，或提交 `{maxFileMB, revision}` 保存。配置和操作记录在同一事务提交，版本冲突返回 409。账号刷新、管理员保存和在线电脑通知均带版本号，避免较慢的旧响应回退已确认的上限。
+
+手机、电脑和数据库使用正整数 MB，取值范围为 1 到 2,147,483,647。1 MB 按 1,048,576 字节计算。技术范围不代表设备有足够空间。中继只向受管电脑发送配置，电脑将有效值放入加密握手或 `file.upload.limit` 事件。免账号连接保持默认值。旧手机或旧电脑仍可能限制在 50 MB，升级两端后再验证自定义上限。
+
+普通文件保持每条 4 个、每个分片最多 192 KiB。电脑同时最多保留 12 个未完成上传，未完成文件总额取 200 MB 和单文件上限中较大者。接收、续传、校验和提交都检查限额。手机以 64 位字节偏移读写，电脑流式校验原件，取消未完成上传会释放该项预留。
+
+聊天中的 `codex-file-citation` 只识别助手输出。沿用电脑现有的项目和当前会话授权，不能凭一段路径读取任意文件。交付文件最大 100 MB，内置预览及项目文件读取最大 50 MB。Android 通过 `PdfRenderer` 逐页显示 PDF。Office 预览只读选定压缩包内的文档内容，累计读取 XML 最多 6 MB，最多展示 32 节、500 行、40 列、6,000 个单元格和 12 万正文字符。公式取保存结果，忽略外部文档链接。原件写入系统下载目录后才可交给用户选择的其他应用，仅授予该文件的临时读取权限。
+
 ### 0.9.33 手机端导读
 
 界面代码位于 `android/app/src/main/java/dev/codexpocket/app/`，实际操作路径见[使用手册](USER_GUIDE.md#项目和对话)。
@@ -111,6 +121,14 @@ node --test --test-name-pattern='message timing' test/desktop-adapter.test.mjs t
 
 - `UiRedesignTest` 覆盖首页、筛选与搜索、待处理定位、执行记录和审批。`CommandApprovalTest` 检查长命令读到末尾才能允许、拒绝入口、缺少内容、请求替换和切换电脑。
 - `SettingsLayoutTest` 检查窄屏大字和深浅外观。`SettingsAdminFlowTest` 从设置进入两种管理入口并返回。`AdminUsersTest` 检查五个分类、搜索与筛选、失败后保留输入和回读。
+
+### 文件联动测试
+
+仅在未登录公网账号的独立调试模拟器执行。以下夹具启动后在本机监听，返回 `relayPort` 和 `fixturePath`。用 `adb reverse tcp:<端口> tcp:<端口>` 将设备指回测试服务。将夹具 JSON 安全复制到指定的应用私有路径。文件含临时配对资料，不能打印或提交。每轮启用新夹具，结束时关闭该服务及对应转发。
+
+- `node test/support/upload-settings-ui-server.mjs` 对应 `files/qa-upload-<端口>.json`。运行 `UploadSettingsIntegrationTest` 时传 `uploadFixturePort=<端口>`。默认手输 512 MB 并实传 201 MB。用 `UPLOAD_FILE_MB=51` 启动并传 `uploadFileMB=51` 可复测快捷 100 MB。两项均设为 `1024` 可验证 1 GB 的上限边界，先确认两端磁盘空间。核对普通用户 403、在线同步、电脑收到一次且内容相同、降额拦截和草稿保留，最后回读测试库 50 MB 与版本 3。
+- `OFFICE_FIXTURES=1 node test/support/file-view-ui-server.mjs` 对应 `files/qa-view-<端口>.json`。生成样本需要 Python 3.9 以上、openpyxl 和 python-pptx。运行 `FileViewIntegrationTest` 时传 `viewFixturePort=<端口>`。检查中文文件引用、PDF 翻页、工作表切换、幻灯片和下载原件摘要。可单独运行 PDF 方法并传 `launchViewer=true` 调用系统阅读器。未启用 Office 样本时办公文档用例不会执行。
+- 另跑 `OfficePreviewTest`、`FileCitationUiTest`、`SettingsAdminFlowTest` 和 Node 的 `test/accounts.test.mjs`、`test/file-uploads.test.mjs`、`test/upload-policy.test.mjs`、`test/file-links.test.mjs`。无夹具的跳过结果不计入联动验收。
 
 ### 终端审批联动
 

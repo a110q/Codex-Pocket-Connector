@@ -159,31 +159,64 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var outgoingFiles by mutableStateOf(restoredFiles(saved.optJSONObject("outgoingFiles")))
     var toolRevision by mutableIntStateOf(0);private set
     var supportsFiles by mutableStateOf(false);private set
+    private var computerLimitMB: Int? = null
+    private var computerLimitRevision: Long? = null
+    var maxFileMB by mutableIntStateOf(DEFAULT_UPLOAD_MB); private set
+    private var needsFileUpdate by mutableStateOf(false)
+    val fileUploadHint get() = "最多 4 个文件，单个文件不超过 $maxFileMB MB。" +
+        if (needsFileUpdate) "更新电脑连接器后可使用更高上限。" else ""
+    private fun updateFileLimit() {
+        maxFileMB = effectiveFileLimit(computerLimitMB, computerLimitRevision, account?.maxFileMB, account?.uploadRevision)
+        needsFileUpdate = computerLimitMB == null && (account?.maxFileMB ?: 0) > DEFAULT_UPLOAD_MB
+    }
+    private fun receiveFileLimit(data: JSONObject?) {
+        computerLimitMB = (data?.opt("maxFileMB") as? Int)?.takeIf { it in 1..MAX_UPLOAD_MB }
+        computerLimitRevision = (data?.opt("uploadRevision") as? Number)?.takeIf { it is Long || it is Int }
+            ?.toLong()?.takeIf { it >= 0 && computerLimitMB != null }
+        updateFileLimit()
+    }
+    private fun checkFileSize(file: OutgoingFile) {
+        require(file.size <= uploadBytes(maxFileMB)) { "单个文件最多 $maxFileMB MB，请移除超限文件后重试。草稿已保留。" }
+    }
     fun filesFor(key:String)=outgoingFiles[key].orEmpty()
     fun addFiles(uris:List<android.net.Uri>,key:String=imageDraftKey) {
         if(busy||uris.isEmpty())return
         if(!supportsFiles){error="请先更新电脑连接器，再上传文件";return}
         if(filesFor(key).size+uris.size>4){error="每条消息最多添加 4 个文件";return}
+        val limit = maxFileMB
         scope.launch { busy=true;imageStatus="正在读取附件…";error=null
-            try { val added=withContext(Dispatchers.IO){val result=mutableListOf<OutgoingFile>();try{uris.forEach{result.add(OutgoingFile.import(context,it))};result}catch(e:Exception){result.forEach{File(it.path).delete()};throw e}}
+            try { val added=withContext(Dispatchers.IO){val result=mutableListOf<OutgoingFile>();try{uris.forEach{result.add(OutgoingFile.import(context,it,limit))};result}catch(e:Exception){result.forEach{File(it.path).delete()};throw e}}
                 outgoingFiles=outgoingFiles+(key to (filesFor(key)+added));persist()
+                added.forEach(::checkFileSize)
             }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"无法读取文件"}finally{busy=false;imageStatus=null}
         }
     }
-    fun removeFile(key:String,id:String) { if(busy)return;filesFor(key).find{it.id==id}?.let{File(it.path).delete()};outgoingFiles=outgoingFiles+(key to filesFor(key).filter{it.id!=id});persist() }
+    fun removeFile(key:String,id:String) {
+        if(busy)return
+        val file = filesFor(key).find { it.id == id } ?: return
+        // Release any unfinished reservation on this computer. A completed file
+        // is kept by the receiver and offline reservations still expire normally.
+        if(connected && supportsFiles)request("file.upload.cancel",JSONObject().put("uploadId",id)){_,_->}
+        File(file.path).delete()
+        outgoingFiles=outgoingFiles+(key to filesFor(key).filter{it.id!=id});persist()
+    }
     private suspend fun uploadFiles(key:String):List<String> {
         if(filesFor(key).isNotEmpty())require(supportsFiles){"电脑连接器尚不支持附件，请先更新电脑端"}
         return filesFor(key).mapIndexed { index,file->
+            checkFileSize(file)
             val sha=withContext(Dispatchers.IO){val hash=java.security.MessageDigest.getInstance("SHA-256");File(file.path).inputStream().use{input->val bytes=ByteArray(64*1024);while(true){val count=input.read(bytes);if(count<0)break;hash.update(bytes,0,count)}};hash.digest().joinToString(""){"%02x".format(it)}}
+            checkFileSize(file)
             val start=rpc("file.upload.start",JSONObject().put("uploadId",file.id).put("threadId",key).put("size",file.size).put("name",file.name).put("mime",file.mime).put("sha256",sha))
             var offset=start.getLong("nextOffset");require(offset in 0..file.size){"文件上传进度无效"}
             while(offset<file.size) {
+                checkFileSize(file)
                 imageStatus="上传附件 ${index+1}/${filesFor(key).size} · ${offset*100/file.size}%"
                 val bytes=withContext(Dispatchers.IO){java.io.RandomAccessFile(file.path,"r").use{input->input.seek(offset);ByteArray(minOf(192L*1024,file.size-offset).toInt()).also{input.readFully(it)}}}
                 val next=offset+bytes.size
                 val part=rpc("file.upload.chunk",JSONObject().put("uploadId",file.id).put("offset",offset).put("data",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)))
                 require(part.getLong("nextOffset")==next){"文件传输不完整"};offset=next
             }
+            checkFileSize(file)
             rpc("file.upload.finish",JSONObject().put("uploadId",file.id));file.id
         }
     }
@@ -223,8 +256,10 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         busy=true;error=null
         scope.launch {
             try {
+                filesFor(key).forEach(::checkFileSize)
                 val ids=uploadImages(key)
                 args.put("fileReferences",JSONArray(referencesFor(key))).put("imageUploadIds",JSONArray(ids)).put("fileUploadIds",JSONArray(uploadFiles(key)))
+                filesFor(key).forEach(::checkFileSize)
                 check(connected && pendingOperation==null){"连接状态已变化，草稿未发送。"}
                 if(action!="thread.create"){
                     val host=args.optString("hostId","local")
@@ -297,7 +332,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun authorizeAccount(next: AccountAuthorization) {
         val previous=saved.optString("accountUserId")
         if(previous.isNotBlank()&&previous!=next.userId)forgetAll()
-        account=next;saved.put("accountUserId",next.userId)
+        account=next;updateFileLimit();saved.put("accountUserId",next.userId)
         computers.forEach{it.put("accountToken",next.token)};profile?.put("accountToken",next.token);persist();TaskMonitorService.configurationChanged(context)
         pendingScannedPair?.let{text->pendingScannedPair=null;persist();pair(text)}
     }
@@ -422,6 +457,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                     supportsFileLinks=capabilities?.optBoolean("file.resolve")==true
                     supportsHtmlPreview=capabilities?.optBoolean("preview.file.open")==true
                     if(event.has("capabilities")){
+                        receiveFileLimit(event)
                         supportsFiles=capabilities?.optBoolean("file.upload")==true
                         supportsReceipts=capabilities?.optBoolean("command.status")==true
                     }
@@ -430,6 +466,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 }
                 "event" -> {
                     val change = event.optJSONObject("event") ?: return@post
+                    if(change.optString("type")=="file.upload.limit")receiveFileLimit(change)
                     if(change.optString("type")=="threads.status")applyRuntimeStatuses(change)
                     if(change.optString("type")=="runtime.unavailable")applyRuntimeStatuses(JSONObject(change.toString()).put("availability","unavailable"))
                     if(change.optString("type")=="thread.managed"&&change.optBoolean("verified")){
@@ -465,7 +502,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         referenceDrafts=cache.optJSONObject("referenceDrafts")?.let{obj->obj.keys().asSequence().associateWith{key->obj.optJSONArray(key)?.let{a->(0 until a.length()).map{a.getString(it)}}.orEmpty()}}.orEmpty()
         drafts=DraftBook(cache.optJSONObject("drafts")?.let{obj->obj.keys().asSequence().associateWith{obj.optString(it)}}.orEmpty())
         outgoing=cache.optJSONObject("outgoingImages")?.let{obj->obj.keys().asSequence().associateWith{key->obj.optJSONArray(key).objects().mapNotNull{try{OutgoingImage.restore(it).takeIf{image->File(image.path).isFile}}catch(_:Exception){null}}}}.orEmpty()
-        outgoingFiles=restoredFiles(cache.optJSONObject("outgoingFiles"));supportsFiles=false
+        outgoingFiles=restoredFiles(cache.optJSONObject("outgoingFiles"));supportsFiles=false;receiveFileLimit(null)
         selected=null;threadBackStack.clear();closeMessage();models=emptyList();busy=false;loadingThread=false;loadingHistory=false
         projectSearch="";taskSearch="";showArchived=false;collapsedProjects=emptySet();error=null;downloadStatus=null
         pairing=profile!=null&&profile?.optBoolean("approved")!=true;status=if(profile==null)"尚未连接电脑"else"等待连接"
@@ -1204,12 +1241,13 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         }
         sendWithImages(if(mode==null)"message.send" else "message.submit",args,thread.getString("id"))
     }
-    fun create(text: String, projectId: String?, model: String?) {
+    fun create(text: String, projectId: String?, model: String?, onCreated:()->Unit = {}) {
         if ((text.isBlank() && imagesFor("__new__").isEmpty() && filesFor("__new__").isEmpty()) || busy || !connected) return
         val args = JSONObject().put("text", text)
         if (!projectId.isNullOrBlank()) args.put("projectId", projectId)
         if (!model.isNullOrBlank()) args.put("model", model)
         sendWithImages("thread.create", args,"__new__") { result ->
+            onCreated()
             result.optString("threadId").takeIf { it.isNotBlank() }?.let { id -> openThread(JSONObject().put("id", id).put("title", text.take(40)).put("hostId", result.optString("hostId", "local"))) }
         }
     }
@@ -1339,7 +1377,10 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val threadId=selected?.optString("id")?:if(artifact.has("workspaceArgs"))"__workspace__"else return
         closePreview();previewArtifact=artifact
         val isHtml=artifact.optString("mime").startsWith("text/html")||artifact.optString("name").substringAfterLast('.').lowercase() in listOf("html","htm")
-        previewKind=if(artifact.optString("mime").startsWith("image/"))"image"else"file"
+        previewKind=if(artifact.documentMime().startsWith("image/"))"image"else"file"
+        if(artifact.documentMime()=="application/pdf" || officeExtension(artifact.optString("name"))!=null ||
+            artifact.needsViewer() || artifact.optLong("size")>50L*1024*1024)previewExpanded=true
+        if(artifact.needsViewer())return
         previewLoading=true
         previewJob = scope.launch {
             var file: File? = null
@@ -1351,26 +1392,15 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                     if(previewArtifact===artifact){previewUrl=result.getString("url");previewKind="browser";previewExpanded=true;previewRevision++}
                     return@launch
                 }
-                require(artifact.getLong("size") <= 50L * 1024 * 1024) { "此文件超过 50 MB，请保存后查看" }
+                require(artifact.getLong("size") in 0..50L*1024*1024) { "超过 50 MB，保存到手机后可用其他应用打开。" }
                 val temp = File.createTempFile("pocket-preview-", ".tmp", context.cacheDir)
                 file = temp
                 withContext(Dispatchers.IO) {
-                    try {
-                        temp.outputStream().use { output ->
-                            var offset = 0L
-                            while (true) {
-                                val part = if(artifact.has("workspaceArgs"))rpc("workspace.read",JSONObject(artifact.getJSONObject("workspaceArgs").toString()).put("offset",offset).put("fingerprint",artifact.optString("fingerprint")))else chunk(threadId, artifact.getString("id"), offset)
-                                val data = android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT)
-                                require(part.getLong("total") <= 50L * 1024 * 1024 && part.getLong("nextOffset") == offset + data.size)
-                                output.write(data); offset = part.getLong("nextOffset")
-                                if (part.getBoolean("done")) break
-                            }
-                        }
-                    } catch (e: Exception) { temp.delete(); throw e }
+                    temp.outputStream().use { output -> streamArtifact(threadId, artifact, output) }
                 }
                 previewFile = temp
             } catch (e: CancellationException) { file?.delete(); throw e }
-            catch (e: Exception) { previewError = e.message ?: "预览读取失败" }
+            catch (e: Exception) { if(previewArtifact === artifact)previewError = e.message ?: "预览读取失败" }
             finally { if (previewFile !== file) file?.delete(); if (previewArtifact === artifact) previewLoading = false }
         }
     }
@@ -1380,7 +1410,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             val input=JSONObject(args.toString()).put("path",path);val result=rpc("workspace.read",JSONObject(input.toString()).put("offset",0))
             if(computer!=computerGeneration)return@launch
             val ext=path.substringAfterLast('.').lowercase()
-            val mime=when(ext){"html","htm"->"text/html";"pdf"->"application/pdf";"png","jpg","jpeg","gif","webp","bmp"->"image/"+if(ext=="jpg")"jpeg"else ext;else->"text/plain"}
+            val mime=viewerType(path)?:when(ext){"html","htm"->"text/html";"pdf"->"application/pdf";"png","jpg","jpeg","gif","webp","bmp"->"image/"+if(ext=="jpg")"jpeg"else ext;else->"text/plain"}
             preview(JSONObject().put("name",result.getString("name")).put("size",result.getLong("size")).put("mime",mime).put("fingerprint",result.getString("fingerprint")).put("workspaceArgs",input))
         }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message}}
     }
@@ -1418,6 +1448,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         profile?.optString("hostId")?.let{removeComputer(it)}
     }
     private fun forgetAll() {
+        account=null;supportsFiles=false;receiveFileLimit(null)
         sendReceipt=null;progressByThread=emptyMap();listVerified=false;ownerRefusal=null
         pairingRequest?.cancel();pairingRequest=null
         computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
@@ -1430,35 +1461,76 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             if (continuation.isActive) { if (e != null) continuation.resumeWith(Result.failure(IllegalStateException(e))) else continuation.resumeWith(Result.success(r ?: JSONObject())) }
         } }
     }
-    fun download(artifact: JSONObject) {
-        val threadId = selected?.optString("id") ?: if(artifact.has("workspaceArgs"))"__workspace__"else return
-        if (downloadStatus != null) return
+    // Both preview and export consume exactly the file selected on this computer.
+    // Reject incomplete transfers before exposing a public Downloads entry.
+    private suspend fun streamArtifact(
+        threadId: String, artifact: JSONObject, output: java.io.OutputStream, progress: suspend (Long)->Unit = {}
+    ) {
+        val total = artifact.getLong("size")
+        var offset = 0L
+        do {
+            val part = if(artifact.has("workspaceArgs")) {
+                rpc("workspace.read",JSONObject(artifact.getJSONObject("workspaceArgs").toString())
+                    .put("offset",offset).put("fingerprint",artifact.optString("fingerprint")))
+            } else chunk(threadId,artifact.getString("id"),offset)
+            val data = android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT)
+            val next = offset + data.size
+            require(part.getLong("total")==total && part.getLong("nextOffset")==next &&
+                (data.isNotEmpty() || total==0L) && next<=total && part.getBoolean("done")==(next==total)) {
+                "文件传输不完整，请刷新后再试"
+            }
+            output.write(data)
+            offset=next
+            progress(offset)
+        } while(offset<total)
+    }
+
+    fun download(artifact: JSONObject, onFailure:(String)->Unit = {}, onSaved:(android.net.Uri)->Unit = {}) {
+        val threadId=selected?.optString("id")?:if(artifact.has("workspaceArgs"))"__workspace__"else return
+        if(downloadStatus!=null)return
+        val cached = previewFile?.takeIf { previewArtifact===artifact && !previewLoading }
+        val resolver = context.contentResolver
+        downloadStatus="正在准备 ${artifact.optString("name")}"
+        error=null
         scope.launch {
-            var uri: android.net.Uri? = null
+            var pending: android.net.Uri?=null
             try {
-                downloadStatus = "正在准备 ${artifact.getString("name")}"; error = null
-                val values = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, artifact.getString("name")); put(MediaStore.Downloads.MIME_TYPE, artifact.optString("mime", "application/octet-stream")); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodexPocket"); put(MediaStore.Downloads.IS_PENDING, 1) }
-                uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("无法创建下载文件")
-                val target = uri
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(target)?.use { output ->
-                        var offset = 0L
-                        while (true) {
-                            val part = if(artifact.has("workspaceArgs"))rpc("workspace.read",JSONObject(artifact.getJSONObject("workspaceArgs").toString()).put("offset",offset).put("fingerprint",artifact.optString("fingerprint")))else chunk(threadId, artifact.getString("id"), offset)
-                            output.write(android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT))
-                            offset = part.getLong("nextOffset")
-                            withContext(Dispatchers.Main) { downloadStatus = "已下载 ${offset / 1024} / ${part.getLong("total") / 1024} KB" }
-                            if (part.getBoolean("done")) break
+                val size=artifact.getLong("size")
+                require(size in 0..100L*1024*1024){"文件超过 100 MB 下载上限，请在电脑上查看"}
+                val target=withContext(Dispatchers.IO) {
+                    val values=ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME,artifact.getString("name"))
+                        put(MediaStore.Downloads.MIME_TYPE,artifact.documentMime())
+                        put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/CodexPocket")
+                        put(MediaStore.Downloads.IS_PENDING,1)
+                    }
+                    val uri=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)?:error("无法创建下载文件")
+                    pending=uri
+                    resolver.openOutputStream(uri)?.use { output ->
+                        if(cached!=null) {
+                            val copied=cached.inputStream().use { it.copyTo(output) }
+                            require(copied==size){"文件已变化，请重新预览"}
+                        } else streamArtifact(threadId,artifact,output){offset->
+                            withContext(Dispatchers.Main){downloadStatus="已下载 ${offset/1024} / ${size/1024} KB"}
                         }
                     } ?: error("无法打开下载文件")
+                    ensureActive()
+                    check(resolver.update(uri,ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,0)},null,null)==1){"手机未确认保存结果"}
+                    pending=null
+                    uri
                 }
-                context.contentResolver.update(target, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-                notice = "已保存到 下载 / CodexPocket"
-            } catch (e: Exception) {
-                uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
-                error = "下载未完成：${e.message}"
+                notice="已保存到 下载 / CodexPocket"
+                onSaved(target)
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                val message="未能完成文件操作，${e.message ?: "请重试"}"
+                error=message
+                onFailure(message)
             }
-            finally { downloadStatus = null }
+            finally {
+                pending?.let { uri -> runCatching { resolver.delete(uri,null,null) } }
+                downloadStatus=null
+            }
         }
     }
 }

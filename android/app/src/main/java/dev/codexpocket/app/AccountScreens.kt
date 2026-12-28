@@ -123,6 +123,10 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
             SettingsDivider()
             SettingsRow("管理中心",reviewSummary,"权限",tint=if(needsReview)colors.tertiary else pocketSuccess(),onClick=onAdmin)
             SettingsDivider()
+            if(account.isAdmin){
+                key(account,user?.optString("id")){UploadSettingsEntry(account)}
+                SettingsDivider()
+            }
             ContactEntry(account,admin=true)
             SettingsDivider()
             SettingsRow("管理提醒通知","在系统设置中管理通知权限","通知"){

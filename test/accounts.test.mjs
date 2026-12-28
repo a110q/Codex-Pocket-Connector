@@ -100,6 +100,132 @@ test('accounts require server-side approval, protect admin routes, survive resta
   const db=new DatabaseSync(f.dbPath);const stored=db.prepare('SELECT * FROM accounts WHERE id=?').get(alice.user.id);assert(stored.password_hash.startsWith('scrypt1$'));assert(!stored.password_hash.includes(pass));assert.equal(db.prepare('SELECT * FROM account_sessions WHERE token_hash=?').get(digest(alice.phone.token)).user_id,alice.user.id);db.close();
 });
 
+test('upload settings require a current Android admin session and only active accounts receive the policy', async t => {
+  const f = await setup(t), path = '/api/admin/upload-settings';
+  const member = await f.register('upload_member'), desktop = await f.desktop('owner');
+  const me = token => f.call('/api/account/me', {}, token);
+  const pending = await me(member.phone.token);
+  assert.equal(pending.user.accessState, 'pending');
+  assert(!('maxFileMB' in pending) && !('uploadRevision' in pending));
+  const denied = async (token, status) => {
+    for (const body of [{}, { maxFileMB: 25, revision: 0 }]) {
+      assert.equal((await f.post(path, body, token)).status, status);
+    }
+  };
+  await denied(undefined, 401);
+  await denied(f.admin, 401);
+  await denied(desktop.token, 403);
+  await denied(member.phone.token, 403);
+  await f.approve(member.user);
+  const approved = await me(member.phone.token);
+  assert.equal(approved.maxFileMB, 50);
+  assert.equal(approved.uploadRevision, 0);
+  assert.equal(approved.host, null);
+  assert.deepEqual(approved.hosts, []);
+  await denied(member.phone.token, 403);
+  assert.deepEqual(await f.call(path, {}, f.root.token), { maxFileMB: 50, revision: 0 });
+  await f.call('/api/account/logout', {}, f.root.token);
+  await denied(f.root.token, 401);
+});
+
+test('upload settings refuse an active Android admin session with no corresponding phone binding', async t => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const credentials = { username: 'upload_admin', password: pass };
+  await f.call('/api/admin/bootstrap', credentials, f.admin);
+  const db = new DatabaseSync(f.dbPath);
+  try {
+    // Simulate a missing binding without changing any stored device or session.
+    db.exec('CREATE TRIGGER omit_phone BEFORE INSERT ON account_phones BEGIN SELECT RAISE(IGNORE); END');
+    const admin = await f.call('/api/account/login', { ...credentials, client: 'android', deviceId: secret() });
+    assert.equal(admin.user.role, 'admin');
+    assert.equal(admin.user.accessState, 'active');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_phones').get().n, 0);
+    for (const body of [{}, { maxFileMB: 100, revision: 0 }]) {
+      await assert.rejects(f.call('/api/admin/upload-settings', body, admin.token), { statusCode: 403 });
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM upload_settings').get().n, 0);
+  } finally { db.close(); }
+});
+
+test('the upload table enforces integers and remains readable by pre-STRICT backup tools', async t => {
+  const f = await setup(t);
+  const db = new DatabaseSync(f.dbPath);
+  try {
+    const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='upload_settings'").get();
+    assert.doesNotMatch(sql, /\bSTRICT\b/i);
+    const insert = db.prepare('INSERT INTO upload_settings(id,max_file_mb,revision) VALUES(?,?,?)');
+    for (const row of [[2, 50, 0], [1, 0, 0], [1, 2_147_483_648, 0], [1, 2.5, 0],
+      [1, 'bad', 0], [1, 51, -1], [1, 51, 0.1], [1, 51, 'bad'], [1, 51, Number.MAX_SAFE_INTEGER + 1]]) {
+      assert.throws(() => insert.run(...row), /CHECK constraint failed/);
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM upload_settings').get().n, 0);
+  } finally { db.close(); }
+});
+
+test('upload settings validate exact fields, persist custom limits and audit only committed changes', async t => {
+  const f = await setup(t), path = '/api/admin/upload-settings';
+  const member = await f.register('upload_owner');
+  await f.approve(member.user);
+  const desktop = await f.desktop(member.user.username), computer = f.host();
+  await f.call('/api/account/hosts/enroll', computer, desktop.token);
+  const me = token => f.call('/api/account/me', {}, token);
+  const before = await me(member.phone.token);
+  const read = () => f.call(path, {}, f.root.token);
+  const save = body => f.post(path, body, f.root.token);
+  const db = new DatabaseSync(f.dbPath, { readOnly: true });
+  try {
+    assert.deepEqual(await read(), { maxFileMB: 50, revision: 0 });
+    for (const body of [
+      [], { maxFileMB: 1 }, { revision: 0 }, { unknown: 1 }, { maxFileMB: 1, revision: 0, extra: 9 },
+      ...[0, -1, 2_147_483_648, 1.5, '80', null, true, [2], {}].map(maxFileMB => ({ maxFileMB, revision: 0 })),
+      ...[-1, 0.1, '0', null, false, [], {}, Number.MAX_SAFE_INTEGER + 1].map(revision => ({ maxFileMB: 1, revision }))
+    ]) assert.equal((await save(body)).status, 400);
+    assert.equal((await save({ maxFileMB: 2, revision: 1 })).status, 409);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM upload_settings').get().n, 0);
+    assert.deepEqual((await save({ maxFileMB: 1, revision: 0 })).body, { maxFileMB: 1, revision: 1 });
+    assert.deepEqual(await read(), { maxFileMB: 1, revision: 1 });
+    assert.equal((await save({ maxFileMB: 199, revision: 0 })).status, 409);
+    const custom = [200, 201, 512, 1024, 2_147_483_647, 2048];
+    for (const [i, maxFileMB] of custom.entries()) {
+      assert.deepEqual((await save({ maxFileMB, revision: i + 1 })).body, { maxFileMB, revision: i + 2 });
+      assert.deepEqual(await read(), { maxFileMB, revision: i + 2 });
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM upload_settings').get().n, 1);
+    const events = db.prepare("SELECT actor_id,details FROM account_events WHERE type='uploads.limit.updated' ORDER BY rowid").all();
+    assert.deepEqual(events.map(e => e.actor_id), Array(custom.length + 1).fill(f.root.user.id));
+    assert.deepEqual(events.map(e => JSON.parse(e.details)), [
+      { previousMaxFileMB: 50, maxFileMB: 1, revision: 1 },
+      ...custom.map((maxFileMB,i) => ({ previousMaxFileMB: custom[i-1] ?? 1, maxFileMB, revision: i + 2 }))
+    ]);
+  } finally { db.close(); }
+  await f.restartRelay();
+  assert.deepEqual(await read(), { maxFileMB: 2048, revision: 7 });
+  for (const token of [member.phone.token, desktop.token]) {
+    assert.deepEqual(await me(token), { ...before, maxFileMB: 2048, uploadRevision: 7 });
+  }
+  assert.equal(before.host.id, computer.hostId);
+  assert.deepEqual(before.hosts, [before.host]);
+});
+
+test('upload settings serialize competing writes and roll back the policy when auditing fails', async t => {
+  const f = await setup(t), path = '/api/admin/upload-settings';
+  const save = (maxFileMB, revision) => f.post(path, { maxFileMB, revision }, f.root.token);
+  const replies = await Promise.all([save(10, 0), save(80, 0)]);
+  assert.deepEqual(replies.map(r => r.status).sort(), [200, 409]);
+  const winner = { maxFileMB: replies[0].status === 200 ? 10 : 80, revision: 1 };
+  const read = () => f.call(path, {}, f.root.token);
+  assert.deepEqual(await read(), winner);
+  const db = new DatabaseSync(f.dbPath);
+  try {
+    db.exec(`CREATE TRIGGER reject_upload_audit BEFORE INSERT ON account_events
+      WHEN NEW.type='uploads.limit.updated' BEGIN SELECT RAISE(ABORT, 'test audit failure'); END`);
+    assert.equal((await save(120, 1)).status, 500);
+    assert.deepEqual(await read(), winner);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM account_events WHERE type='uploads.limit.updated'").get().n, 1);
+  } finally { db.close(); }
+});
+
 test('computer enrollment is idempotent, rolls back quota failures and refuses cross-account pairing',async t=>{
   const f=await setup(t),alice=await f.register('alice'),bob=await f.register('bob');await f.approve(alice.user);await f.approve(bob.user);
   await f.call('/api/account/me',{},alice.phone.token);await f.call('/api/account/me',{},bob.phone.token);

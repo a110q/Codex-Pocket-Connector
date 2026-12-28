@@ -87,9 +87,18 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
   }
   function relayState(id) { return routes.get(id) ?? {}; }
   function send(ws, message) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); }
+  function desktopStatus(id, managedOnly = false) {
+    const r = relayState(id);
+    if (r.desktop?.readyState !== WebSocket.OPEN) return;
+    const policy = accounts.owner(id) ? accounts.uploadSettings() : null;
+    if (managedOnly && !policy) return;
+    send(r.desktop, { type: 'status', peerOnline: r.mobile?.readyState === WebSocket.OPEN, connectionId: r.desktop.connectionId,
+      capabilities: { 'diagnostics.report': true },
+      ...(policy && { maxFileMB: policy.maxFileMB, uploadRevision: policy.revision }) });
+  }
   function status(id) {
     const r = relayState(id);
-    send(r.desktop, { type: 'status', peerOnline: r.mobile?.readyState === WebSocket.OPEN, connectionId: r.desktop?.connectionId, capabilities: { 'diagnostics.report': true } });
+    desktopStatus(id);
     send(r.mobile, { type: 'status', peerOnline: r.desktop?.readyState === WebSocket.OPEN });
   }
   function pending(id) {
@@ -113,13 +122,18 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
       if (!allowPeer(req.socket.remoteAddress)) throw error(403, 'Only local network peers are allowed');
       rateLimit(req);
       const path = new URL(req.url, 'http://relay').pathname;
-      if (req.method === 'GET' && path === '/healthz') return res.end(JSON.stringify({ ok: true, protocol: 1, service: 'codex-pocket', enrollment: 'invite-v1', accounts: 'approval-v1', desktopEnrollment: 'mobile-claim-v1', computers:'multi-v1', deviceRemoval:'selected-v1', accountDeletion:'confirmed-v1', accountRecovery:'recycle-v1', accountBindings:'local-desktop-v1', ...(allowPairingOnly ? { pairingOnly:'desktop-confirm-v1' } : {}) }));
+      if (req.method === 'GET' && path === '/healthz') return res.end(JSON.stringify({ ok: true, protocol: 1, service: 'codex-pocket', enrollment: 'invite-v1', accounts: 'approval-v1', desktopEnrollment: 'mobile-claim-v1', computers:'multi-v1', deviceRemoval:'selected-v1', accountDeletion:'confirmed-v1', accountRecovery:'recycle-v1', accountBindings:'local-desktop-v1', uploadSettings:'file-limit-v1', ...(allowPairingOnly ? { pairingOnly:'desktop-confirm-v1' } : {}) }));
       if (req.method !== 'POST') throw error(404, 'Not found');
       if (path === '/api/admin/contacts') accounts.session(req, { admin:true });
       const body = await jsonBody(req, path === '/api/admin/contacts' ? 1450000 : 8192);
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw error(400, 'Invalid JSON object');
       if (path.startsWith('/api/account/') || path.startsWith('/api/admin/')) {
         const result = await accounts.handle(req, path, body);
+        // A mobile status frame restarts its handshake. Only notify the computers,
+        // which enforce the new limit and relay it over the existing paired channel.
+        if (path === '/api/admin/upload-settings' && result && result.revision > body.revision) {
+          for (const id of routes.keys()) desktopStatus(id, true);
+        }
         if (result !== null) return res.end(JSON.stringify(result));
       }
       if (path === '/api/desktop/prepare') {
@@ -177,6 +191,7 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
         const wasUnmanaged = !accounts.owner(body.hostId);
         accounts.bindHost(user.id, body.hostId);
         if (wasUnmanaged && host.mobile_hash) db.prepare('INSERT OR IGNORE INTO account_legacy_mobile VALUES(?,?)').run(body.hostId,host.mobile_hash);
+        if (wasUnmanaged) desktopStatus(body.hostId);
         return res.end(JSON.stringify({ ok: true }));
       }
       if (path === '/api/invites') {

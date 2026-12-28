@@ -16,7 +16,10 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.security.MessageDigest
 
-data class AccountAuthorization(val userId:String,val token:String,val hostId:String?,val relay:String,val pin:String,val hostIds:Set<String> = setOfNotNull(hostId))
+data class AccountAuthorization(
+    val userId:String,val token:String,val hostId:String?,val relay:String,val pin:String,
+    val hostIds:Set<String> = setOfNotNull(hostId),val maxFileMB:Int?=null,val uploadRevision:Long?=null
+)
 class AccountException(val status:Int,message:String,val phoneRecovery:JSONObject?=null):Exception(message)
 
 class AccountApi(val defaults:JSONObject) {
@@ -55,6 +58,8 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     private var generation=0
     private var polling:Job?=null
     private val refreshLock=Mutex()
+    private val uploadLock=Mutex()
+    internal var uploadSettings by mutableStateOf<UploadSettings?>(null);private set
     private var foreground=false
     private var granted:AccountAuthorization?=null
     private var integrityFingerprint:String?=null
@@ -84,6 +89,45 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     val loggedIn get()=token!=null
     val canUse get()=loggedIn&&verified&&user?.optString("accessState")=="active"
     val isAdmin get()=canUse&&user?.optString("role")=="admin"
+    // A foreground /me check may have started before another administrator saved.
+    private fun acceptUploadSettings(next:UploadSettings){
+        val previous=uploadSettings
+        if(previous==null||next.revision>previous.revision)uploadSettings=next
+    }
+    internal suspend fun adminUploadSettings(change:UploadSettings?=null):UploadSettings {
+        check(isAdmin){"需要管理员权限"}
+        val current=checkNotNull(token)
+        val epoch=generation
+        val owner=user?.getString("id")
+        fun verifySession(){
+            if(epoch!=generation||current!=token||owner!=user?.optString("id")||!isAdmin)
+                throw AccountException(403,"账号已变更，请重新打开设置。")
+        }
+        suspend fun request(body:JSONObject):UploadSettings {
+            verifySession()
+            val result=withContext(Dispatchers.IO){api.post("/api/admin/upload-settings",body,current)}
+            verifySession()
+            return UploadSettings.parse(result)?:throw AccountException(502,"服务未返回有效的文件上传上限。")
+        }
+        check(uploadLock.tryLock()){"正在处理文件上传设置"}
+        try {
+            val conflict=AccountException(409,"上传上限已更改，请重新读取。")
+            val saved=change?.let{
+                require(it.maxFileMB>0&&it.revision>=0)
+                if(it.revision!=uploadSettings?.revision)throw conflict
+                val result=request(JSONObject().put("maxFileMB",it.maxFileMB).put("revision",it.revision))
+                if(result.maxFileMB!=it.maxFileMB||result.revision<=it.revision)throw conflict
+                result
+            }
+            // Never treat the write receipt alone as proof of the current limit.
+            val confirmed=request(JSONObject())
+            if(saved!=null&&saved!=confirmed)throw conflict
+            acceptUploadSettings(confirmed)
+            if(uploadSettings!=confirmed)throw conflict
+            grant()
+            return confirmed
+        } finally { uploadLock.unlock() }
+    }
     suspend fun saveContacts(body:JSONObject):JSONObject {
         check(isAdmin){"需要管理员权限"}
         val current=token?:throw IllegalStateException("请先登录")
@@ -91,7 +135,8 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     }
     private fun persist(){saved.put("token",token?:JSONObject.NULL).put("user",user?:JSONObject.NULL);store.save(saved)}
     private fun grant(){
-        val next=if(canUse)AccountAuthorization(user!!.getString("id"),token!!,hostId,api.defaults.getString("relay"),api.defaults.getString("pin"),hosts.map{it.getString("id")}.toSet())else null
+        val next=if(canUse)AccountAuthorization(user!!.getString("id"),token!!,hostId,api.defaults.getString("relay"),api.defaults.getString("pin"),
+            hosts.map{it.getString("id")}.toSet(),uploadSettings?.maxFileMB,uploadSettings?.revision)else null
         if(next!=granted){granted=next;onAccess(next)}
     }
     fun close(){generation++;stop();scope.cancel()}
@@ -122,6 +167,8 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
         try {
             val result=withContext(Dispatchers.IO){api.post("/api/account/me",token=current)}
             if(epoch!=generation)return@withLock
+            if(user?.optString("id")!=result.getJSONObject("user").optString("id"))uploadSettings=null
+            UploadSettings.parse(result,"uploadRevision")?.let(::acceptUploadSettings)
             user=result.getJSONObject("user");hostId=result.optJSONObject("host")?.optString("id");hosts=if(result.has("hosts"))result.optJSONArray("hosts").objects()else listOfNotNull(result.optJSONObject("host"));verified=true;error=null;persist();grant()
             if(isAdmin){
                 val lists=withContext(Dispatchers.IO){loadUsers(current) to api.post("/api/admin/events",token=current)}
@@ -149,7 +196,7 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
         catch(e:Exception){
             if(epoch!=generation)return@withLock
             verified=false;usersVerified=false;deletedUsersVerified=false;error=e.message?:"无法验证账号状态"
-            if(e is AccountException&&e.status==401){token=null;user=null;persist();AccountNotifications.cancel(context)}
+            if(e is AccountException&&e.status==401){token=null;user=null;uploadSettings=null;persist();AccountNotifications.cancel(context)}
             grant()
         }
     }
@@ -165,7 +212,7 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
             val result=withContext(Dispatchers.IO){api.post(path,body)}
             if(epoch!=generation)return@launch
             if(method!=null){phoneRecovery=result.getJSONObject("phoneRecovery");return@launch}
-            phoneRecovery=null;token=result.getString("token");user=result.getJSONObject("user");integrityFingerprint=null;persist();refreshNow()
+            phoneRecovery=null;uploadSettings=null;token=result.getString("token");user=result.getJSONObject("user");integrityFingerprint=null;persist();refreshNow()
         }catch(e:Exception){
             if(epoch!=generation)return@launch
             if(e is AccountException && e.status==409 && e.phoneRecovery!=null){
@@ -236,6 +283,7 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     fun acknowledge(id:String)=operation("/api/admin/events/ack",JSONObject().put("id",id))
     fun changePassword(old:String,next:String,onSaved:()->Unit={})=operation("/api/account/password",JSONObject().put("currentPassword",old).put("password",next)){notice="登录密码已修改，其他设备需要重新登录";onSaved()}
     fun logout(){
+        uploadSettings=null
         phoneRecovery=null;recoveryInbox=emptyList()
         val current=token;generation++;token=null;user=null;verified=false;usersVerified=false;deletedUsersVerified=false;recoverySupported=false;viewingDeleted=false;deletedUsers=emptyList();deletedError=null;busy=false;error=null;notice=null;users=emptyList();events=emptyList();pending=0;alerts=0;hostId=null;hosts=emptyList();persist();grant();AccountNotifications.cancel(context)
         if(current!=null)scope.launch{try{withContext(Dispatchers.IO){api.post("/api/account/logout",token=current)}}catch(_:Exception){}}

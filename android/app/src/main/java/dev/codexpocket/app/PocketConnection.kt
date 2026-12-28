@@ -80,6 +80,13 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
                         "response" -> complete(payload.optString("id"),(payload.optJSONObject("result") ?: JSONObject()).put("_confirmed", true).put("_uncertain", payload.optBoolean("uncertain")), payload.optString("error").takeIf { it.isNotBlank() })
                         "event" -> {
                             val eventType = payload.optJSONObject("event")?.optString("type")
+                            if (eventType == "file.upload.limit") {
+                                // markReady replays this greeting when Codex recovers in place.
+                                val limit = payload.getJSONObject("event")
+                                welcome = welcome?.let { JSONObject(it.toString())
+                                    .put("maxFileMB",limit.opt("maxFileMB"))
+                                    .put("uploadRevision",limit.opt("uploadRevision")) }
+                            }
                             if (eventType == "desktop.ready") { cancelHandshake();markReady();scheduleProbe() }
                             if (eventType == "desktop.disconnected") { ready = false; onStatus(ConnectionState.DESKTOP_DISCONNECTED);failPending("电脑上的 Codex 已断开；操作结果待确认");scheduleProbe() }
                             if (eventType == "desktop.incompatible") finish(ConnectionState.INCOMPATIBLE)

@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes, scrypt as derive, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { defaultContacts, validateContacts } from './contacts.mjs';
-import { checkSecret, digest, equalHash, secret } from './protocol.mjs';
+import { checkSecret, DEFAULT_UPLOAD_MB, digest, equalHash, MAX_UPLOAD_MB, secret, validUploadMB } from './protocol.mjs';
 import { PhoneRecovery } from './phone-recovery.mjs';
 
 const scrypt = promisify(derive);
@@ -37,7 +37,13 @@ export class Accounts {
     this.db = db; this.clock = clock; this.administrator = administrator; this.disconnect = disconnect;
     this.computerOnline = computerOnline;
     this.androidCertificate = androidCertificate.toLowerCase().replaceAll(':', ''); this.hashing = 0; this.attempts = new Map();
+    // The host's SQLite backup tools predate STRICT tables. Keep integer
+    // constraints in the schema without requiring a newer backup reader.
     db.exec(`CREATE TABLE IF NOT EXISTS contact_settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS upload_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      max_file_mb INTEGER NOT NULL CHECK(typeof(max_file_mb)='integer' AND max_file_mb BETWEEN 1 AND ${MAX_UPLOAD_MB}),
+      revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision BETWEEN 0 AND 9007199254740991));
       CREATE TABLE IF NOT EXISTS accounts (
       id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
       password_hash TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL,
@@ -74,6 +80,10 @@ export class Accounts {
     this.recovery = new PhoneRecovery(this);
   }
   row(id) { return this.db.prepare('SELECT * FROM accounts WHERE id=?').get(id); }
+  uploadSettings() {
+    const row = this.db.prepare('SELECT max_file_mb,revision FROM upload_settings WHERE id=1').get();
+    return { maxFileMB: row?.max_file_mb ?? DEFAULT_UPLOAD_MB, revision: row?.revision ?? 0 };
+  }
   state(row) { return !row ? 'revoked' : row.status === 'active' && row.expires_at != null && row.expires_at <= this.clock() ? 'expired' : row.status; }
   public(row) {
     return { id: row.id, username: row.username, displayName: row.display_name, role: row.role, status: row.status, accessState: this.state(row), expiresAt: row.expires_at, reason: row.reason, rejectionReason: row.rejection_reason, createdAt: row.created_at, updatedAt: row.updated_at, maxComputers: row.max_hosts };
@@ -226,7 +236,13 @@ export class Accounts {
         if (!phone) this.db.prepare('INSERT INTO account_phones VALUES(?,?,?)').run(user.id, session.device_hash, 'Android');
         else if (!equalHash(phone.device_hash, session.device_hash)) throw fail(403, '账号已绑定另一部手机，请重新登录或联系管理员');
       }
-      const hosts=this.computers(user.id);return { user: this.public(user), host: hosts[0] ?? null, hosts };
+      const hosts = this.computers(user.id);
+      const result = { user: this.public(user), host: hosts[0] ?? null, hosts };
+      if (result.user.accessState === 'active') {
+        const { maxFileMB, revision } = this.uploadSettings();
+        return { ...result, maxFileMB, uploadRevision: revision };
+      }
+      return result;
     }
     if (path === '/api/account/logout') {
       const { session } = this.session(req); this.db.prepare('UPDATE account_sessions SET revoked_at=? WHERE token_hash=?').run(this.clock(), session.token_hash); return { ok: true };
@@ -267,6 +283,27 @@ export class Accounts {
     if (path === '/api/admin/phone-recovery/decision') {
       if (adminSession.client !== 'android') throw fail(403,'请在管理员已绑定的手机上审批');
       return this.recovery.decide(body,{admin:actor});
+    }
+    if (path === '/api/admin/upload-settings') {
+      if (adminSession.client !== 'android') throw fail(403, '请在管理员已绑定的手机上管理上传限制');
+      const keys = Object.keys(body);
+      if (!keys.length) return this.uploadSettings();
+      if (keys.length !== 2 || !keys.includes('maxFileMB') || !keys.includes('revision')) throw fail(400, '请只提交单个文件上传上限和当前设置版本');
+      const { maxFileMB, revision } = body;
+      if (!validUploadMB(maxFileMB)) throw fail(400, '请用正整数填写单个文件的上传上限（MB），数值过大时请调小');
+      if (!Number.isSafeInteger(revision) || revision < 0) throw fail(400, '上传设置版本无效');
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const current = this.uploadSettings();
+        if (current.revision !== revision) throw fail(409, '上传限制已更新，请刷新后重新核对');
+        const next = { maxFileMB, revision: revision + 1 };
+        this.db.prepare(`INSERT INTO upload_settings(id,max_file_mb,revision) VALUES(1,?,?)
+          ON CONFLICT(id) DO UPDATE SET max_file_mb=excluded.max_file_mb, revision=excluded.revision`).run(maxFileMB, next.revision);
+        this.event(null, actor.id, 'uploads.limit.updated', 'info',
+          `管理员将单个文件上传上限从 ${current.maxFileMB} MB 调整为 ${maxFileMB} MB`, { previousMaxFileMB: current.maxFileMB, ...next });
+        this.db.exec('COMMIT');
+        return next;
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     }
     if (path === '/api/admin/contacts') {
       const contacts = { ...validateContacts(body), updatedAt:this.clock() };

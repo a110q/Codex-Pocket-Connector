@@ -4,6 +4,7 @@ import path from 'node:path';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { localFilePath, linkedFilePaths } from '../file-links.mjs';
 import { FileAccess } from '../companion.mjs';
+import { HistoryStore } from '../history.mjs';
 
 test('local Markdown files accept URLs, editor suffixes, encoded spaces and Windows paths', () => {
   assert.equal(localFilePath('file:///project/design%20review.html#section', '/project'), '/project/design review.html');
@@ -26,4 +27,89 @@ test('resolve refreshes authorization for relative HTML links and refuses unrela
   assert.throws(()=>files.resolve(snapshot,{link:'escape.html'}),/授权/);
   assert.throws(()=>files.authorized({threadId:'other',artifactId:artifact.id}),/授权/);
   writeFileSync(artifact.path,'changed and longer');assert.throws(()=>files.authorized({threadId:'qa',artifactId:artifact.id}),/变化/);
+});
+
+test('output citations preserve literal Windows paths, punctuation, ordering and relative destinations', () => {
+  const root = 'D:\\示例 学习文件';
+  const text = [
+    '打开 :codex-file-citation{path="D:/示例 学习文件/定积分基础讲解_手机版.pdf" purpose="output"}',
+    '[说明](./讲义%20说明.md)',
+    String.raw`::codex-file-citation{ purpose = 'output' path='D:\示例 学习文件\资料\图 (1).pdf' }`,
+    String.raw`:codex-file-citation{path="D:\\示例 学习文件\\notes\\图 #1%20.pdf" label="讲义" purpose="output"}`,
+    ':codex-file-citation{purpose="output" path="./资料/第 (二) 版.pdf"}',
+    ':codex-file-citation{path="资料/第 (二) 版.pdf" purpose="output"}'
+  ].join(' ');
+  const expected = ['定积分基础讲解_手机版.pdf', '讲义 说明.md', '资料\\图 (1).pdf', 'notes\\图 #1%20.pdf', '资料\\第 (二) 版.pdf'];
+  assert.deepEqual(linkedFilePaths(text, root, path.win32), expected.map(name => path.win32.join(root, name)));
+  assert.equal(localFilePath('D:/示例%20学习文件/notes/图%20%231%2520.pdf', root, path.win32), path.win32.join(root, expected[3]));
+});
+
+test('citations require an explicit output path and skip malformed, remote and cross-project destinations', () => {
+  const citation = value => ':codex-file-citation{path="' + value + '" purpose="output"}';
+  const invalid = ['', ' ', ' bad.pdf', 'a\0b', 'x\ty', '../outside.pdf', './folder/../file.pdf', '/other/file.pdf',
+    '//remote/share.pdf', '\\\\remote\\share.pdf', '\\\\?\\C:\\project\\file.pdf', 'C:relative.pdf', 'z:/project/file.pdf',
+    'https://example.invalid/file.pdf', 'file:///project/file.pdf', 'data:text/plain,test', 'a//b.pdf', 'folder/', 'a'.repeat(4097)];
+  for (const file of invalid) {
+    assert.deepEqual(linkedFilePaths(citation(file), '/project', path.posix), []);
+    assert.deepEqual(linkedFilePaths(citation(file), 'C:\\project', path.win32), []);
+  }
+  for (const text of [
+    ':codex-file-citation{path="a.pdf"}', ':codex-file-citation{path="a.pdf" purpose="input"}',
+    ':codex-file-citation{path="a.pdf" purpose="output" purpose="input"}',
+    ':codex-file-citation{path="a.pdf" path="b.pdf" purpose="output"}',
+    ':codex-file-citation{path="a.pdf"purpose="output"}', ':codex-file-citation{path=a.pdf purpose="output"}',
+    '\\' + citation('a.pdf'), '::' + citation('a.pdf')
+  ]) assert.deepEqual(linkedFilePaths(text, '/project', path.posix), []);
+  assert.deepEqual(linkedFilePaths(citation('/project/file.pdf'), null), []);
+  for (const remote of ['//remote/share.pdf', '\\\\remote\\share.pdf', '%5C%5Cremote/share.pdf', 'file:////remote/share.pdf']) {
+    assert.equal(localFilePath(remote, 'C:\\project', path.win32), null);
+  }
+});
+
+test('code examples cannot grant file access, including inline, indented and nested fenced blocks', () => {
+  const sample = ':codex-file-citation{path="sample.pdf" purpose="output"} [示例](example.pdf)';
+  const text = [
+    '`' + sample + '`', '``示例 `' + sample + '``', '    ' + sample, '\t' + sample,
+    '<pre>', sample, '</pre>', '示例 <code>' + sample + '</code>',
+    '[:codex-file-citation{path="sample.pdf" purpose="output"}](https://example.invalid)',
+    '````md', '```', sample, '```', '````', '> ~~~', '> ' + sample, '> ~~~',
+    '[可查看](file.txt) `' + sample + '` :codex-file-citation{path="/project/valid.pdf" purpose="output"}',
+    '```js', sample
+  ].join('\r\n');
+  assert.deepEqual(linkedFilePaths(text, '/project', path.posix), ['/project/file.txt', '/project/valid.pdf']);
+});
+
+test('file.resolve reads only assistant outputs and never decodes a cached artifact as a second URL', () => {
+  mkdirSync('.private/tests', { recursive: true });
+  const base = mkdtempSync(path.resolve('.private/tests/citation-')), root = path.join(base, 'project');
+  mkdirSync(root);
+  const outputs = ['讲义.pdf#1.pdf', '定积分%20讲解 (1).pdf', '第 2 章 100%.pdf'];
+  const others = ['讲义.pdf', '定积分 讲解 (1).pdf', 'input.pdf', 'user.pdf', 'tool.pdf', 'example.pdf', 'other.pdf'];
+  for (const name of [...outputs, ...others]) writeFileSync(path.join(root, name), 'content:' + name);
+  writeFileSync(path.join(base, 'outside.pdf'), 'outside');
+  symlinkSync(path.join(base, 'outside.pdf'), path.join(root, 'escape.pdf'));
+  const citation = file => ':codex-file-citation{purpose="output" path="' + file + '"}';
+  const snapshot = { thread: { id: 'citation', cwd: root }, messages: [
+    { id: 'u', role: 'user', text: citation('user.pdf') },
+    { id: 't', role: 'tool', text: citation('tool.pdf') },
+    { id: 'a', role: 'assistant', text: [
+      outputs.map(citation).join(' '), citation('input.pdf').replace('output', 'input'),
+      '```', citation('example.pdf'), '```', citation('escape.pdf'), citation('../outside.pdf')
+    ].join('\n') }
+  ] };
+  const files = new FileAccess(), history = new HistoryStore(), args = { threadId: snapshot.thread.id };
+  const page = history.put(files.decorate(snapshot));
+  assert.deepEqual(page.artifacts.map(a => a.name), outputs);
+  for (const state of [snapshot, history.get(args)]) {
+    for (const name of outputs) {
+      const { artifact } = files.resolve(state, { ...args, link: './' + encodeURIComponent(name) });
+      assert.equal(artifact.name, name);
+      assert.equal(artifact.mime, 'application/pdf');
+      const read = files.read({ ...args, artifactId: artifact.id });
+      assert.equal(Buffer.from(read.data, 'base64').toString(), 'content:' + name);
+    }
+    for (const name of [...others, 'escape.pdf', '../outside.pdf', 'missing.pdf']) {
+      assert.throws(() => files.resolve(state, { ...args, link: name }), /授权/);
+    }
+  }
 });

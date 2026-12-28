@@ -13,7 +13,7 @@ import { ImageUploads } from './image-uploads.mjs';
 import { FileUploads } from './file-uploads.mjs';
 import { PocketScheduler } from './pocket-scheduler.mjs';
 import { HistoryStore } from './history.mjs';
-import { linkedFilePaths, localFilePath } from './file-links.mjs';
+import { linkedFilePaths, localFilePath, nativeFilePath } from './file-links.mjs';
 import { RelayConnection } from './relay-connection.mjs';
 import { PRODUCT_VERSION, BUILD_NUMBER } from './version.mjs';
 import { CLIENT_DIAGNOSTIC_EVENTS, createDiagnosticLogger, clientDiagnosticInfo, diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
@@ -147,7 +147,7 @@ export class FileAccess {
     const root = thread.cwd && existsSync(thread.cwd) ? realpathSync(thread.cwd) : null;
     // A project root of '/' or the user's entire home never grants file access.
     const projectAllowed = root && root !== '/' && root !== process.env.HOME;
-    const paths = new Set((snapshot.artifacts ?? []).map(item => localFilePath(item.path, root)).filter(Boolean));
+    const paths = new Set((snapshot.artifacts ?? []).map(item => nativeFilePath(item.path, root)).filter(Boolean));
     const attached = new Set(), uploaded = new Set();
     for (const message of snapshot.messages ?? []) if (message.role === 'user') {
       // A queued draft is not a submitted upload. Never grant the image or
@@ -242,6 +242,8 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   };
   const uploads = new ImageUploads(resolve(dirname(statePath), 'image-uploads'));
   const fileUploads = new FileUploads(resolve(dirname(statePath), 'file-uploads'));
+  let uploadRevision = null;
+  const uploadPolicy = () => ({ maxFileMB: fileUploads.maxFileMB, uploadRevision });
   const ledger = new CommandLedger(statePath), files = new FileAccess(fileUploads.directory), preview = new PreviewTunnel(), history = new HistoryStore();
   const scheduler=new PocketScheduler(adapter,resolve(dirname(statePath),'pocket-schedules.json'));
   let channel = null, crypto = new CipherChannel(config.key, config.hostId, 'desktop');
@@ -319,8 +321,15 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     onMessage: async (data, socket) => {
       try {
         const frame = JSON.parse(data.toString());
-        if (frame.type === 'status') {
+        // Only relay control frames carry policy. Forwarded peer frames always have v=1.
+        if (frame.v === undefined && frame.type === 'status') {
           mobileOnline = !!frame.peerOnline;
+          const previousLimit = fileUploads.maxFileMB, previousRevision = uploadRevision;
+          fileUploads.setMaxFileMB(frame.maxFileMB);
+          uploadRevision = Number.isSafeInteger(frame.uploadRevision) && frame.uploadRevision >= 0 ? frame.uploadRevision : null;
+          if (mobileOnline && channel && (previousLimit !== fileUploads.maxFileMB || previousRevision !== uploadRevision)) {
+            send({ type: 'event', event: { type: 'file.upload.limit', ...uploadPolicy() } });
+          }
           const nextId = safeDiagnosticDetails({ connectionId: frame.connectionId }).connectionId;
           const firstStatus = !diagnosticsSupported || relayConnectionId !== nextId;
           diagnosticsSupported = frame.capabilities?.['diagnostics.report'] === true; relayConnectionId = nextId;
@@ -344,7 +353,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           preview.close(); channel = payload.channel;
           // Transport readiness must not wait for a slow or restarting Codex.
           send({ type: 'hello', host: { id: config.hostId, name: config.name },
-            connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER,
+            connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER, ...uploadPolicy(),
             capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
           connectionLog('hello.sent', { desktopReady: adapter.ready });
           void connectDesktop(); return;
