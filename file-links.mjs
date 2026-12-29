@@ -181,8 +181,8 @@ export function linkedFilePaths(text, root, paths = path) {
   return linkedPaths(text, root, paths, false);
 }
 
-// Candidates only. The caller checks assistant authorship and document type,
-// and must ask the computer user before opening an ungranted local file.
+// Candidates only. A reference doesn't grant access. The connector checks the
+// assistant, local thread, requested action and current file before issuing an ID.
 export function linkedDocumentPaths(text, root, paths = path) {
   return linkedPaths(text, root, paths, true);
 }

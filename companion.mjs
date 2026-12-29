@@ -257,6 +257,7 @@ export class FileAccess {
     if (!file) throw new Error('文件不在当前会话授权的交付文件中，请刷新会话');
     if (file.grantId) {
       const grant = this.documents.grants.get(file.grantId);
+      if ((args.hostId ?? 'local') !== 'local') throw new Error('文件不在当前电脑授权的交付文件中。');
       if (!grant || grant.threadId !== args.threadId || !this.documents.matches(file)) {
         this.documents.grants.delete(file.grantId);
         throw new Error('文件已变化或授权已结束，请重新打开文件。');
@@ -422,7 +423,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           // Transport readiness must not wait for a slow or restarting Codex.
           send({ type: 'hello', host: { id: config.hostId, name: config.name },
             connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER, ...uploadPolicy(),
-            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
+            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.directOpen': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
           connectionLog('hello.sent', { desktopReady: adapter.ready });
           void connectDesktop(); return;
         }
@@ -462,7 +463,9 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
               if (args.access === 'poll' || args.access === 'cancel') {
                 const status = files.documents.poll(args);
                 if (status) return status;
-              } else if (args.access !== 'request') {
+              } else if (args.access === 'check' || args.access === undefined) {
+                // Only passive lookups can use cached history. Opening a linked
+                // document always re-reads the thread on this connection first.
                 try {
                   const cached = files.resolve(history.get(args), args);
                   if (cached.artifact) return cached;

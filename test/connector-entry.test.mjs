@@ -52,9 +52,9 @@ test('native connector reports a missing module without leaking the absolute pat
 });
 
 // Run this on the Windows runner as well as on Unix, using a real local volume.
-test('native connector reads only the approved document from a different directory', async t => {
+test('native connector reads reviewed and directly opened documents across directories on a local volume', async t => {
   const { FileAccess } = await import('../companion.mjs');
-  const parent = resolve(root, 'output/qa-0.9.35-file-review');
+  const parent = resolve(root, 'output/qa-0.9.36-file-review');
   mkdirSync(parent, { recursive: true });
   const fixture = mkdtempSync(resolve(parent, 'native-'));
   t.after(() => rmSync(fixture, { recursive: true, force: true }));
@@ -78,7 +78,16 @@ test('native connector reads only the approved document from a different directo
   const { artifact } = files.resolve(snapshot, { ...args, access: 'poll', requestId: issue.requestId });
   const read = { threadId: thread.id, artifactId: artifact.id };
   assert.equal(Buffer.from(files.read(read).data, 'base64').toString(), 'original document');
-  assert.equal(files.resolve(snapshot, { ...args, link: pathToFileURL(other).href }).issue.code, 'approval_required');
+  const otherArgs = { ...args, link: pathToFileURL(other).href };
+  assert.equal(files.resolve(snapshot, otherArgs).issue.code, 'approval_required');
+  assert.equal(files.documents.request, null);
+  const opened = files.resolve(snapshot, { ...otherArgs, access: 'open' }).artifact;
+  assert.equal(opened.path, other);
+  assert.equal(files.documents.request, null);
+  const directRead = { threadId: thread.id, artifactId: opened.id };
+  assert.equal(Buffer.from(files.read(directRead).data, 'base64').toString(), 'second document');
+  assert.throws(() => files.read({ ...directRead, threadId: 'other-thread' }), /授权/);
   files.resetDocuments();
   assert.throws(() => files.read(read), /授权/);
+  assert.throws(() => files.read(directRead), /授权/);
 });

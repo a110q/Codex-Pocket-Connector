@@ -133,6 +133,12 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var supportsReceipts=false
     private var supportsFileLinks=false
     private var supportsFileApproval=false
+    private var supportsFileDirectOpen=false
+    private fun clearFileLinkCapabilities(){
+        supportsFileLinks=false
+        supportsFileApproval=false
+        supportsFileDirectOpen=false
+    }
     private var supportsHtmlPreview=false
     private var receiptPolling:Job?=null
     private var pendingCompletion:Pair<String,(JSONObject)->Unit>?=null
@@ -416,7 +422,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         }
     }
     fun stop() {
-        closePreview();resetHistoryRequest()
+        closePreview();clearFileLinkCapabilities();resetHistoryRequest()
         chatSearch.cancel()
         connectionState=null;connectorRelease=null
         foreground = false; resetChatSync(); reconnect?.let(handler::removeCallbacks); reconnect = null
@@ -430,6 +436,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val p = profile ?: return
         connectorRelease=null;snapshotFresh=false
         connectionState=ConnectionState.CONNECTING;status=ConnectionState.CONNECTING.label;connected=false
+        clearFileLinkCapabilities();interruptFileLink()
         reconnect?.let(handler::removeCallbacks);reconnect=null
         resetSummaryConnection()
         connection?.close()
@@ -438,7 +445,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             if (connection !== candidate || !foreground) return@post
             connectionState=state;status = state.label; connected = state.ready
             if(!connected){
-                interruptFileLink()
+                clearFileLinkCapabilities();interruptFileLink()
                 connectorRelease=null
                 snapshotFresh=false;receiptPolling?.cancel();receiptPolling=null
                 if(pendingOperation!=null){busy=false;pendingStatus="连接恢复后会继续确认操作结果。"}
@@ -459,6 +466,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                     event.optJSONObject("threadStatuses")?.let(::applyRuntimeStatuses)
                     supportsFileLinks=capabilities?.optBoolean("file.resolve")==true
                     supportsFileApproval=capabilities?.optBoolean("file.approval")==true
+                    supportsFileDirectOpen=supportsFileLinks&&capabilities?.opt("file.directOpen")==true
                     supportsHtmlPreview=capabilities?.optBoolean("preview.file.open")==true
                     if(event.has("capabilities")){
                         receiveFileLimit(event)
@@ -497,7 +505,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         continuedTurns=emptyMap()
         resetChatSearch();supportsConversationSearch=false
         val resume=foreground;stop();scope.cancel();pairingRequest=null;scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
-        computerGeneration++;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingStatus="";pendingCompletion=null
+        computerGeneration++;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingStatus="";pendingCompletion=null
         profile=next?.let{JSONObject(it.toString())};account?.let{profile?.put("accountToken",it.token)}
         val cache=next?.let{computerStates.optJSONObject(it.optString("hostId"))}?:JSONObject()
         threads=cache.optJSONArray("threads").objects().map(::normalizeLocalThreadHost);projects=localProjects(cache.optJSONArray("projects").objects());snapshot=cache.optJSONObject("snapshot");pendingOperation=cache.optJSONObject("pending")
@@ -568,7 +576,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             next.put("approved", false)
             persist();cacheWrite?.let(handler::removeCallbacks);cacheWrite=null;pairingJob?.cancel();pairingJob=null;reconnect?.let(handler::removeCallbacks);reconnect=null;connection?.close(); connection = null; connected = false;scope.cancel();pairingRequest=null;taskPolling=null;scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
             closePreview(); closeMessage(); threadBackStack.clear(); threads = emptyList(); projects = emptyList(); models = emptyList(); snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); drafts = DraftBook(); outgoing=emptyMap()
-            computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;receiptPolling?.cancel();receiptPolling=null
+            computerGeneration++;resetChatSearch();supportsConversationSearch=false;clearFileLinkCapabilities();supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;receiptPolling?.cancel();receiptPolling=null
             connectorRelease=null;snapshotFresh=false
             profile = next;messageImages=MessageImageLoader(context,next.getString("hostId")); pairing = true; error = null; persist()
             sendReceipt=null;progressByThread=emptyMap();listVerified=false;ownerRefusal=null
@@ -1360,19 +1368,23 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var linkPoll:Job?=null
     private var linkTimeout:Job?=null
 
-    fun openLink(link: String) {
+    // Tool results and nested previews also call openLink. Only an explicit
+    // tap in an assistant reply can request direct access to that link.
+    fun openLink(link:String)=openFileLink(link,fromAssistant=false)
+    internal fun openAssistantLink(link:String)=openFileLink(link,fromAssistant=true)
+    private fun openFileLink(link:String,fromAssistant:Boolean) {
         if(link.startsWith("https://",true)||link.startsWith("http://",true)){openBrowser(link,expand=true);return}
         val thread=selected?:return
         closePreview()
         previewKind="file"
-        val target=FilePreviewLink(thread,link)
+        val target=FilePreviewLink(thread,link,fromAssistant)
         fileLink=target
-        resolveFileLink(target,"check")
+        resolveFileLink(target,if(fromAssistant&&supportsFileDirectOpen)"open" else "check")
     }
 
     internal fun retryFileLink(){
         val target=fileLink?:return
-        if(connected&&!previewLoading&&target.requestId==null&&target.matches(selected))openLink(target.link)
+        if(connected&&!previewLoading&&target.requestId==null&&target.matches(selected))openFileLink(target.link,target.fromAssistant)
     }
 
     internal fun requestFileApproval(){
@@ -1383,7 +1395,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
 
     internal fun draftFileRedelivery(){
         val target=fileLink?:return
-        if(!target.matches(selected)||fileLinkIssue==null||busy||pendingOperation!=null||chatSendAccess==ChatSendAccess.READ_ONLY)return
+        if(!target.matches(selected)||fileLinkIssue?.canRedeliver!=true||busy||pendingOperation!=null||chatSendAccess==ChatSendAccess.READ_ONLY)return
         // The filename and URL can contain arbitrary Markdown or instructions.
         val text="请保留原件，将刚才链接指向的文件复制到当前工作目录，并重新提供副本的链接。"
         if(!draft.endsWith(text))draft=if(draft.isEmpty())text else draft+"\n\n"+text
@@ -1413,7 +1425,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
 
     private fun interruptFileLink(){
         val target=fileLink?:return
-        if(!previewLoading&&target.requestId==null)return
+        if(!previewLoading&&target.requestId==null&&fileLinkIssue?.code!="approval_required")return
         stopFilePolling(cancel=false)
         showFileIssue(target.issue("unavailable","电脑连接已中断，重新连接后请重试。"))
     }
@@ -1427,7 +1439,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 if(fileLink!==target||!target.matches(selected)||!previewLoading)return@request
                 val artifact=target.legacyArtifact(data)
                 if(artifact!=null)preview(artifact)
-                else showFileIssue(target.issue("unsupported","请更新电脑连接器，再打开此文件。"))
+                else showFileIssue(target.issue("unsupported",DIRECT_OPEN_UPDATE_HINT))
             }
             return
         }
@@ -1446,9 +1458,18 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             }
             if(problem!=null||result==null){
                 stopFilePolling(cancel=true)
-                val message=if(!supportsFileApproval)"请检查文件是否还在原处。跨目录预览需要更新电脑连接器。"
-                    else "暂时无法确认文件访问权限，请检查电脑连接后重试。"
+                val message=when{
+                    supportsFileDirectOpen->"暂时无法打开文件，请检查电脑连接后重试。"
+                    !supportsFileApproval->"请检查文件是否还在原处。跨目录预览需要更新电脑连接器到 0.9.36 或以上版本。"
+                    else->"暂时无法确认文件访问权限，请检查电脑连接后重试。"
+                }
                 showFileIssue(target.issue("unavailable",message))
+                return@request
+            }
+            // A direct open is one request. Never take over, poll or cancel a
+            // pending approval if a connector returns the legacy reply shape.
+            if(access=="open"&&(pending||issue?.optString("code")=="approval_required")){
+                showFileIssue(target.issue("unavailable","电脑未能直接打开这份文件，请重新连接后重试。"))
                 return@request
             }
             if(pending&&id!=null&&(previousId==null||previousId==id)){
@@ -1558,7 +1579,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         account=null;supportsFiles=false;receiveFileLimit(null)
         sendReceipt=null;progressByThread=emptyMap();listVerified=false;ownerRefusal=null
         pairingRequest?.cancel();pairingRequest=null
-        computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsFileLinks=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
+        computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
         scope.cancel();scope=CoroutineScope(SupervisorJob()+Dispatchers.Main);busy=false
         stop(); threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject(); persist()
         computers=emptyList();computerStates=JSONObject();pendingScannedPair=null;persist()

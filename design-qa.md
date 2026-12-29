@@ -1,3 +1,17 @@
+# Codex Pocket 0.9.36 手机直开文档验收
+
+[文件链接、PDF 和保存](design/review/0.9.36/direct.png) · [Word、Excel 和 PowerPoint](design/review/0.9.36/office.png)
+
+使用中文 Android 14 模拟器、正式 APK、Mac 正式包内的连接器、本地隔离中继与测试对话。独立对话有 63 份交付文件，回复含两个其他目录的 PDF 链接。
+
+- 同一台手机、同一配对和同一份讲义，0.9.35 提示「需要电脑确认」。覆盖升级到 0.9.36 后，点两个链接均直接进入对应的预览，第一页可翻至第二页，电脑没有待确认申请。
+- Word 正文与表格、Excel 工作表、PowerPoint 文字均可在手机阅读。两份 PDF 和三份 Office 文件保存后从手机下载目录回读，分别与原件逐字节一致。
+- 另测项目内 PDF 直开和「保存并选择应用」，Android 系统调起独立 PDF 阅读器。缺失文件提供重试和重新交付入口。截图仅含测试内容，已裁去系统栏并等比缩放。
+
+以上为模拟器验收。用户原件、实体手机和真实 Windows 配对尚未验证。
+
+---
+
 # Codex Pocket 0.9.35 跨目录文档验收
 
 [蓝链、手机申请与 PDF](design/review/0.9.35/approval.png) · [Word、Excel、PowerPoint](design/review/0.9.35/office.png) · [小屏大字和重新交付](design/review/0.9.35/retry.png)

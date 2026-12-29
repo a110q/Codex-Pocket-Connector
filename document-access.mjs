@@ -19,7 +19,7 @@ const explanations = {
   unsafe: '请选择本机的普通文档，无法通过快捷方式、符号链接或隐藏目录交付。',
   unlinked: '当前对话中找不到对应的交付链接，请刷新对话或让 Codex 重新交付。',
   busy: '电脑还在等待确认另一份文件，请稍后重试。',
-  outside: '这个文件在对话目录之外。跨目录确认仅支持 PDF 和常用办公文档。'
+  outside: '这个文件在对话目录之外。跨目录打开仅支持 PDF 和常用办公文档。'
 };
 
 export function fileIssue(code, path, requestId) {
@@ -69,6 +69,7 @@ export class DocumentAccess {
     this.pending = null;
     this.receipts = new Map();
     this.grants = new Map();
+    this.denied = new Set();
   }
   get request() {
     if (this.pending?.expiresAt <= this.now()) this.pending = null;
@@ -84,12 +85,17 @@ export class DocumentAccess {
   }
   decide({id,accept}) {
     if (!this.request || this.pending.id !== id || typeof accept !== 'boolean') throw new Error('文件请求已过期或已取消，请核对当前请求。');
-    if (!accept) { this.finish('denied'); return; }
     const { file } = this.pending;
+    if (!accept) {
+      this.denied.add(filePathKey(file.path));
+      this.finish('denied');
+      return;
+    }
     if (!this.matches(file)) {
       this.finish('changed');
       throw new Error('文件已变更，未授予读取权限，请在手机上重新打开。');
     }
+    this.denied.delete(filePathKey(file.path));
     this.finish('approved');
   }
   matches(file) {
@@ -121,6 +127,11 @@ export class DocumentAccess {
       this.grants.delete(grant.id);
     }
   }
+  issueGrant(grant) {
+    this.grants.set(grant.id, grant);
+    if (this.grants.size > 64) this.grants.delete(this.grants.keys().next().value);
+    return { grant };
+  }
   resolve(snapshot, args, path) {
     const {access,threadId,link,requestId} = args;
     if ((args.hostId ?? 'local') !== 'local' || (snapshot.thread.hostId ?? 'local') !== 'local' ||
@@ -131,14 +142,20 @@ export class DocumentAccess {
       if (issue) return issue;
       const approved = this.receipts.get(requestId);
       if (approved.file.path !== path || !this.matches(approved.file)) return fileIssue('changed', path);
-      if (!this.grants.has(requestId)) {
-        this.grants.set(requestId, approved);
-        if (this.grants.size > 64) this.grants.delete(this.grants.keys().next().value);
-      }
-      return { grant:approved };
+      return this.issueGrant(approved);
     }
     const grant = this.find(threadId, key);
     if (grant) return { grant };
+    // Only the paired phone's explicit open action can create a direct grant.
+    // FileAccess supplies the exact assistant reference from a fresh snapshot.
+    // Never turn a legacy refusal or an in-flight review into an acceptance.
+    if (access === 'open') {
+      if (this.denied.has(key)) return fileIssue('denied', path);
+      if (this.request && filePathKey(this.pending.file.path) === key) return fileIssue('busy', path);
+      const file = inspect(path);
+      if (file.issue) return file;
+      return this.issueGrant({ id:randomUUID(), threadId, file });
+    }
     if (access !== 'request') {
       return fileIssue(formats.has(extname(path).slice(1).toLowerCase()) ? 'approval_required' : 'outside', path);
     }

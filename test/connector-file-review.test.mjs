@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
@@ -24,6 +24,10 @@ async function phone(f, config) {
   const mobileToken = secret();
   await f.call('/api/pair', { hostId:config.hostId, pairCode:config.pairCode, mobileToken });
   await f.call('/api/pair/decision', { hostId:config.hostId, fingerprint:digest(mobileToken).slice(0,12), accept:true }, config.desktopToken);
+  return connectPhone(f, config, mobileToken);
+}
+
+async function connectPhone(f, config, mobileToken) {
   const codec = new CipherChannel(config.key, config.hostId, 'mobile');
   const channel = randomUUID(), replies = new Map();
   const socket = new WebSocket(f.defaults.relay.replace('https:', 'wss:') + '/relay', {
@@ -40,17 +44,37 @@ async function phone(f, config) {
       replies.set(message.id ?? message.type, message);
     }
   });
-  await waitFor(() => replies.get('hello'));
-  return async (action, args) => {
+  const { capabilities } = await waitFor(() => replies.get('hello'));
+  const rpc = async (action, args) => {
     const id = randomUUID();
     send({ type:'request', id, action, args, sentAt:Date.now() });
     const result = await waitFor(() => replies.get(id));
-    assert(!result.error, result.error);
+    if (result.error) throw new Error(result.error);
     return result.result;
   };
+  const reconnect = async () => {
+    await new Promise(resolve => { socket.once('close', resolve); socket.close(); });
+    return connectPhone(f, config, mobileToken);
+  };
+  return { rpc, capabilities, reconnect };
 }
 
-test('desktop file decisions require local authentication, target only the live request and reach the paired phone', async t => {
+function sampleDocument(t) {
+  // Hidden directories cannot be used for cross-directory document delivery.
+  const parent = resolve(import.meta.dirname, '../output/qa-0.9.36-file-review');
+  mkdirSync(parent, { recursive:true });
+  const dir = realpathSync(mkdtempSync(resolve(parent, 'qa-file-review-')));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const cwd = resolve(dir, 'project');
+  mkdirSync(cwd);
+  const name = '工作说明 (例子) #1%.pdf', path = resolve(dir, name);
+  const source = '%PDF-1.4\nfixture\n%%EOF';
+  writeFileSync(path, source);
+  const link = path.replaceAll('\\', '/').split('/').map(section => encodeURIComponent(section).replace('%3A', ':')).join('/');
+  return { cwd, name, path, source, link };
+}
+
+async function desktop(t) {
   const f = await fixture();
   t.after(() => f.close());
   const { config, paths } = await f.enroll('desktop-file-review');
@@ -70,6 +94,11 @@ test('desktop file decisions require local authentication, target only the live 
   };
   const state = async () => (await ask(base, '/api/state', connector.token)).data;
   const decide = body => ask(base, '/api/file/decision', connector.token, body);
+  return { f, config, companion, base, manager, ask, state, decide };
+}
+
+test('desktop file decisions require local authentication, target only the live request and reach the paired phone', async t => {
+  const { f, config, companion, base, manager, ask, state, decide } = await desktop(t);
   const page = await fetch(base), html = await page.text(), managerHtml = await (await fetch(manager)).text();
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   assert(page.headers.get('content-security-policy').includes("'sha256-" + createHash('sha256').update(script).digest('base64') + "'"));
@@ -81,23 +110,14 @@ test('desktop file decisions require local authentication, target only the live 
     assert.doesNotThrow(() => new Function(source.match(/<script>([\s\S]*?)<\/script>/)[1]));
   }
   assert.equal((await state()).fileRequest, null);
-  // Cross-directory documents intentionally exclude hidden directories. Keep
-  // the synthetic PDF outside the paired project's private connector state.
-  const parent = resolve('output');
-  mkdirSync(parent, { recursive:true });
-  const dir = realpathSync(mkdtempSync(resolve(parent, 'qa-file-review-')));
-  const cwd = resolve(dir, 'project');
-  mkdirSync(cwd);
-  const name = '工作说明 (例子) #1%.pdf', path = resolve(dir, name);
-  const source = '%PDF-1.4\nfixture\n%%EOF';
-  writeFileSync(path, source);
-  const link = path.replaceAll('\\', '/').split('/').map(section => encodeURIComponent(section).replace('%3A', ':')).join('/');
+  const { cwd, name, path, source, link } = sampleDocument(t);
   const threadId = 'review-check', title = '核对计算结果';
   companion.adapter.call = async action => {
     assert.equal(action, 'thread.read');
     return {thread:{ id:threadId, cwd, title }, messages:[{ role:'assistant', id:'answer', text:'[工作说明](' + link + ')' }]};
   };
-  const rpc = await phone(f, config);
+  const { rpc, capabilities } = await phone(f, config);
+  assert.equal(capabilities['file.approval'], true);
   const resolveFile = (access, requestId) => rpc('file.resolve', { threadId, link, access, requestId });
   const first = await resolveFile('request');
   assert.equal(first.issue.code, 'pending');
@@ -118,8 +138,11 @@ test('desktop file decisions require local authentication, target only the live 
     assert.notEqual((await decide(body)).status, 200);
   }
   assert.equal((await resolveFile('poll', id)).issue.code, 'pending');
+  assert.equal((await resolveFile('open')).issue.code, 'busy');
+  assert.equal((await state()).fileRequest.id, id);
   assert.deepEqual((await decide({id,accept:false})).data, {ok:true});
   assert.equal((await resolveFile('poll', id)).issue.code, 'denied');
+  assert.equal((await resolveFile('open')).issue.code, 'denied');
   assert.equal((await state()).fileRequest, null);
   const next = (await resolveFile('request')).issue.requestId;
   assert.notEqual(next, id);
@@ -132,6 +155,64 @@ test('desktop file decisions require local authentication, target only the live 
   const result = await rpc('file.read', { threadId, artifactId:artifact.id, offset:0 });
   assert.equal(Buffer.from(result.data, 'base64').toString(), source);
   assert.equal((await state()).mobileOnline, true);
+});
+
+test('paired phone directly opens only a fresh assistant link with no desktop request, scoped to this connection, thread and version', async t => {
+  const { f, config, companion, state, ask, manager } = await desktop(t);
+  const { cwd, name, path, source, link } = sampleDocument(t);
+  const threadId = 'direct-open', thread = { id:threadId, cwd, hostId:'local' };
+  const answer = { id:'answer', role:'assistant', text:'[核对原件](' + link + ')' };
+  let messages = [answer], reads = 0;
+  companion.adapter.call = async (action, args) => {
+    assert.equal(action, 'thread.read');
+    assert.equal(args.threadId, threadId);
+    reads++;
+    return { thread, messages };
+  };
+  const { rpc, capabilities, reconnect } = await phone(f, config);
+  assert.equal(capabilities['file.directOpen'], true);
+  const check = { threadId, link, access:'check' };
+  const open = { ...check, access:'open' };
+  assert.equal((await rpc('file.resolve', check)).issue.code, 'approval_required');
+  assert.deepEqual((await rpc('thread.read', { threadId })).artifacts, []);
+  assert.equal((await state()).fileRequest, null);
+
+  // The cached answer still links the PDF. The current transcript has only
+  // the user's copy and an assistant link to another file with the same name.
+  const cachedReads = reads;
+  messages = [{ ...answer, id:'question', role:'user' },
+    { ...answer, text:answer.text.replace(link, link.replace(/[^/]+$/, 'other/$&')) }];
+  assert.equal((await rpc('file.resolve', open)).issue.code, 'unlinked');
+  assert.equal(reads, cachedReads + 1);
+  assert.equal((await state()).fileRequest, null);
+
+  messages = [answer];
+  const { artifact } = await rpc('file.resolve', open);
+  assert.equal(reads, cachedReads + 2);
+  assert.equal(artifact.name, name);
+  assert.equal(artifact.path, path);
+  assert.equal(artifact.size, Buffer.byteLength(source));
+  assert.equal((await state()).fileRequest, null);
+  assert.equal((await ask(manager, '/api/status', config.managerToken)).data.fileRequest, null);
+  const read = { threadId, artifactId:artifact.id, offset:0 };
+  const result = await rpc('file.read', read);
+  assert.equal(result.done, true);
+  assert.equal(Buffer.from(result.data, 'base64').toString(), source);
+  assert.deepEqual((await rpc('file.resolve', check)).artifact, artifact);
+  await assert.rejects(rpc('file.read', { ...read, threadId:'different' }), /授权/);
+
+  // Even an already opened document must not satisfy a new tap from history.
+  messages = [];
+  assert.equal((await rpc('file.resolve', open)).issue.code, 'unlinked');
+  messages = [answer];
+  const next = await reconnect();
+  await assert.rejects(next.rpc('file.read', read), /授权/);
+  assert.equal((await next.rpc('file.resolve', check)).issue.code, 'approval_required');
+  const reopened = (await next.rpc('file.resolve', open)).artifact;
+  assert.notEqual(reopened.id, artifact.id);
+  writeFileSync(path, source + '\nupdated');
+  await assert.rejects(next.rpc('file.read', { ...read, artifactId:reopened.id }), /变化/);
+  assert.equal((await state()).fileRequest, null);
 });
 
 test('the shared review card isolates stale controls, preserves the scroll position and expires without consent', async () => {

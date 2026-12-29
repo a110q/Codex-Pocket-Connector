@@ -9,7 +9,7 @@ import { DocumentAccess, MAX_DELIVERY_BYTES } from '../document-access.mjs';
 import { validateCommand } from '../protocol.mjs';
 
 function fixture(t, ext='pdf') {
-  const parent=resolve('output/qa-0.9.35-file-review');
+  const parent=resolve('output/qa-0.9.36-file-review');
   mkdirSync(parent,{recursive:true});
   const base=realpathSync(mkdtempSync(resolve(parent,'documents-')));
   t.after(()=>rmSync(base,{recursive:true,force:true}));
@@ -98,6 +98,7 @@ test('an assistant link is required, file type and path restrictions apply befor
   for (const role of ['user','tool','summary']) {
     snapshot.messages=[{role,text:body}];
     assert.equal(lookup('request').issue.code,'unlinked');
+    assert.equal(lookup('open').issue.code,'unlinked');
   }
   snapshot.messages=[{role:'assistant',text:'~~~\n'+body+'\n~~~'}];
   assert.equal(lookup('request').issue.code,'unlinked');
@@ -107,6 +108,7 @@ test('an assistant link is required, file type and path restrictions apply befor
     if (name==='too-large.pdf') truncateSync(path,MAX_DELIVERY_BYTES+1);
     snapshot.messages=[{role:'assistant',text:'[查看]('+link+')'}];
     assert.equal(lookup('request',null,{link}).issue.code,code);
+    assert.equal(lookup('open',undefined,{link}).issue.code,code);
   }
   if(process.platform!=='win32'){
     const path=resolve(base,'shortcut.pdf');
@@ -114,15 +116,17 @@ test('an assistant link is required, file type and path restrictions apply befor
     const link=pathToFileURL(path).href;
     snapshot.messages=[{role:'assistant',text:'[查看]('+link+')'}];
     assert.equal(lookup('request',null,{link}).issue.code,'unsafe');
+    assert.equal(lookup('open',undefined,{link}).issue.code,'unsafe');
   }
   assert.equal(files.documents.request,null);
   const cmd={id:randomUUID(),sentAt:Date.now(),action:'file.resolve'};
-  for (const extra of [{access:'approve'},{access:'request',accept:true},{access:'poll'},{access:'cancel',requestId:'invalid'}]) {
+  assert.doesNotThrow(()=>validateCommand({...cmd,args:{...args,access:'open'}}));
+  for (const extra of [{access:'open',requestId:randomUUID()},{access:'open',accept:true},{access:'approve'},{access:'request',accept:true},{access:'poll'},{access:'cancel',requestId:'invalid'}]) {
     assert.throws(()=>validateCommand({...cmd,args:{...args,...extra}}),/文件请求无效/);
   }
 });
 
-test('output citations in independent conversations require explicit review for each Office file',t=>{
+test('legacy review remains available for output citations in independent conversations',t=>{
   for(const extension of ['docx','xlsx','pptx','doc','xls','ppt','wps','et','dps','csv','odt','odp','ods']){
     const {files,snapshot,lookup,request,file}=fixture(t,extension);
     delete snapshot.thread.cwd;
@@ -131,5 +135,75 @@ test('output citations in independent conversations require explicit review for 
     const id=request();
     files.documents.decide({id,accept:true});
     assert.equal(lookup('poll',id).artifact.path,file);
+  }
+});
+
+test('a tap opens only the linked local document for its thread, file version and connection',t=>{
+  const {files,lookup,args,snapshot,file,cwd}=fixture(t);
+  const other=resolve(cwd,'..','other');
+  mkdirSync(other);
+  const sameName=resolve(other,'文档 (上册) 100% #1.pdf');
+  writeFileSync(sameName,'其他资料');
+  const link=pathToFileURL(sameName).href;
+  snapshot.artifacts=[{path:sameName}];
+  assert.equal(lookup('open',undefined,{link}).issue.code,'unlinked');
+  assert.equal(lookup('open',undefined,{threadId:'other'}).issue.code,'unlinked');
+  snapshot.thread.hostId='remote';
+  assert.equal(lookup('open',undefined,{hostId:'remote'}).issue.code,'unlinked');
+  delete snapshot.thread.hostId;
+  assert.equal(lookup('check').issue.code,'approval_required');
+  assert.equal(files.documents.grants.size,0);
+  assert.equal(files.documents.request,null);
+  const {artifact}=lookup('open');
+  assert.equal(artifact.path,file);
+  assert.equal(lookup('open').artifact.id,artifact.id);
+  assert.equal(files.documents.request,null);
+  assert.equal(files.documents.receipts.size,0);
+  const read={threadId:args.threadId,artifactId:artifact.id};
+  assert.throws(()=>files.read({...read,threadId:'other'}),/授权/);
+  assert.throws(()=>files.read({...read,hostId:'remote'}),/授权/);
+  assert.equal(Buffer.from(files.read(read).data,'base64').toString(),'第一份文件');
+  const previous=files.decorate(snapshot);
+  snapshot.messages=[];
+  assert.equal(lookup('open').issue.code,'unlinked');
+  snapshot.messages=previous.messages;
+  renameSync(file,file+'.old');
+  writeFileSync(file,'第二份文件');
+  assert.throws(()=>files.read(read),/变化/);
+  assert.equal(lookup('check').issue.code,'approval_required');
+  const next=lookup('open').artifact.id;
+  assert.notEqual(next,artifact.id);
+  files.resetDocuments();
+  assert.throws(()=>files.read({...read,artifactId:next}),/授权/);
+  assert.deepEqual(files.decorate(previous).artifacts,[]);
+});
+
+test('an explicit open never accepts an in-flight or rejected desktop review',t=>{
+  const {files,lookup,request}=fixture(t);
+  const id=request();
+  assert.equal(lookup('open').issue.code,'busy');
+  files.documents.decide({id,accept:false});
+  assert.equal(lookup('open').issue.code,'denied');
+  lookup('cancel',id);
+  assert.equal(lookup('open').issue.code,'denied');
+  assert.equal(files.documents.grants.size,0);
+  const next=request();
+  files.documents.decide({id:next,accept:true});
+  assert.ok(lookup('poll',next).artifact);
+});
+
+test('only explicit document outputs in assistant prose can be opened without a desktop review',t=>{
+  for (const ext of ['pdf','DOCX','xlsx','pptx','doc','xls','ppt','wps','et','dps','csv','tsv','odt','odp','ods','rtf','epub']) {
+    const {files,snapshot,lookup,file}=fixture(t,ext);
+    delete snapshot.thread.cwd;
+    const citation=':codex-file-citation{path="'+file.replaceAll('\\','/')+'" purpose="output"}';
+    const link=snapshot.messages[0].text;
+    for (const text of [citation.replace('output','input'),'<!-- '+link+' -->','~~~\n'+link+'\n~~~','`'+citation+'`',link.replace('[','![')]) {
+      snapshot.messages[0].text=text;
+      assert.equal(lookup('open').issue.code,'unlinked');
+    }
+    snapshot.messages[0].text=citation;
+    assert.equal(lookup('open').artifact.path,file);
+    assert.equal(files.documents.request,null);
   }
 });

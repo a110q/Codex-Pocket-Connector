@@ -14,11 +14,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
-internal data class FileLinkIssue(val code:String,val name:String,val message:String)
+internal const val DIRECT_OPEN_UPDATE_HINT="将电脑连接器更新到 0.9.36 或以上版本，即可在手机上直接打开。"
+
+internal data class FileLinkIssue(val code:String,val name:String,val message:String){
+    val canRedeliver get()=code !in setOf("pending","denied","unsafe","too_large")
+}
 
 // The original link is kept in memory for this single preview. Display names
 // never become an authorization target, a new URL or part of the chat draft.
-internal class FilePreviewLink(thread:JSONObject,val link:String){
+internal class FilePreviewLink(thread:JSONObject,val link:String,val fromAssistant:Boolean=false){
     private val threadId=thread.getString("id")
     private val hostId=thread.optString("hostId","local")
     private val path=Uri.decode(link.removePrefix("file://").substringBefore('#').replace(Regex(":\\d+(?::\\d+)?$"),""))
@@ -77,8 +81,11 @@ internal class FilePreviewLink(thread:JSONObject,val link:String){
         }
         Text(issue.name,Modifier.fillMaxWidth(),fontSize=15.sp,lineHeight=22.sp,fontWeight=FontWeight.Medium)
         Text(issue.message,style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+        if(needsApproval||pending){
+            Text(DIRECT_OPEN_UPDATE_HINT,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        }
         if(pending){
-            Text("最多等待 2 分钟，关闭预览会取消申请。",style=MaterialTheme.typography.bodySmall,
+            Text("最多等 2 分钟。关闭预览将取消申请。",style=MaterialTheme.typography.bodySmall,
                 color=colors.onSurfaceVariant)
             OutlinedButton(model::closePreview,Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("file-link-cancel")){
                 Text("取消申请")
@@ -92,7 +99,7 @@ internal class FilePreviewLink(thread:JSONObject,val link:String){
                 OutlinedButton(model::retryFileLink,Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("file-link-retry"),
                     enabled=model.connected){Text(if(model.connected)"重试" else "连接电脑后重试")}
             }
-            if(model.chatSendAccess!=ChatSendAccess.READ_ONLY&&issue.code !in setOf("denied","unsafe","too_large")){
+            if(model.chatSendAccess!=ChatSendAccess.READ_ONLY&&issue.canRedeliver){
                 HorizontalDivider(color=colors.outlineVariant)
                 Text("也可以请 Codex 将副本放到当前工作目录。请求会先写入草稿，由你确认后发送。",
                     style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)

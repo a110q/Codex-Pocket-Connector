@@ -108,7 +108,7 @@ export function validateCommand(command) {
   if (command.action === 'file.resolve' && command.args.access !== undefined) {
     const { access, requestId, hostId, threadId } = command.args;
     const polling = access === 'poll' || access === 'cancel';
-    if (!['check','request','poll','cancel'].includes(access) || !threadId.trim() || threadId.length > 256 ||
+    if (!['check','open','request','poll','cancel'].includes(access) || !threadId.trim() || threadId.length > 256 ||
         (hostId !== undefined && (typeof hostId !== 'string' || !hostId || hostId.length > 256)) ||
         (polling ? typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId) : requestId !== undefined) ||
         Object.keys(command.args).some(key => !['threadId','hostId','link','access','requestId'].includes(key))) {

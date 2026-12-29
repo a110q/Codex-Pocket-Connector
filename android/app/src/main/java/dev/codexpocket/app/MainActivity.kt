@@ -725,7 +725,8 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     }
                     Column(Modifier.padding(top=gap),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         model.locatedSearchResult?.takeIf{it.optString("key")==messageKey(message)}?.let{hit->SearchLocationNotice(hit,model::showSearchOriginal,model::clearSearchLocation)}
-                        MessageCard(message,model::openLink,onDetail={mode->model.showMessage(message,mode)},onRelated=model::openAgentThread,imageSupport=MarkdownImageSupport("${model.profile?.optString("hostId")}:${thread.optString("id")}:${model.connected}",model::inlineImageBitmap,model::openLink),onCodeInteraction={followLatest=false},
+                        val onLink=if(message.optString("role")=="assistant")model::openAssistantLink else model::openLink
+                        MessageCard(message,onLink,onDetail={mode->model.showMessage(message,mode)},onRelated=model::openAgentThread,imageSupport=MarkdownImageSupport("${model.profile?.optString("hostId")}:${thread.optString("id")}:${model.connected}",model::inlineImageBitmap,model::openLink),onCodeInteraction={followLatest=false},
                             showAuthor=message in firstReplies,
                             timelineStart=message===block.records.first(),
                             timelineEnd=message===block.records.last() && !(block===liveGroup && adjacentApproval && !showArtifacts),

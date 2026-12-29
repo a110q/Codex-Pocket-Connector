@@ -33,7 +33,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Runs a single local encrypted desktop peer. No public pairing or file is used. */
+/** Runs local encrypted desktop peers. No public pairing or file is used. */
 class FileLinkApprovalTest {
     @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
     private val context get()=compose.activity.applicationContext
@@ -41,8 +41,10 @@ class FileLinkApprovalTest {
     private lateinit var model:PocketModel
     private lateinit var socket:WebSocket
     private val host=Encoding.secret().take(32)
+    private val otherHost=Encoding.secret().take(32)
     private val key=Encoding.secret()
     private val codec=UiDesktopCodec(key,host)
+    private val otherCodec=UiDesktopCodec(key,otherHost)
     private val calls=CopyOnWriteArrayList<JSONObject>()
     private val link="/external/report.pdf"
     private val name="春季校园阅读活动总结与下一学期课外阅读计划（定稿）.pdf"
@@ -62,12 +64,16 @@ class FileLinkApprovalTest {
     @Volatile private var delayed=false
     @Volatile private var waiting:JSONObject?=null
     @Volatile private var fileName=name
+    @Volatile private var direct:Boolean?=null
+    @Volatile private var directResult="approved"
+    private var inlineImage=false
     private val accesses get()=calls.filter{it.optString("action")=="file.resolve"}.map{it.getJSONObject("args")}
     private val steps get()=accesses.map{it.optString("access")}
     private fun thread(id:String)=JSONObject().put("id",id).put("hostId","local").put("title","学期阅读计划").put("status","idle")
     private fun snapshot(id:String):JSONObject{
         val reply=JSONObject().put("id","reply").put("role","assistant").put("key","turn:reply")
-            .put("turnId","turn").put("textComplete",true).put("text","整理好了，请查看[阅读计划]($link)。")
+            .put("turnId","turn").put("textComplete",true).put("text","整理好了，请查看[阅读计划]($link)。"+
+                if(inlineImage)"\n\n![封面](/external/cover.png)" else "")
         return JSONObject().put("thread",thread(id)).put("messages",JSONArray().put(reply))
             .put("requests",JSONArray()).put("artifacts",JSONArray()).put("historyComplete",true).put("live",true)
     }
@@ -81,7 +87,9 @@ class FileLinkApprovalTest {
         if(code=="pending")value.put("requestId","review-1")
         return JSONObject().put("issue",value)
     }
-    private fun respond(payload:JSONObject){
+    private fun artifact()=JSONObject().put("id","a".repeat(32)).put("name",name)
+        .put("mime","application/pdf").put("size",document.size)
+    private fun respond(payload:JSONObject,peer:UiDesktopCodec=codec,client:WebSocket=socket){
         val args=payload.getJSONObject("args")
         val response=JSONObject().put("type","response").put("channel",payload.getString("channel")).put("id",payload.getString("id"))
         val data=when(payload.getString("action")){
@@ -91,9 +99,13 @@ class FileLinkApprovalTest {
             "thread.read"->snapshot(args.getString("threadId"))
             "file.resolve"->when(args.optString("access")){
                 "check"->if(first=="legacy"){response.put("error","文件不存在、已移动，或不在当前项目授权的交付文件中");null}else issue(first)
+                "open"->when(val result=directResult){
+                    "approved"->JSONObject().put("artifact",artifact())
+                    "error"->{response.put("error","连接器暂时无法读取文件");null}
+                    else->issue(result).put("artifact",artifact()) // An issue always takes precedence.
+                }
                 "request"->issue("pending")
-                "poll"->if(outcome=="approved")JSONObject().put("artifact",JSONObject().put("id","a".repeat(32))
-                    .put("name",name).put("mime","application/pdf").put("size",document.size))else issue(outcome)
+                "poll"->if(outcome=="approved")JSONObject().put("artifact",artifact())else issue(outcome)
                 else->issue("expired")
             }
             "file.read"->JSONObject().put("total",document.size).put("nextOffset",document.size).put("done",true)
@@ -101,29 +113,32 @@ class FileLinkApprovalTest {
             else->JSONObject()
         }
         if(data!=null)response.put("result",data)
-        send(response)
+        send(response,peer,client)
     }
-    private fun send(packet:JSONObject)=synchronized(codec){socket.send(codec.encode(packet))}
+    private fun send(packet:JSONObject,peer:UiDesktopCodec,client:WebSocket)=synchronized(peer){client.send(peer.encode(packet))}
     private fun until(test:()->Boolean)=compose.waitUntil(15_000){compose.runOnUiThread{test()}}
-    private fun start(narrow:Boolean=false,legacy:Boolean=false){
+    private fun start(narrow:Boolean=false,legacy:Boolean=false,secondComputer:Boolean=false){
         val cert=HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),false)
         server.dispatcher=object:okhttp3.mockwebserver.Dispatcher(){
             override fun dispatch(request:RecordedRequest)=MockResponse().withWebSocketUpgrade(object:WebSocketListener(){
+                private val peer=if(request.getHeader("X-Pocket-Host")==otherHost)otherCodec else codec
                 override fun onOpen(webSocket:WebSocket,response:Response){
                     socket=webSocket
                     socket.send(JSONObject().put("type","status").put("peerOnline",true).toString())
                 }
                 override fun onMessage(webSocket:WebSocket,text:String){
-                    val payload=codec.decode(text)
+                    val payload=peer.decode(text)
                     if(payload.optString("type")=="hello"){
+                        val capabilities=JSONObject().put("file.resolve",true).put("file.approval",!legacy)
+                        if(peer===codec)direct?.let{capabilities.put("file.directOpen",it)}
                         send(JSONObject().put("type","hello").put("channel",payload.getString("channel")).put("desktopReady",true)
-                            .put("capabilities",JSONObject().put("file.resolve",true).put("file.approval",!legacy)))
+                            .put("capabilities",capabilities),peer,webSocket)
                         return
                     }
                     calls.add(payload)
-                    if(delayed&&payload.optJSONObject("args")?.optString("access")=="request")waiting=payload
-                    else respond(payload)
+                    if(delayed&&payload.optJSONObject("args")?.optString("access") in setOf("request","open"))waiting=payload
+                    else respond(payload,peer,webSocket)
                 }
             })
         }
@@ -132,7 +147,10 @@ class FileLinkApprovalTest {
             .put("relay",server.url("/").toString().trimEnd('/')).put("pin",Encoding.hex(MessageDigest.getInstance("SHA-256").digest(cert.certificate.encoded)))
             .put("key",key).put("mobileToken",Encoding.secret())
         val store="qa-link-${server.port}.enc"
-        SecureStore(context,store).save(JSONObject().put("profile",profile))
+        val saved=JSONObject().put("profile",profile)
+        if(secondComputer)saved.put("computers",JSONArray().put(profile).put(
+            JSONObject(profile.toString()).put("hostId",otherHost).put("name","教室电脑")))
+        SecureStore(context,store).save(saved)
         compose.runOnUiThread{compose.activity.enableEdgeToEdge();model=PocketModel(context,store);model.start()}
         until{model.connected&&model.threads.size==2}
         compose.runOnUiThread{model.openThread(thread("qa-link"))}
@@ -154,7 +172,7 @@ class FileLinkApprovalTest {
             assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it))
         }
     }
-    private fun tapMarkdown(){
+    private fun tapMarkdown(holdReply:Boolean=false){
         fun find(view:View):TextView?=when(view){
             is TextView->view.takeIf{it.text.contains("整理好了")}
             is ViewGroup->(0 until view.childCount).firstNotNullOfOrNull{find(view.getChildAt(it))}
@@ -172,13 +190,111 @@ class FileLinkApprovalTest {
                 try{view.dispatchTouchEvent(event)}finally{event.recycle()}
             }
         }
-        until{model.fileLinkIssue!=null}
+        if(holdReply)until{waiting!=null} else until{model.fileLinkIssue!=null||(model.previewFile!=null&&!model.previewLoading)}
         assertNull(model.error)
         assertNull(model.previewError)
     }
     private fun request(){
         compose.onNodeWithTag("file-link-request").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         until{model.fileLinkIssue?.code=="pending"}
+    }
+
+    @Test fun assistantTapOpensPdfOnceWhileInlineImagesOnlyCheck(){
+        direct=true
+        inlineImage=true
+        start(narrow=true)
+        until{"check" in steps}
+        assertTrue(accesses.all{it.getString("link")=="/external/cover.png"&&it.getString("access")=="check"})
+        assertNull(model.previewKind)
+        assertFalse(calls.any{it.optString("action")=="file.read"})
+        tapMarkdown()
+        compose.waitUntil(10000){compose.onAllNodesWithContentDescription("PDF 第 1 页").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("file-link-issue").assertDoesNotExist()
+        compose.onNodeWithTag("document-save").assertIsEnabled()
+        compose.onNodeWithTag("document-open").assertIsEnabled()
+        assertArrayEquals(document,model.previewFile!!.readBytes())
+        val opened=accesses.single{it.getString("link")==link}
+        assertEquals("open",opened.getString("access"))
+        assertEquals("qa-link",opened.getString("threadId"))
+        assertEquals("local",opened.getString("hostId"))
+        assertFalse(opened.has("requestId"))
+        assertTrue(accesses.filter{it!==opened}.all{it.getString("access")=="check"&&it.getString("link")=="/external/cover.png"})
+        shot("direct-320")
+    }
+
+    @Test fun directErrorsNeverStartApprovalPollingOrReadAnUnapprovedFile(){
+        direct=true
+        directResult="pending"
+        start(legacy=true)
+        compose.runOnUiThread{model.draft="已有草稿"}
+        tapMarkdown()
+        for((index,result) in listOf("pending","approval_required","error","unsafe","too_large","denied").withIndex()){
+            if(index>0){
+                directResult=result
+                compose.onNodeWithTag("file-link-retry").performScrollTo().performClick()
+            }
+            val code=if(index<3)"unavailable" else result
+            until{steps.size>index&&model.fileLinkIssue?.code==code&&!model.previewLoading}
+            compose.onNodeWithTag("file-link-pending").assertDoesNotExist()
+            compose.onNodeWithTag("file-link-request").assertDoesNotExist()
+            compose.onNodeWithText("更新电脑连接器",substring=true).assertDoesNotExist()
+            if(index==0)android.os.SystemClock.sleep(2150)
+            if(code!="unavailable"){
+                compose.onNodeWithTag("file-link-redeliver").assertDoesNotExist()
+                compose.runOnUiThread{model.draftFileRedelivery()}
+                assertEquals("已有草稿",model.draft)
+            }
+            assertEquals(List(index+1){"open"},steps)
+            assertFalse(calls.any{it.optString("action")=="file.read"})
+        }
+        compose.onNodeWithText("电脑已拒绝这次文件请求。").assertIsDisplayed()
+    }
+
+    @Test fun reconnectRenegotiatesHowToOpenOnlyAfterAnotherTap(){
+        direct=true
+        delayed=true
+        start()
+        tapMarkdown(holdReply=true)
+        socket.send(JSONObject().put("type","status").put("peerOnline",false).toString())
+        until{!model.connected&&model.fileLinkIssue?.code=="unavailable"}
+        delayed=false
+        direct=false
+        val reads=calls.count{it.optString("action")=="thread.read"}
+        socket.send(JSONObject().put("type","status").put("peerOnline",true).toString())
+        until{model.connected&&!model.loadingThread&&calls.count{it.optString("action")=="thread.read"}>reads}
+        respond(checkNotNull(waiting))
+        assertEquals(listOf("open"),steps)
+        compose.onNodeWithTag("file-link-retry").performScrollTo().performClick()
+        until{model.fileLinkIssue?.code=="approval_required"}
+        compose.onNodeWithText(DIRECT_OPEN_UPDATE_HINT).assertIsDisplayed()
+        assertEquals(listOf("open","check"),steps)
+        assertFalse(calls.any{it.optString("action")=="file.read"})
+    }
+
+    @Test fun leavingAThreadDiscardsLateDirectRepliesAndSwitchingComputerRestoresLegacyChecks(){
+        direct=true
+        delayed=true
+        start(secondComputer=true)
+        tapMarkdown(holdReply=true)
+        compose.runOnUiThread{model.openThread(thread("qa-other"))}
+        respond(checkNotNull(waiting))
+        until{!model.loadingThread&&model.snapshot?.optJSONObject("thread")?.optString("id")=="qa-other"}
+        assertNull(model.previewKind)
+        assertFalse(calls.any{it.optString("action")=="file.read"})
+        delayed=false
+        compose.runOnUiThread{assertTrue(model.switchComputer(otherHost))}
+        until{model.connected&&model.threads.size==2}
+        compose.runOnUiThread{model.openThread(thread("qa-link"))}
+        until{!model.loadingThread&&model.snapshot!=null}
+        compose.waitForIdle()
+        tapMarkdown()
+        compose.onNodeWithTag("file-link-request").assertIsEnabled()
+        compose.onNodeWithText(DIRECT_OPEN_UPDATE_HINT).assertIsDisplayed()
+        assertEquals(listOf("open","check"),steps)
+        compose.runOnUiThread{model.clearAccountAccess()}
+        assertNull(model.previewKind)
+        assertNull(model.fileLinkIssue)
+        assertFalse(model.connected)
     }
 
     @Test fun markdownNeedsExplicitConfirmationThenOpensTheApprovedPdf(){
