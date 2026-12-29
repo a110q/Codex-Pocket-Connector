@@ -41,7 +41,7 @@
 | [电脑在线状态](docs/patch-0.9.12.md) | 在线显示绿点，离线灰点，未知空心灰点；前台约 15 秒刷新 |
 | 账号管理 | 一个 APK 按角色展示菜单；管理员审批、停用、续期、[删除账号](docs/account-deletion.md)、管理设备和查看安全提醒 |
 
-[办公文件预览](design/review/0.9.34/office.png) · [PDF 和外部应用](design/review/0.9.34/pdf.png) · [上传设置](design/review/0.9.34/limits.png)
+[跨目录文件确认](design/review/0.9.35/approval.png) · [办公文件预览](design/review/0.9.35/office.png) · [PDF 和外部应用](design/review/0.9.34/pdf.png) · [上传设置](design/review/0.9.34/limits.png)
 
 [手机审批实测](design/review/0.9.33/approval.png) · [设置与账号管理](design/review/0.9.33/settings.png) · [界面验收](design-qa.md)
 
@@ -49,17 +49,17 @@
 
 ## 下载安装
 
-**0.9.34（构建号 94）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.34) 发布。** 建议手机和电脑连接器一起升级。已安装的用户可在两端分别点「检测更新」，首次安装请从下表下载。[发布与验证记录](docs/release-0.9.34.md)。
+**0.9.35（构建号 95）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.35) 发布。** 请同时升级手机和电脑连接器。聊天里的文档在其他目录时，手机可以[申请电脑确认](docs/USER_GUIDE.md#在手机上打开交付文件)，允许后会自动打开。已安装的用户可在两端分别点「检测更新」，首次安装请从下表下载。[发布与验证记录](docs/release-0.9.35.md)。
 
 清除应用数据、重装或换手机后，在「公网连接」中输入原账号和密码。若出现绑定冲突，点「恢复手机绑定」，在原手机验证过的电脑上确认；普通账号也可以申请管理员审批。[查看换绑步骤](docs/USER_GUIDE.md#清除应用数据重装或换手机后如何登录)
 
-电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.34.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/SHA256SUMS.txt)
+电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.35.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.35/SHA256SUMS.txt)
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-0.9.34.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-Connector-0.9.34-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-Connector-0.9.34-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.34/Codex-Pocket-Connector-0.9.34-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.35/Codex-Pocket-0.9.35.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.35/Codex-Pocket-Connector-0.9.35-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.35/Codex-Pocket-Connector-0.9.35-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.35/Codex-Pocket-Connector-0.9.35-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 
