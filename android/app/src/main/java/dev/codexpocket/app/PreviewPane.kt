@@ -79,7 +79,9 @@ import org.json.JSONObject
             if(kind=="browser")BrowserPreview(model,Modifier.weight(1f),onAddressFocusChange)
             else {
                 val artifact=model.previewArtifact
-                if(artifact!=null && artifact.documentMime().startsWith("image/")==(kind=="image")) {
+                val linkIssue=model.fileLinkIssue
+                if(linkIssue!=null)FileLinkProblem(model,linkIssue,Modifier.weight(1f))
+                else if(artifact!=null && artifact.documentMime().startsWith("image/")==(kind=="image")) {
                     Row(Modifier.fillMaxWidth().padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){
                         PocketAction("返回","返回文件列表"){model.showArtifactList(kind)}
                         Text(artifact.optString("name"),Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)

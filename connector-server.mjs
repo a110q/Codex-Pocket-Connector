@@ -57,7 +57,18 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
     const response = await fetch(`http://127.0.0.1:${currentPort(config)}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${config.managerToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(5000) });
     const data = await response.json(); if (!response.ok) throw new Error(data.error || '配对服务尚未就绪'); return data;
   };
-  const html = readFileSync(resolve(root, 'connector.html'), 'utf8').replace('/* POCKET_GLASS_OPTICS */', () => readFileSync(resolve(root, 'liquid-glass.js'), 'utf8'));
+  let html = readFileSync(resolve(root, 'connector.html'), 'utf8').replace('/* POCKET_GLASS_OPTICS */', () => readFileSync(resolve(root, 'liquid-glass.js'), 'utf8'));
+  // Both local pages use one review component. Insert only the static fragments
+  // before hashing the script; filenames and request data never enter the HTML.
+  const manager = readFileSync(resolve(root, 'manager.html'), 'utf8');
+  for (const kind of ['STYLE', 'MARKUP', 'SCRIPT']) {
+    const marker = name => kind === 'MARKUP' ? '<!-- ' + name + ' -->' : '/* ' + name + ' */';
+    const key = 'FILE_REVIEW_' + kind;
+    const fragment = manager.split(marker(key))[1]?.split(marker('END_' + key));
+    const placeholder = marker('POCKET_' + key);
+    if (fragment?.length !== 2 || !html.includes(placeholder)) throw new Error('电脑连接器缺少文件确认界面，请重新安装完整版本。');
+    html = html.replace(placeholder, () => fragment[0]);
+  }
   const origin = () => `http://127.0.0.1:${server.address().port}`;
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
@@ -80,7 +91,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         const detected = installation.state();
         const sharing = current?.desktopReady ? await sharingStatus(detected.binary) : null;
         return res.end(JSON.stringify({ version: PRODUCT_VERSION, mode:mode(),relayService:profiles.info(),lanAddresses:lanAddresses(),platform, installation: detected, desktopSharing: sharing, registered: !!config, name: config?.name ?? hostname(),  connected: !!(current?.desktopReady && current?.relayOnline && !missing.length), serviceRunning: !!current,
-          connecting: runtime.busy || !!(current && !current.desktopReady && (current.desktopConnecting || !current.error)), lanPairingChanged: mode()==='lan'&&lanPairingChanged, rebindRequired: !!config && config.hostId===rebindHostId, mobileOnline: !!current?.mobileOnline, pairRequest: current?.pairRequest ?? null, error: current?.desktopReady && missing.length ? `当前 Codex 版本缺少所需接口：${missing.join('、')}，请更新连接器。` : current?.error || runtime.error || '',  pending: existsSync(active.enrollment) && !readJson(active.enrollment).completed && !readJson(active.enrollment).rejected }));
+          connecting: runtime.busy || !!(current && !current.desktopReady && (current.desktopConnecting || !current.error)), lanPairingChanged: mode()==='lan'&&lanPairingChanged, rebindRequired: !!config && config.hostId===rebindHostId, mobileOnline: !!current?.mobileOnline, pairRequest: current?.pairRequest ?? null, fileRequest: current?.fileRequest ?? null, error: current?.desktopReady && missing.length ? `当前 Codex 版本缺少所需接口：${missing.join('、')}，请更新连接器。` : current?.error || runtime.error || '',  pending: existsSync(active.enrollment) && !readJson(active.enrollment).completed && !readJson(active.enrollment).rejected }));
       }
       if (req.method === 'GET' && url.pathname === '/api/pairing') {
         const active=activePaths();
@@ -154,6 +165,13 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
       if (url.pathname === '/api/shutdown' && onShutdown) { res.end(JSON.stringify({stopping:true})); onShutdown(); return; }
       if (url.pathname === '/api/disconnect') { if(runtime.busy)throw new Error('正在连接，请稍候。');await runtime.stop(); return res.end(JSON.stringify({ stopped: true })); }
       if (url.pathname === '/api/pair/decision') return res.end(JSON.stringify(await managerRequest('/api/decision', body)));
+      if (url.pathname === '/api/file/decision') {
+        const { id, accept } = body;
+        if (Object.keys(body).length !== 2 || typeof id !== 'string' || !id.trim() || id.length > 256 || typeof accept !== 'boolean') {
+          throw new Error('文件确认信息无效，请核对当前请求。');
+        }
+        return res.end(JSON.stringify(await managerRequest('/api/file/decision', { id, accept })));
+      }
       if (url.pathname === '/api/pair/renew') return res.end(JSON.stringify(await managerRequest('/api/reset', {})));
       if (url.pathname === '/api/bindings/phone-recovery') {
         if(mode()!=='cloud'||!profiles.info().builtin)throw new Error('仅公网账号支持恢复手机绑定');

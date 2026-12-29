@@ -132,6 +132,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var computerGeneration=0
     private var supportsReceipts=false
     private var supportsFileLinks=false
+    private var supportsFileApproval=false
     private var supportsHtmlPreview=false
     private var receiptPolling:Job?=null
     private var pendingCompletion:Pair<String,(JSONObject)->Unit>?=null
@@ -318,7 +319,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val thread=selected?:error("请先打开对话")
         val threadId=thread.getString("id");val generation=computerGeneration;val loader=messageImages
         val artifact=snapshot?.optJSONArray("artifacts").objects().find{it.optString("path")==link}
-            ?:rpc("file.resolve",JSONObject().put("threadId",threadId).put("hostId",thread.optString("hostId","local")).put("link",link)).getJSONObject("artifact")
+            ?:rpc("file.resolve",FilePreviewLink(thread,link).args("check")).optJSONObject("artifact")
+            ?:error("图片尚未获准读取，请点开链接查看。")
         check(generation==computerGeneration&&selected?.optString("id")==threadId){"对话已切换"}
         require(artifact.optString("mime").startsWith("image/")){"此链接不是图片"}
         return loader.load(threadId,artifact){id,file,offset->
@@ -436,6 +438,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             if (connection !== candidate || !foreground) return@post
             connectionState=state;status = state.label; connected = state.ready
             if(!connected){
+                interruptFileLink()
                 connectorRelease=null
                 snapshotFresh=false;receiptPolling?.cancel();receiptPolling=null
                 if(pendingOperation!=null){busy=false;pendingStatus="连接恢复后会继续确认操作结果。"}
@@ -455,6 +458,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                     supportsConversationSearch=capabilities?.optBoolean("thread.search")==true
                     event.optJSONObject("threadStatuses")?.let(::applyRuntimeStatuses)
                     supportsFileLinks=capabilities?.optBoolean("file.resolve")==true
+                    supportsFileApproval=capabilities?.optBoolean("file.approval")==true
                     supportsHtmlPreview=capabilities?.optBoolean("preview.file.open")==true
                     if(event.has("capabilities")){
                         receiveFileLimit(event)
@@ -1346,30 +1350,133 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         if(artifact!=null&&url.trim()==previewUrl&&artifact.optString("mime").startsWith("text/html")){preview(artifact);return true}
         return openBrowser(url,expand=previewExpanded)
     }
-    fun showPreviewTab(kind: String) { previewKind = kind }
+    fun showPreviewTab(kind: String) {
+        if(kind!=previewKind && fileLink!=null)closePreview()
+        previewKind = kind
+    }
     fun showArtifactList(kind: String) { closePreview(); previewKind = kind }
-    private var linkJob: Job? = null
+    internal var fileLinkIssue by mutableStateOf<FileLinkIssue?>(null);private set
+    private var fileLink:FilePreviewLink?=null
+    private var linkPoll:Job?=null
+    private var linkTimeout:Job?=null
+
     fun openLink(link: String) {
         if(link.startsWith("https://",true)||link.startsWith("http://",true)){openBrowser(link,expand=true);return}
         val thread=selected?:return
         closePreview()
-        previewKind="file";previewLoading=true
-        val computer=computerGeneration;val threadId=thread.getString("id")
-        linkJob=scope.launch {
-            try {
-                val artifact=if(supportsFileLinks)rpc("file.resolve",JSONObject().put("threadId",threadId).put("hostId",thread.optString("hostId","local")).put("link",link)).getJSONObject("artifact")
-                else {
-                    val current=rpc("thread.read",JSONObject().put("threadId",threadId).put("hostId",thread.optString("hostId","local")))
-                    val path=android.net.Uri.decode(link.removePrefix("file://").substringBefore('#').replace(Regex(":\\d+(?::\\d+)?$"),""))
-                    current.optJSONArray("artifacts").objects().find{it.optString("path")==path||it.optString("name")==path}
-                        ?:error("请将电脑连接器更新到 0.9.9.2 或更高版本后打开此文件")
+        previewKind="file"
+        val target=FilePreviewLink(thread,link)
+        fileLink=target
+        resolveFileLink(target,"check")
+    }
+
+    internal fun retryFileLink(){
+        val target=fileLink?:return
+        if(connected&&!previewLoading&&target.requestId==null&&target.matches(selected))openLink(target.link)
+    }
+
+    internal fun requestFileApproval(){
+        val target=fileLink?:return
+        if(connected&&!previewLoading&&fileLinkIssue?.code=="approval_required"&&target.matches(selected))
+            resolveFileLink(target,"request")
+    }
+
+    internal fun draftFileRedelivery(){
+        val target=fileLink?:return
+        if(!target.matches(selected)||fileLinkIssue==null||busy||pendingOperation!=null||chatSendAccess==ChatSendAccess.READ_ONLY)return
+        // The filename and URL can contain arbitrary Markdown or instructions.
+        val text="请保留原件，将刚才链接指向的文件复制到当前工作目录，并重新提供副本的链接。"
+        if(!draft.endsWith(text))draft=if(draft.isEmpty())text else draft+"\n\n"+text
+        closePreview()
+        notice="已加入草稿，核对后再发送。"
+    }
+
+    private fun showFileIssue(issue:FileLinkIssue){
+        previewLoading=false
+        previewExpanded=true
+        fileLinkIssue=issue
+    }
+
+    private fun cancelFileRequest(target:FilePreviewLink,id:String){
+        if(connected)request("file.resolve",target.args("cancel",id)){_,_->}
+    }
+
+    private fun stopFilePolling(cancel:Boolean){
+        linkPoll?.cancel();linkPoll=null
+        linkTimeout?.cancel();linkTimeout=null
+        fileLink?.let{target->
+            val id=target.requestId
+            target.requestId=null
+            if(cancel&&id!=null)cancelFileRequest(target,id)
+        }
+    }
+
+    private fun interruptFileLink(){
+        val target=fileLink?:return
+        if(!previewLoading&&target.requestId==null)return
+        stopFilePolling(cancel=false)
+        showFileIssue(target.issue("unavailable","电脑连接已中断，重新连接后请重试。"))
+    }
+
+    private fun resolveFileLink(target:FilePreviewLink,access:String){
+        if(fileLink!==target||!target.matches(selected))return
+        if(access!="poll"){previewLoading=true;fileLinkIssue=null}
+        if(!connected){interruptFileLink();return}
+        if(!supportsFileLinks){
+            request("thread.read",target.threadArgs()){data,_->
+                if(fileLink!==target||!target.matches(selected)||!previewLoading)return@request
+                val artifact=target.legacyArtifact(data)
+                if(artifact!=null)preview(artifact)
+                else showFileIssue(target.issue("unsupported","请更新电脑连接器，再打开此文件。"))
+            }
+            return
+        }
+        val channel=connection
+        val previousId=target.requestId
+        request("file.resolve",target.args(access,previousId)){result,problem->
+            val issue=result?.optJSONObject("issue")
+            val pending=issue?.optString("code")=="pending"
+            val id=(issue?.opt("requestId") as? String)?.takeIf{it.isNotBlank()}
+            // A delayed request acknowledgement can arrive after the user closed
+            // the preview. Cancel it only on the original computer and channel.
+            if(fileLink!==target||!target.matches(selected)||channel!==connection||
+                (access=="poll"&&target.requestId!=previousId)||(!previewLoading&&access!="poll")){
+                if(channel===connection&&access=="request"&&pending&&id!=null&&fileLink?.requestId!=id)cancelFileRequest(target,id)
+                return@request
+            }
+            if(problem!=null||result==null){
+                stopFilePolling(cancel=true)
+                val message=if(!supportsFileApproval)"请检查文件是否还在原处。跨目录预览需要更新电脑连接器。"
+                    else "暂时无法确认文件访问权限，请检查电脑连接后重试。"
+                showFileIssue(target.issue("unavailable",message))
+                return@request
+            }
+            if(pending&&id!=null&&(previousId==null||previousId==id)){
+                target.requestId=id
+                showFileIssue(target.issue(issue))
+                if(linkTimeout==null)linkTimeout=scope.launch{
+                    delay(120_000)
+                    if(fileLink===target&&target.requestId==id){
+                        stopFilePolling(cancel=true)
+                        showFileIssue(target.issue("expired","等待电脑确认已超过 2 分钟，请重新尝试。"))
+                    }
                 }
-                if(computer==computerGeneration&&selected?.optString("id")==threadId){linkJob=null;preview(artifact)}
-            }catch(e:CancellationException){throw e}catch(e:Exception){previewLoading=false;previewError=e.message;error=e.message}
+                linkPoll=scope.launch{delay(2_000);resolveFileLink(target,"poll")}
+                return@request
+            }
+            stopFilePolling(cancel=pending)
+            val artifact=result.optJSONObject("artifact")
+            when{
+                pending->showFileIssue(target.issue("unavailable","电脑返回的确认请求无效，请重新尝试。"))
+                issue!=null->showFileIssue(target.issue(issue))
+                artifact!=null->preview(artifact)
+                else->showFileIssue(target.issue("unavailable","电脑未返回文件，请重试或更新电脑连接器。"))
+            }
         }
     }
     fun closePreview() {
-        linkJob?.cancel();linkJob=null
+        stopFilePolling(cancel=true)
+        fileLink=null;fileLinkIssue=null
         previewJob?.cancel();previewJob=null;previewFile?.delete();previewFile=null
         previewKind=null;previewUrl="";previewExpanded=false;previewArtifact=null;previewError=null;previewLoading=false
     }

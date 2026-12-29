@@ -105,6 +105,16 @@ export function validateCommand(command) {
     if (command.args.cursor != null && (typeof command.args.cursor !== 'object' || Array.isArray(command.args.cursor) || typeof command.args.cursor.version !== 'string' || !Number.isSafeInteger(command.args.cursor.offset) || command.args.cursor.offset < 0)) throw new Error('搜索位置无效，请重新搜索');
   }
   if (command.action === 'file.resolve' && (typeof command.args.link !== 'string' || !command.args.link.length || command.args.link.length > 8192)) throw new Error('无效的文件链接');
+  if (command.action === 'file.resolve' && command.args.access !== undefined) {
+    const { access, requestId, hostId, threadId } = command.args;
+    const polling = access === 'poll' || access === 'cancel';
+    if (!['check','request','poll','cancel'].includes(access) || !threadId.trim() || threadId.length > 256 ||
+        (hostId !== undefined && (typeof hostId !== 'string' || !hostId || hostId.length > 256)) ||
+        (polling ? typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId) : requestId !== undefined) ||
+        Object.keys(command.args).some(key => !['threadId','hostId','link','access','requestId'].includes(key))) {
+      throw new Error('文件请求无效，请重新打开。');
+    }
+  }
   if (command.action === 'preview.workspace.open' && (typeof command.args.path !== 'string' || !command.args.path.length || command.args.path.length > 4096)) throw new Error('无效的项目文件');
   if (command.action === 'preview.file.open' && (typeof command.args.artifactId !== 'string' || !/^[a-f0-9]{32}$/.test(command.args.artifactId))) throw new Error('无效的文件标识');
   if (command.args.fileReferences !== undefined && (!Array.isArray(command.args.fileReferences) || command.args.fileReferences.length>20 || command.args.fileReferences.some(p=>typeof p!=='string'||p.length>4096))) throw new Error('项目文件引用无效');

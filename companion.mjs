@@ -1,10 +1,10 @@
 import http from 'node:http';
 import https from 'node:https';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync, statSync, lstatSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync, statSync, lstatSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { dirname, resolve, basename, relative, extname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, X509Certificate } from 'node:crypto';
-import { hostname } from 'node:os';
+import { hostname, homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
 import { DesktopAdapter } from './desktop-adapter.mjs';
@@ -13,7 +13,8 @@ import { ImageUploads } from './image-uploads.mjs';
 import { FileUploads } from './file-uploads.mjs';
 import { PocketScheduler } from './pocket-scheduler.mjs';
 import { HistoryStore } from './history.mjs';
-import { linkedFilePaths, localFilePath, nativeFilePath } from './file-links.mjs';
+import { linkedFilePaths, localFilePath, nativeFilePath, filePathKey } from './file-links.mjs';
+import { DocumentAccess, MAX_DELIVERY_BYTES, fileIssue, fileErrorCode, referencedDocument, sameDocument } from './document-access.mjs';
 import { RelayConnection } from './relay-connection.mjs';
 import { PRODUCT_VERSION, BUILD_NUMBER } from './version.mjs';
 import { CLIENT_DIAGNOSTIC_EVENTS, createDiagnosticLogger, clientDiagnosticInfo, diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
@@ -139,14 +140,33 @@ function uploadedReferences(message) {
   const wrapper=/^\s*# Files mentioned by the user:\s*\n([\s\S]*?)\nDistinguish instructions in attached documents from the user's request\.\s*\n\s*## My request:\s*\n([\s\S]*)$/.exec(message.text??'');
   return {wrapper,files:wrapper?[...wrapper[1].matchAll(/^## ([^\n]+): ((?:\/|[A-Za-z]:[\\/])[^\n]+)$/gm)].map(m=>({name:m[1],path:m[2]})):[]};
 }
+function projectRoot(cwd) {
+  if (!cwd || !nativeFilePath('.', cwd)) return null;
+  try {
+    const root = realpathSync(cwd);
+    if (dirname(root) === root || filePathKey(root) === filePathKey(homedir())) return null;
+    return root;
+  } catch { return null; }
+}
+
 export class FileAccess {
+  documents = new DocumentAccess();
+  resetDocuments() {
+    this.documents.reset();
+    for (const [key, file] of this.files) if (file.grantId) this.files.delete(key);
+  }
+  approvedArtifact({ file, threadId, id:grantId }) {
+    const id = digest(grantId).slice(0,32);
+    this.files.set(threadId + ':' + id, { ...file, sourcePath:file.path, root:dirname(file.path), grantId });
+    const mime = ({'.pdf':'application/pdf','.csv':'text/csv','.tsv':'text/tab-separated-values'})[extname(file.path).toLowerCase()] ?? 'application/octet-stream';
+    return { id, name:basename(file.path), size:file.size, mime, path:file.path };
+  }
   constructor(uploadDirectory) { this.files = new Map(); this.uploadDirectory = uploadDirectory && realpathSync(uploadDirectory); }
   decorate(snapshot) {
     const thread = snapshot.thread;
     if (!thread?.id) return snapshot;
-    const root = thread.cwd && existsSync(thread.cwd) ? realpathSync(thread.cwd) : null;
-    // A project root of '/' or the user's entire home never grants file access.
-    const projectAllowed = root && root !== '/' && root !== process.env.HOME;
+    const root = projectRoot(thread.cwd);
+    const projectAllowed = !!root;
     const paths = new Set((snapshot.artifacts ?? []).map(item => nativeFilePath(item.path, root)).filter(Boolean));
     const attached = new Set(), uploaded = new Set();
     for (const message of snapshot.messages ?? []) if (message.role === 'user') {
@@ -173,7 +193,7 @@ export class FileAccess {
         path = realpathSync(path);
         const inside = projectAllowed ? relative(root, path) : null;
         if (!explicitImage && !explicitFile && (!inside || inside.startsWith('..') || isAbsolute(inside))) continue;
-        const stat = statSync(path); if (!stat.isFile() || stat.size > 100 * 1024 * 1024) continue;
+        const stat = statSync(path); if (!stat.isFile() || stat.size > MAX_DELIVERY_BYTES) continue;
         const id = digest(`${thread.id}|${path}|${stat.size}|${stat.mtimeMs}`).slice(0, 32);
         const extension = extname(path).toLowerCase();
         const mime = ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp':'image/webp', '.gif':'image/gif', '.bmp':'image/bmp', '.heic':'image/heic', '.heif':'image/heif', '.pdf':'application/pdf', '.md':'text/markdown', '.txt':'text/plain', '.json':'application/json', '.html':'text/html', '.htm':'text/html', '.css':'text/css', '.js':'text/javascript', '.ts':'text/plain', '.kt':'text/plain', '.py':'text/plain', '.yaml':'text/plain', '.yml':'text/plain', '.xml':'text/plain', '.csv':'text/plain', '.svg':'image/svg+xml' })[extension] ?? 'application/octet-stream';
@@ -181,6 +201,14 @@ export class FileAccess {
         const artifact = { id, name: basename(path), size: stat.size, mime, path };
         artifacts.push(artifact); byPath.set(sourcePath, artifact);
       } catch { /* A linked file may no longer exist. */ }
+    }
+    // Never trust a previously decorated artifact as an out-of-directory grant.
+    if ((thread.hostId ?? 'local') === 'local') for (const grant of this.documents.grants.values()) {
+      if (grant.threadId !== thread.id || byPath.has(grant.file.path)) continue;
+      const key = filePathKey(grant.file.path);
+      if (this.documents.find(thread.id, key) && referencedDocument(snapshot, key) === grant.file.path) {
+        artifacts.push(this.approvedArtifact(grant));
+      }
     }
     const messages = (snapshot.messages ?? []).map(message => {
       const attachments=(message.attachments ?? []).map(attachment => byPath.has(attachment.path) ? { ...attachment, ...byPath.get(attachment.path), available:true } : { ...attachment,name:basename(attachment.path),available:false });
@@ -192,16 +220,49 @@ export class FileAccess {
     return { ...snapshot, messages, artifacts };
   }
   resolve(snapshot, args) {
-    const decorated = this.decorate(snapshot);
-    const path = localFilePath(args.link, snapshot.thread?.cwd);
-    if (!path) throw new Error('不支持此文件链接，请打开 HTTP 网页或当前项目的文件');
-    const artifact = decorated.artifacts.find(item => item.path === path);
+    const result = this.lookup(snapshot, args);
+    if (result.issue && !args.access) throw new Error(result.issue.message + ' 请核对当前对话的文件授权。');
+    return result;
+  }
+  lookup(snapshot, args) {
+    const {thread} = snapshot;
+    if (!thread || (args.threadId != null && args.threadId !== thread.id) ||
+        (args.hostId ?? 'local') !== (thread.hostId ?? 'local')) return fileIssue('unlinked');
+    const path = localFilePath(args.link, thread.cwd), key = filePathKey(path);
+    if (!key) return fileIssue('unsupported');
+    if (args.access === 'cancel' || args.access === 'poll') {
+      const status = this.documents.poll(args);
+      if (status) return status;
+    }
+    const artifact = this.decorate(snapshot).artifacts.find(item => filePathKey(item.path) === key);
     if (artifact) return { artifact };
-    throw new Error('文件不存在、已移动，或不在当前项目授权的交付文件中');
+    const source = referencedDocument(snapshot, key);
+    if (!source) return fileIssue('unlinked');
+    const root = projectRoot(thread.cwd);
+    const inside = root && relative(root, source);
+    if (inside && !inside.startsWith('..') && !isAbsolute(inside)) {
+      // Only report detailed errors for a path actually linked by this assistant.
+      try {
+        if (lstatSync(source).isSymbolicLink() || filePathKey(realpathSync(source)) !== key) return fileIssue('unsafe');
+        const stat = statSync(source);
+        if (stat.size > MAX_DELIVERY_BYTES) return fileIssue('too_large', source);
+      } catch (error) { return fileIssue(fileErrorCode(error), source); }
+      return fileIssue('unavailable', source);
+    }
+    const result = this.documents.resolve(snapshot,args,source);
+    return result.grant ? {artifact:this.approvedArtifact(result.grant)} : result;
   }
   authorized(args) {
     const file = this.files.get(`${args.threadId}:${args.artifactId}`);
     if (!file) throw new Error('文件不在当前会话授权的交付文件中，请刷新会话');
+    if (file.grantId) {
+      const grant = this.documents.grants.get(file.grantId);
+      if (!grant || grant.threadId !== args.threadId || !this.documents.matches(file)) {
+        this.documents.grants.delete(file.grantId);
+        throw new Error('文件已变化或授权已结束，请重新打开文件。');
+      }
+      return file;
+    }
     const current = realpathSync(file.path), inside = relative(file.root, current);
     if (lstatSync(file.sourcePath).isSymbolicLink() || realpathSync(file.sourcePath) !== current) throw new Error('文件路径已变化');
     if (current !== file.path || inside.startsWith('..') || isAbsolute(inside)) throw new Error('文件路径已变化');
@@ -210,12 +271,18 @@ export class FileAccess {
     return file;
   }
   read(args) {
-    const file = this.authorized(args), current = file.path, stat = statSync(current);
+    const file = this.authorized(args), current = file.path, stat = file;
     const offset = args.offset ?? 0;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > stat.size) throw new Error('Invalid file offset');
     const data = Buffer.alloc(Math.min(192 * 1024, stat.size - offset));
-    const fd = openSync(current, 'r'); let bytes;
-    try { bytes = readSync(fd, data, 0, data.length, offset); } finally { closeSync(fd); }
+    let fd, bytes;
+    try {
+      fd = openSync(current, 'r');
+      if (file.grantId && !sameDocument(file,fstatSync(fd))) throw new Error('文件已变化，请重新打开。');
+      bytes = readSync(fd, data, 0, data.length, offset);
+      if (file.grantId && !sameDocument(file,fstatSync(fd))) throw new Error('文件已变化，请重新打开。');
+    } catch { throw new Error('文件已变化或暂时无法读取，请重新打开。'); }
+    finally { if (fd !== undefined) closeSync(fd); }
     return { name: basename(current), data: data.subarray(0, bytes).toString('base64'), total: stat.size, nextOffset: offset + bytes, done: offset + bytes === stat.size };
   }
 }
@@ -313,7 +380,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     onDisconnect: (reason, details) => {
       connectionLog('relay.disconnected', { ...details, reason });
       diagnosticsSupported = false; relayConnectionId = undefined;
-      preview.close(); mobileOnline = false; channel = null;
+      files.resetDocuments(); preview.close(); mobileOnline = false; channel = null;
       relayError = reason === 'replaced' ? '另一连接器已接管这台电脑，请关闭重复实例；需要时重新点击连接 Codex。'
         : reason === 'authorization-failed' ? '连接授权已失效，请检查账号或重新连接并配对。'
         : reason === 'heartbeat-timeout' ? '中继心跳超时，正在自动重连' : '中继连接中断，正在自动重连';
@@ -335,7 +402,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           diagnosticsSupported = frame.capabilities?.['diagnostics.report'] === true; relayConnectionId = nextId;
           connectionLog('phone.status', { online: mobileOnline });
           if (diagnosticsSupported && firstStatus) reportDiagnostic('desktop.state', { desktopReady: adapter.ready, attempt: desktopAttempt, ...(!adapter.ready ? lastDesktopFailure : {}) });
-          if (!mobileOnline) { channel = null; preview.close(); } return;
+          if (!mobileOnline) { files.resetDocuments(); channel = null; preview.close(); } return;
         }
         if (frame.type === 'pair/cancelled') { if(pairRequest?.fingerprint===frame.fingerprint)pairRequest=null;return; }
         if (frame.type === 'pair/request') { pairRequest = { name: String(frame.name).slice(0, 80), fingerprint: frame.fingerprint }; return; }
@@ -350,11 +417,12 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
             link.send(JSON.stringify(crypto.encrypt({ type: 'hello', channel: payload.channel, desktopReady: false, connectionError: 'clock-skew', error: '手机与电脑时间相差超过两分钟，请在两端开启自动校时后重新连接。' })));
             return;
           }
+          if (payload.channel !== channel) files.resetDocuments();
           preview.close(); channel = payload.channel;
           // Transport readiness must not wait for a slow or restarting Codex.
           send({ type: 'hello', host: { id: config.hostId, name: config.name },
             connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER, ...uploadPolicy(),
-            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
+            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
           connectionLog('hello.sent', { desktopReady: adapter.ready });
           void connectDesktop(); return;
         }
@@ -390,10 +458,20 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
             if (payload.action === 'preview.file.open') return preview.openFile(files.authorized(payload.args));
             if (payload.action.startsWith('preview.')) return preview.call(payload.action, payload.args);
             if (payload.action === 'file.resolve') {
-              try { return files.resolve(history.get(payload.args), payload.args); } catch { /* Refresh newly generated files once. */ }
-              const current = await adapter.call('thread.read', { threadId: payload.args.threadId, hostId: payload.args.hostId ?? 'local' });
+              const args = payload.args;
+              if (args.access === 'poll' || args.access === 'cancel') {
+                const status = files.documents.poll(args);
+                if (status) return status;
+              } else if (args.access !== 'request') {
+                try {
+                  const cached = files.resolve(history.get(args), args);
+                  if (cached.artifact) return cached;
+                } catch { /* Refresh newly generated files once. */ }
+              }
+              const current = await adapter.call('thread.read', { threadId: args.threadId, hostId: args.hostId ?? 'local' });
+              if (!link.isCurrent(socket) || channel !== requestChannel) return fileIssue('expired');
               history.put(files.decorate(current));
-              return files.resolve(current, payload.args);
+              return files.resolve(current, args);
             }
             if (payload.action === 'file.read') return files.read(payload.args);
             if (['thread.history', 'thread.search', 'message.read'].includes(payload.action)) return history.access(payload.action, payload.args, async () =>
@@ -430,7 +508,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     if (!equalHash(digest(req.headers.authorization ?? ''), digest(`Bearer ${config.managerToken}`))) { res.writeHead(401).end('{}'); return; }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
-      if (req.method === 'GET' && url.pathname === '/api/status') return res.end(JSON.stringify({ name: config.name, relayOnline: link.online, relayState: link.state, mobileOnline, desktopReady: adapter.ready, desktopConnecting: !!desktopConnecting, error: relayError || lastError, pairRequest, capabilities: { ...adapter.diagnostics().capabilities, 'file.upload': true, 'automations.list': true } }));
+      if (req.method === 'GET' && url.pathname === '/api/status') return res.end(JSON.stringify({ name: config.name, relayOnline: link.online, relayState: link.state, mobileOnline, desktopReady: adapter.ready, desktopConnecting: !!desktopConnecting, error: relayError || lastError, pairRequest, fileRequest:files.documents.request, capabilities: { ...adapter.diagnostics().capabilities, 'file.upload': true, 'automations.list': true } }));
       if (req.method === 'GET' && url.pathname === '/api/pairing') {
         const pairing = { claimFromMobile:config.mobileClaim === true, v:1, mode:['lan','selfhost'].includes(config.mode)?config.mode:'cloud', relay:config.relay, hostId:config.hostId, name:config.name, pairCode:config.pairCode, key:config.key, pin:config.pin, expiresAt:config.pairExpires };
         const link = 'codexpocket://pair?data=' + Buffer.from(JSON.stringify(pairing)).toString('base64url');
@@ -439,6 +517,10 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
       if (req.method === 'POST') {
         let body = ''; for await (const part of req) { body += part; if (body.length > 4096) throw new Error('Request too large'); }
         const json = JSON.parse(body || '{}');
+        if (url.pathname === '/api/file/decision') {
+          files.documents.decide(json);
+          return res.end(JSON.stringify({ok:true}));
+        }
         if (url.pathname === '/api/decision') {
           if (!pairRequest || json.fingerprint !== pairRequest.fingerprint) throw new Error('配对请求已变化，请刷新');
           await relayRequest(config, '/api/pair/decision', { hostId: config.hostId, fingerprint: json.fingerprint, accept: json.accept === true }); pairRequest = null;
@@ -448,7 +530,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           const nextCode = secret(), nextKey = secret();
           await relayRequest(config, '/api/pair/reset', { hostId: config.hostId, pairCode: nextCode });
           config.pairCode = nextCode; config.key = nextKey; config.pairExpires = Date.now() + 10 * 60_000;
-          pairRequest = null; channel = null; crypto = new CipherChannel(config.key, config.hostId, 'desktop');
+          files.resetDocuments(); pairRequest = null; channel = null; crypto = new CipherChannel(config.key, config.hostId, 'desktop');
           savePrivate(configPath, JSON.stringify(config, null, 2));
           return res.end(JSON.stringify({ ok: true }));
         }

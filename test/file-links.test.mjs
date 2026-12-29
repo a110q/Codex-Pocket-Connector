@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
-import { localFilePath, linkedFilePaths } from '../file-links.mjs';
+import { filePathKey, linkedDocumentPaths, linkedFilePaths, localFilePath, nativeFilePath } from '../file-links.mjs';
 import { FileAccess } from '../companion.mjs';
 import { HistoryStore } from '../history.mjs';
 
@@ -77,6 +77,95 @@ test('code examples cannot grant file access, including inline, indented and nes
     '```js', sample
   ].join('\r\n');
   assert.deepEqual(linkedFilePaths(text, '/project', path.posix), ['/project/file.txt', '/project/valid.pdf']);
+});
+
+test('document paths normalize Windows cwd, Markdown lists, Chinese names and escaped characters once', () => {
+  const win = path.win32, root = '\\\\?\\D:\\工作 区';
+  const text = [
+    '1. [讲义](/D:/工作%20区/微积分%20(终稿(1)).pdf#page=2)',
+    '   - [重复](file:///d:/工作%20区/微积分%20%28终稿%281%29%29.PDF)',
+    '> - [记录](<D:/工作 区/会议 记录.docx> "打开")',
+    '- [表格](D:\\工作 区\\(资料)\\预算 (3).xlsx)',
+    '- [演示](file://localhost/D:/工作%20区/演示%20%231%2520.pptx:12:3)',
+    '::codex-file-citation{path="/D:/工作 区/报告 #1%20.pdf" purpose="output"}',
+    ':codex-file-citation{purpose="output" path="./资料/第 (二) 版.pdf"}'
+  ].join('\r\n');
+  const names = ['微积分 (终稿(1)).pdf', '会议 记录.docx', '(资料)\\预算 (3).xlsx',
+    '演示 #1%20.pptx', '报告 #1%20.pdf', '资料\\第 (二) 版.pdf'];
+  const expected = names.map(name => 'D:\\工作 区\\' + name);
+  assert.deepEqual(linkedFilePaths(text, root, win), expected);
+  assert.deepEqual(linkedDocumentPaths(text, root, win), expected);
+  assert.equal(localFilePath('D:/工作%20区/报告%20%231%2520.pdf', root, win), expected[4]);
+  assert.equal(localFilePath('D:\\(附件).pdf', root, win), 'D:\\(附件).pdf');
+  assert.equal(localFilePath('./图\\(1\\).pdf', root, win), 'D:\\工作 区\\图(1).pdf');
+  assert.equal(nativeFilePath('报告 #1%20.pdf', root, win), expected[4]);
+  assert.equal(filePathKey('/D:/工作 区/报告 #1%20.PDF', win), filePathKey(expected[4], win));
+  assert.notEqual(filePathKey(expected[4], win), filePathKey(expected[4].replace('%20', ' '), win));
+  assert.notEqual(filePathKey('/work/A.pdf', path.posix), filePathKey('/work/a.pdf', path.posix));
+});
+
+test('document paths keep explicit cross-project absolute references out of automatic grants', () => {
+  for (const [paths, root, other] of [
+    [path.posix, '/work', '/work-extra'],
+    [path.win32, 'D:/work', 'D:/work-extra'],
+    [path.win32, 'D:/work', 'E:/work']
+  ]) {
+    const text = [
+      '[本地](./报告.pdf)', '[外部](<' + other + '/文档 1.docx>)',
+      ':codex-file-citation{purpose="output" path="' + other + '/文档 2.xlsx"}',
+      ':codex-file-citation{purpose="input" path="' + other + '/输入.pptx"}',
+      '[越界](../outside.pdf)', '[编码](%2E%2E%2Foutside.pdf)', '[折返](./dir/../报告 2.pdf)'
+    ].join('\n');
+    const local = [paths.join(root, '报告.pdf')];
+    const external = [paths.join(other, '文档 1.docx'), paths.join(other, '文档 2.xlsx')];
+    assert.deepEqual(linkedFilePaths(text, root, paths), local);
+    assert.deepEqual(linkedFilePaths(text, null, paths), []);
+    assert.deepEqual(linkedFilePaths(text, paths.parse(root).root, paths), []);
+    assert.deepEqual(linkedDocumentPaths(text, root, paths), [...local, ...external]);
+    assert.deepEqual(linkedDocumentPaths(text, null, paths), external);
+    assert.deepEqual(linkedDocumentPaths(text, paths.parse(root).root, paths), external);
+  }
+});
+
+test('document paths reject remote, device, drive-relative, malformed and ambiguous destinations', () => {
+  const win = path.win32, root = 'D:\\project';
+  for (const value of [
+    '//remote/share/a.pdf', '\\\\remote\\share\\a.pdf', '\\\\?\\D:\\project\\a.pdf',
+    '\\\\.\\D:\\project\\a.pdf', '\\\\?\\UNC\\remote\\share\\a.pdf', '\\a.pdf', '/a.pdf', 'D:a.pdf',
+    'D:/project/CON.pdf', 'Lpt1.pdf', 'D:/project/AUX /a.pdf', 'a.pdf:extra', 'folder./a.pdf', 'a\0.pdf'
+  ]) {
+    assert.equal(nativeFilePath(value, root, win), null, value);
+    assert.equal(filePathKey(value, win), null, value);
+    assert.equal(localFilePath(value, root, win), null, value);
+    assert.deepEqual(linkedDocumentPaths(':codex-file-citation{purpose="output" path="' + value + '"}', root, win), [], value);
+  }
+  for (const root of ['\\\\host\\share', '\\\\?\\UNC\\host\\share', '\\\\.\\D:\\a', 'D:project']) {
+    assert.deepEqual(linkedDocumentPaths('[报告](D:/report.pdf) [相对](report.pdf)', root, win), []);
+  }
+  for (const link of [
+    'file://host/share/a.pdf', 'file:////D:/project/a.pdf', 'file:relative.pdf', 'file://D:/project/a.pdf',
+    'file:///D:/project/../a.pdf', 'file:///D:/project/%2e%2e/a.pdf', '%5c%5c%3F%5cD:%5cproject%5ca.pdf',
+    'https://example.invalid/a.pdf', 'javascript:12', 'D:12', '%2F%2Fhost/a.pdf', './%00.pdf', 'name%ZZ.pdf', 'D:/project//a.pdf'
+  ]) {
+    assert.equal(localFilePath(link, root, win), null, link);
+    assert.deepEqual(linkedDocumentPaths('[文档](' + link + ')', root, win), [], link);
+  }
+});
+
+test('document paths require unambiguous prose links or output citations and ignore code examples', () => {
+  const sample = '[示例](/other/a.pdf) :codex-file-citation{path="/other/b.pdf" purpose="output"}';
+  const text = [
+    '/other/plain.pdf', '![示例](/other/image.pdf)', '[](/other/empty.pdf)', '\\[转义](/other/escaped.pdf)',
+    '- ~~~md', sample, '  ~~~', '> ' + '\x60' + sample + '\x60', '    ' + sample, '<code>' + sample + '</code>',
+    '<!--' + sample + '-->', '<!--', sample, '-->', '-     ' + sample,
+    '[:codex-file-citation{path="/other/file.pdf" purpose="output"}](https://example.invalid)',
+    ':codex-file-citation{purpose="input" path="[嵌套](/other/inner.pdf)"}',
+    ':codex-file-citation{path="/other/a.pdf" path="/other/b.pdf" purpose="output"}',
+    ':codex-file-citation{purpose="output" path="/other/unclosed.pdf"',
+    '[嵌套 [链接](/other/nested.pdf)](https://example.invalid)',
+    '[残缺](</other/unclosed.pdf)', '[分享](/other/valid.pdf)'
+  ].join('\n');
+  assert.deepEqual(linkedDocumentPaths(text, '/work', path.posix), ['/other/valid.pdf']);
 });
 
 test('file.resolve reads only assistant outputs and never decodes a cached artifact as a second URL', () => {

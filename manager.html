@@ -20,18 +20,194 @@ textarea,img{border-radius:18px}img{box-shadow:0 6px 18px #22365314}
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){body{background:var(--bg)}button.secondary,textarea,.tag{background:var(--paper);backdrop-filter:none;-webkit-backdrop-filter:none}}
 @media(prefers-reduced-motion:no-preference){button{transition:transform .18s}button:active:enabled{transform:scale(1.025)}}
 @media(max-width:640px){.grid{grid-template-columns:minmax(0,1fr);gap:4px}main{margin:16px auto;padding:0 16px}h1{font-size:22px}}
-</style><main><div class="brand">Codex Pocket</div><h1>配对手机</h1><div id="error" role="alert"></div><div id="action-error" role="alert"></div><div class="card"><b id="name">正在读取电脑状态…</b><div id="status"></div></div><div class="card" id="pending" hidden><b id="pendingName"></b><p id="fingerprint"></p><button id="approve">允许这台手机连接</button> <button id="decline" class="secondary">拒绝</button></div><div class="card grid"><div><img id="qr" hidden alt="手机配对二维码"><small id="expires"></small></div><div id="instructions" hidden><h2>在 Android 手机上扫码</h2><ol><li>安装 Codex Pocket APK。</li><li>打开 App，点击“扫码连接”。</li><li>扫描配对二维码，再在电脑上允许连接。</li></ol><p>也可以将下面的配对内容粘贴到 App。</p><textarea id="link" readonly aria-label="配对内容"></textarea><button id="copy" disabled class="secondary">复制配对内容</button></div></div><div class="card"><b>管理设备</b><p>重新生成配对码会撤销旧手机的访问权限。</p><button id="reset" class="secondary" disabled>撤销手机并生成新配对码</button></div><small>电脑需要保持开机、联网，且桌面 Codex 正在运行。配对信息包含连接密钥，请只交给你自己的手机。</small></main>
+/* FILE_REVIEW_STYLE */
+#file-request[hidden],#file-request [hidden],#file-outcome[hidden]{display:none!important}
+#file-request{position:sticky;top:10px;z-index:1;max-height:calc(100vh - 20px);overflow:auto;scrollbar-gutter:stable;margin:14px 0 22px;padding:14px 18px 16px;border-radius:18px;background:var(--glass-solid,var(--paper));color:var(--ink);border:1px solid var(--line);box-shadow:var(--lift,0 8px 24px #182b4c15);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);overflow-wrap:anywhere}
+#file-request .file-heading,#file-request .file-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+#file-request h2{display:flex;gap:9px;align-items:center;font-size:16px;line-height:1.45;margin:0 auto 0 0;font-weight:650}
+#file-request svg{width:21px;height:21px;color:var(--blue);flex:none}
+#file-countdown{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+#file-request #file-fold{min-height:38px;box-shadow:none;background:none;color:var(--blue);padding:5px;font-size:13px;font-weight:600}
+#file-details{background:var(--well,var(--bg));border-radius:10px;padding:10px 13px;margin:8px 0 10px;max-height:min(26vh,164px);overflow:auto;overscroll-behavior:contain}
+#file-details:focus-visible{outline:2px solid var(--focus,var(--blue));outline-offset:2px}
+#file-details bdi{display:block;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}
+#file-name{font-weight:650;font-size:15px;line-height:1.5}
+#file-size{font-size:13px;font-weight:500;color:var(--muted)}
+#file-details dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:6px 0 0;font-size:13px;line-height:1.55}
+#file-details dt{color:var(--muted)}#file-details dd{margin:0;min-width:0}
+#file-path{font-family:ui-monospace,monospace}
+#file-request p{margin:5px 0;line-height:1.55;color:var(--muted);font-size:13px}
+#file-request #file-warning,#file-request #file-check{color:var(--error)}
+#file-request .file-actions{justify-content:flex-end;margin-top:12px}
+#file-request .file-actions button{min-height:44px;min-width:88px;max-width:100%;border-radius:24px}
+#file-outcome{margin:12px 0;font-size:14px;color:var(--green)}
+#file-outcome[data-error]{color:var(--error)}
+@media(max-width:540px){
+  #file-request{padding:10px 12px 14px;margin:10px 0 16px}
+  #file-request .file-heading{gap:0 8px}
+  #file-request h2{font-size:15px}
+  #file-request .file-actions{display:grid;grid-template-columns:2fr 3fr;gap:8px}
+  #file-request .file-actions button{padding-inline:6px;min-width:0}
+  #file-details dl{grid-template-columns:minmax(0,1fr);gap:2px}
+  #file-details dd+dt{margin-top:4px}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  #file-request{background:var(--paper);box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+/* END_FILE_REVIEW_STYLE */
+</style><main><div class="brand">Codex Pocket</div><h1>配对手机</h1>
+<!-- FILE_REVIEW_MARKUP -->
+<section id="file-request" aria-labelledby="file-heading" hidden>
+  <div class="file-heading">
+    <h2 id="file-heading"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9L13 2Zm0 0v7h7M8 13h8M8 17h5"/></svg>手机请求查看文件</h2>
+    <span id="file-countdown" role="timer"></span>
+    <button id="file-fold" type="button" aria-expanded="true" aria-controls="file-body">收起</button>
+  </div>
+  <div id="file-body">
+    <div id="file-details" tabindex="0" role="group" aria-label="待确认的文件和来源">
+      <bdi id="file-name" dir="ltr" aria-live="polite"></bdi>
+      <span id="file-size"></span>
+      <dl>
+        <dt>来源对话</dt><dd><bdi id="file-thread" dir="auto"></bdi></dd>
+        <dt>完整路径</dt><dd><bdi id="file-path" dir="ltr"></bdi></dd>
+      </dl>
+    </div>
+    <p id="file-warning" hidden>名称、路径或对话中含有不可见字符，已用 〔U+编码〕 标出，请仔细核对。</p>
+    <p id="file-scope">请求 2 分钟后过期。仅允许这部手机在本次连接中读取此文件的当前版本。文件更改或手机断开后，需要重新确认。</p>
+    <p id="file-check" hidden>请将文件信息滚动到底，核对完整路径后再允许。</p>
+    <div class="file-actions">
+      <button type="button" class="secondary" id="file-reject">拒绝</button>
+      <button type="button" class="primary" id="file-allow" aria-describedby="file-scope file-check" disabled>允许此文件</button>
+    </div>
+  </div>
+</section>
+<div id="file-outcome" role="status" hidden></div>
+<!-- END_FILE_REVIEW_MARKUP -->
+<div id="error" role="alert"></div><div id="action-error" role="alert"></div><div class="card"><b id="name">正在读取电脑状态…</b><div id="status"></div></div><div class="card" id="pending" hidden><b id="pendingName"></b><p id="fingerprint"></p><button id="approve">允许这台手机连接</button> <button id="decline" class="secondary">拒绝</button></div><div class="card grid"><div><img id="qr" hidden alt="手机配对二维码"><small id="expires"></small></div><div id="instructions" hidden><h2>在 Android 手机上扫码</h2><ol><li>安装 Codex Pocket APK。</li><li>打开 App，点击“扫码连接”。</li><li>扫描配对二维码，再在电脑上允许连接。</li></ol><p>也可以将下面的配对内容粘贴到 App。</p><textarea id="link" readonly aria-label="配对内容"></textarea><button id="copy" disabled class="secondary">复制配对内容</button></div></div><div class="card"><b>管理设备</b><p>重新生成配对码会撤销旧手机的访问权限。</p><button id="reset" class="secondary" disabled>撤销手机并生成新配对码</button></div><small>电脑需要保持开机、联网，且桌面 Codex 正在运行。配对信息包含连接密钥，请只交给你自己的手机。</small></main>
 <script>
+/* FILE_REVIEW_SCRIPT */
+function createFileReview(api, refresh) {
+  const byId = id => document.getElementById('file-' + id);
+  const card = byId('request'), body = byId('body'), details = byId('details');
+  const fold = byId('fold'), outcome = byId('outcome');
+  let current = null, epoch = 0, clock, noticeTimer;
+
+  function clear() {
+    if (!current) return;
+    epoch++;
+    current = null;
+    clearInterval(clock);
+    card.hidden = true;
+    byId('allow').disabled = byId('reject').disabled = true;
+    for (const id of ['name','thread','path','size','countdown']) byId(id).textContent = '';
+  }
+  function notice(message, error = false) {
+    clearTimeout(noticeTimer);
+    outcome.textContent = message;
+    outcome.toggleAttribute('data-error', error);
+    outcome.hidden = false;
+    noticeTimer = setTimeout(() => { outcome.hidden = true; }, 6000);
+  }
+  function update() {
+    if (!current) return;
+    const seconds = Math.ceil((current.expiresAt - Date.now()) / 1000);
+    if (seconds <= 0) {
+      clear();
+      notice('文件请求已过期。需要查看时，请在手机上重新打开文件。', true);
+      return;
+    }
+    byId('countdown').textContent = '剩余 ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    const visible = !body.hidden && details.clientHeight > 0;
+    const reviewed = visible && details.scrollTop + details.clientHeight >= details.scrollHeight - 1;
+    byId('check').hidden = reviewed || !current.complete;
+    byId('allow').disabled = current.sending || !current.complete || !reviewed;
+    byId('reject').disabled = current.sending;
+  }
+  function expand(open) {
+    body.hidden = !open;
+    fold.textContent = open ? '收起' : '展开';
+    fold.setAttribute('aria-expanded', String(open));
+    update();
+  }
+  fold.onclick = () => expand(body.hidden);
+  details.onscroll = update;
+  window.addEventListener('resize', update);
+
+  async function decide(request, accept) {
+    update();
+    if (request !== current || request.sending || body.hidden || byId(accept ? 'allow' : 'reject').disabled) return;
+    request.sending = true;
+    epoch++;
+    update();
+    try {
+      const reply = await api('/api/file/decision', { id: request.id, accept });
+      if (request !== current) return;
+      if (reply?.ok !== true) throw Error();
+      clear();
+      notice(accept ? '已允许手机在本次连接中读取此文件。' : '已拒绝这次文件请求。');
+    } catch {
+      if (request !== current) return;
+      clear();
+      notice('未能确认处理结果，正在重新读取请求。请核对后再操作。', true);
+    } finally {
+      refresh();
+    }
+  }
+
+  function display(file, readEpoch) {
+    if (readEpoch !== epoch) return;
+    if (!file || typeof file.id !== 'string' || !file.id || !Number.isSafeInteger(file.expiresAt) || file.expiresAt <= Date.now()) {
+      clear();
+      return;
+    }
+    const { id, name, path, threadTitle, size, expiresAt } = file;
+    const key = JSON.stringify([id, name, path, threadTitle, size, expiresAt]);
+    if (current?.key === key) { update(); return; }
+    clear();
+    outcome.hidden = true;
+    const complete = [name, path].every(v => typeof v === 'string' && v.trim()) && Number.isSafeInteger(size) && size >= 0;
+    const request = current = { id, key, complete, expiresAt, sending:false };
+    let controls = false;
+    function literal(value, fallback) {
+      if (typeof value !== 'string' || !value.trim()) return fallback;
+      return value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, c => {
+        controls = true;
+        return '〔U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '〕';
+      });
+    }
+    byId('name').textContent = literal(name, '文件名不可用');
+    byId('thread').textContent = literal(threadTitle, '未命名对话');
+    byId('path').textContent = literal(path, '路径不可用');
+    byId('size').textContent = complete ? size.toLocaleString('zh-CN') + ' 字节' : '文件信息不完整，无法允许。';
+    byId('warning').hidden = !controls;
+    // Replace both controls on a new request. A press begun on the previous
+    // button cannot finish on its replacement, even during a status refresh.
+    for (const accept of [false, true]) {
+      const old = byId(accept ? 'allow' : 'reject'), button = old.cloneNode(true);
+      old.replaceWith(button);
+      button.onclick = () => decide(request, accept);
+    }
+    card.hidden = body.hidden = false;
+    details.scrollTop = card.scrollTop = 0;
+    expand(true);
+    clock = setInterval(update, 500);
+  }
+  return { display, get epoch() { return epoch; } };
+}
+/* END_FILE_REVIEW_SCRIPT */
 const token=location.hash.slice(1)||sessionStorage.getItem('pocket-manager');if(token)sessionStorage.setItem('pocket-manager',token);history.replaceState(null,'',location.pathname);let pending;
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||'无法读取电脑状态，请使用完整管理链接');return j}
 function fail(e){document.querySelector('#action-error').textContent=/[\u4e00-\u9fff]/.test(e.message)?e.message:'操作未完成，请检查本机服务后重试。'}
+const fileReview=createFileReview(api,status);
 let checking=false,statusKnown=false,resetting=false;
 const reset=document.querySelector('#reset');
 async function status(){
   if(checking)return;
   checking=true;
+  const reviewEpoch=fileReview.epoch;
   try{
     const s=await api('/api/status');
+    fileReview.display(s.fileRequest,reviewEpoch);
     if(!statusKnown)pairing();
     statusKnown=true;
     document.querySelector('#error').textContent=s.error||'';
@@ -46,6 +222,7 @@ async function status(){
       document.querySelector('#fingerprint').textContent='设备标识：'+pending.fingerprint;
     }
   }catch{
+    fileReview.display(null,reviewEpoch);
     statusKnown=false;pending=null;
     clearPairing('配对码暂不可用。');
     document.querySelector('#name').textContent='电脑状态未知';

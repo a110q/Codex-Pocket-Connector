@@ -230,6 +230,7 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 @media(forced-colors:active){.sidebar,.modes,.card,.relay-settings,.nav,.text-button,.mode-icon,.icon-box,.status,.primary,.secondary,dialog.update-prompt{background:Canvas;color:CanvasText;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid CanvasText}.nav.active,.text-button[aria-current="page"],.mode:focus-visible::after,.mode[aria-expanded=true]::after{outline:2px solid Highlight}.number{border:1px solid ButtonText}.primary{background:Highlight;color:HighlightText}body::before{display:none}}
 
 #diagnostic-export-status{overflow-wrap:anywhere;white-space:pre-line}
+/* POCKET_FILE_REVIEW_STYLE */
 </style></head>
 <body><div class="layout"><aside class="sidebar"><div class="brand"><img src="/assets/logo.png" alt=""><div><strong>Codex Pocket</strong><small>电脑连接器</small></div><button id="more-tools" aria-expanded="false" aria-controls="utilities">更多</button></div>
 <div><div class="nav-label">连接设置</div><nav aria-label="连接步骤"><button class="nav active" data-step="1" aria-current="step"><span class="number">1</span><span class="full-label">选择连接方式</span><span class="compact-label">连接方式</span></button>
@@ -239,7 +240,9 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <div id="utilities" class="side-bottom"><button class="text-button" id="bindings-nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"/><path d="M10 19v-3.96 3.15"/><path d="M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/></svg>账号与设备</button>
 <button class="text-button" id="updates-nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>关于与更新</button>
 <button class="text-button" id="diagnostics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>连接诊断</button><p>Codex Pocket <span id="version"></span></p></div></aside>
-<main><div class="topline"><h1 id="page-title" tabindex="-1">选择连接方式</h1><span class="status" id="connection-status" role="status"><i></i><span>尚未连接</span></span></div><div class="alert" id="service-error" role="alert" hidden></div><div class="alert" id="error" role="alert" hidden></div><div class="notice" id="diagnostic-export-status" role="status" hidden></div><div class="notice" id="rebind-notice" role="status" hidden>旧电脑绑定已失效，已准备重新绑定。连接成功后，请在手机登录你要绑定的账号，重新扫码并在这台电脑上确认。</div>
+<main><div class="topline"><h1 id="page-title" tabindex="-1">选择连接方式</h1><span class="status" id="connection-status" role="status"><i></i><span>尚未连接</span></span></div>
+<!-- POCKET_FILE_REVIEW_MARKUP -->
+<div class="alert" id="service-error" role="alert" hidden></div><div class="alert" id="error" role="alert" hidden></div><div class="notice" id="diagnostic-export-status" role="status" hidden></div><div class="notice" id="rebind-notice" role="status" hidden>旧电脑绑定已失效，已准备重新绑定。连接成功后，请在手机登录你要绑定的账号，重新扫码并在这台电脑上确认。</div>
 <div id="update-pending" class="notice" hidden><span role="status"></span><button type="button">查看切换步骤</button></div>
 <section data-panel="1" data-title="选择连接方式" aria-labelledby="page-title">
 <div class="modes">
@@ -300,6 +303,7 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <button class="primary" id="recovery-confirm" disabled>确认换绑</button></div></dialog>
 <script>
 /* POCKET_GLASS_OPTICS */
+/* POCKET_FILE_REVIEW_SCRIPT */
 
 // Keep optics independent from connection and account operations.
 (()=>{
@@ -629,11 +633,14 @@ function openSharing(binary){
   });
 }
 $('#open-shared').onclick=()=>openSharing(state.installation?.binary);
+const fileReview=createFileReview(api,refresh);
 async function refresh(){
   if(refreshing)return;
   refreshing=true;
+  const reviewEpoch=fileReview.epoch;
   try{
     state=await api('/api/state');
+    fileReview.display(state.fileRequest,reviewEpoch);
     showError($('#service-error'));
     renderSharing();
     $('#version').textContent=state.version||'';
@@ -660,7 +667,8 @@ async function refresh(){
     $('#phone-name').textContent=state.pairRequest?.name||'Android 手机';
     $('#phone-connected').hidden=!state.mobileOnline;
   }catch(e){
-    state={...state,connected:false,connecting:false,mobileOnline:false,pairRequest:null};
+    fileReview.display(null,reviewEpoch);
+    state={...state,connected:false,connecting:false,mobileOnline:false,pairRequest:null,fileRequest:null};
     renderSharing();
     fingerprint='';
     $('#connection-status').classList.remove('online');

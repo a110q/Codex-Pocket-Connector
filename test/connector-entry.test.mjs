@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const root = resolve(import.meta.dirname, '..');
 function launch(t) {
@@ -48,4 +49,36 @@ test('native connector reports a missing module without leaking the absolute pat
   const child = run(entry);
   assert.equal(child.status, 1);
   assert.equal(child.stderr.trim(), 'POCKET_STARTUP_ERROR:BACKEND_IMPORT:ERR_MODULE_NOT_FOUND');
+});
+
+// Run this on the Windows runner as well as on Unix, using a real local volume.
+test('native connector reads only the approved document from a different directory', async t => {
+  const { FileAccess } = await import('../companion.mjs');
+  const parent = resolve(root, 'output/qa-0.9.35-file-review');
+  mkdirSync(parent, { recursive: true });
+  const fixture = mkdtempSync(resolve(parent, 'native-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const cwd = resolve(fixture, 'Codex', '独立对话');
+  mkdirSync(cwd, { recursive: true });
+  const file = resolve(fixture, '讲义 (上册) #1.pdf');
+  const other = resolve(fixture, '讲义 (下册) #2.pdf');
+  writeFileSync(file, 'original document');
+  writeFileSync(other, 'second document');
+  const link = pathToFileURL(file).pathname;
+  const thread = { id: 'local-files', cwd };
+  const snapshot = { thread, messages: [{ role: 'assistant',
+    text: `[上册](${link})\n[下册](${pathToFileURL(other).href})` }] };
+  const files = new FileAccess();
+  const args = { threadId: thread.id, link, access: 'check' };
+  assert.equal(files.resolve(snapshot, args).issue.code, 'approval_required');
+  const { issue } = files.resolve(snapshot, { ...args, access: 'request' });
+  assert.equal(issue.code, 'pending');
+  assert.equal(files.documents.request.path, file);
+  files.documents.decide({ id: issue.requestId, accept: true });
+  const { artifact } = files.resolve(snapshot, { ...args, access: 'poll', requestId: issue.requestId });
+  const read = { threadId: thread.id, artifactId: artifact.id };
+  assert.equal(Buffer.from(files.read(read).data, 'base64').toString(), 'original document');
+  assert.equal(files.resolve(snapshot, { ...args, link: pathToFileURL(other).href }).issue.code, 'approval_required');
+  files.resetDocuments();
+  assert.throws(() => files.read(read), /授权/);
 });

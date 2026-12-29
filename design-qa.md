@@ -1,3 +1,13 @@
+# Codex Pocket 0.9.35 跨目录文档验收
+
+[蓝链、手机申请与 PDF](design/review/0.9.35/approval.png) · [Word、Excel、PowerPoint](design/review/0.9.35/office.png) · [小屏大字和重新交付](design/review/0.9.35/retry.png)
+
+- 中文 Android 模拟器从 0.9.34 覆盖安装正式 APK。使用隔离的本地中继、正式 Mac 包内的连接器和测试对话，模拟独立对话定时更新、63 个已有交付文件和两个目录外 PDF。允许第一份后自动打开并翻页，第二份仍单独申请。电脑拒绝后，手机显示拒绝结果。
+- Word 正文和表格、Excel 两张工作表、PowerPoint 两页文字均可查看。四份原件从手机回读，逐字节一致。没有兼容应用时仍保留文件，另用独立测试应用验证 PPTX 只读打开。未在真实 Windows 电脑、手机或第三方办公软件中验收。
+- 390 像素宽的连接器页面核对完整路径后才能允许。手机关闭预览会撤回待处理请求。项目内文件仍能直开，丢失的文件有单独提示，重新交付只生成草稿。320 dp、1.3 倍字号下复核长文件名、申请与等待界面。截图为测试内容，裁去系统栏后等比缩放。
+
+---
+
 # Codex Pocket 0.9.34 文件阅读和上传验收
 
 [Word、Excel 和 PowerPoint](design/review/0.9.34/office.png) · [PDF 和外部阅读器](design/review/0.9.34/pdf.png) · [管理员自定义上限和草稿保护](design/review/0.9.34/limits.png)
