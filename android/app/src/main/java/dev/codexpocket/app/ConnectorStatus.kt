@@ -22,6 +22,6 @@ internal data class ConnectorRelease private constructor(val version:String?, va
 internal enum class ChatSendAccess(val label:String) {
     DIRECT("本对话可发送"),
     VERIFY("发送时由电脑确认，可能排队"),
-    REFUSED("上次未发送，请先核对电脑上的原对话"),
+    REFUSED("上次未发送，草稿已保留"),
     READ_ONLY("本对话暂不可发送，可保留草稿")
 }

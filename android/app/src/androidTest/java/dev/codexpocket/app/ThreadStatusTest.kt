@@ -454,8 +454,10 @@ class ThreadStatusTest {
         Assert.assertTrue(model.error.orEmpty().contains("跨端同步"))
         compose.onNodeWithTag("chat-send-access").assertTextContains("上次未发送",substring=true)
         Assert.assertEquals(text,SecureStore(context,filename).load().getJSONObject("drafts").getString("5:local:idle"))
-        live.set(true);compose.runOnUiThread{model.refreshSelectedSnapshot(force=true)}
+        live.set(true)
+        compose.onNodeWithText("刷新对话").assertIsEnabled().performClick()
         until(10000){model.chatSyncIssue==null&&model.snapshot?.optBoolean("live")==true}
+        Assert.assertTrue(peer.commands.last{it.optString("action")=="thread.read"}.getJSONObject("args").optBoolean("recoverLive"))
         compose.onNodeWithText(" · 可继续").assertIsDisplayed()
         Assert.assertNull(model.error)
         Assert.assertEquals("对话已恢复，草稿未发送。请确认后点发送。",model.notice)

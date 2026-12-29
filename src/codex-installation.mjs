@@ -11,10 +11,18 @@ export function codexCandidates({ selected = '', env = process.env, executable =
   const windows = platform === 'win32';
   const roots = [];
   if (selected && p.isAbsolute(selected)) {
-    roots.push(selected, p.dirname(selected));
-    // Selections may point to Codex.exe, resources, codex-cli/bin, or the app.
-    let parent = p.dirname(selected);
-    for (let i=0; i<3; i++) { roots.push(parent); parent=p.dirname(parent); }
+    // Only ascend through a known application layout. Looking up three arbitrary
+    // parents can attach a missing selection to an unrelated sibling's CLI.
+    const chosen = p.normalize(selected);
+    roots.push(chosen);
+    if (windows) {
+      if (/^(?:Codex|ChatGPT)\.exe$/i.test(p.basename(chosen))) roots.push(p.dirname(chosen));
+      const app = chosen.match(/^(.+)\\resources(?:\\codex-cli(?:\\bin)?)?(?:\\codex\.exe)?\\?$/i)?.[1];
+      if (app) roots.push(app);
+    } else {
+      const bundle = chosen.match(/^(.+\.app)\/Contents(?:\/(?:MacOS\/(?:Codex|ChatGPT)|Resources(?:\/codex-cli(?:\/bin)?)?(?:\/codex)?))?\/?$/i)?.[1];
+      if (bundle) roots.push(bundle);
+    }
   }
   if(!selected) try { const supplied=JSON.parse(env.POCKET_CODEX_ROOTS || '[]'); if(Array.isArray(supplied)) roots.push(...supplied.filter(x=>typeof x==='string'&&p.isAbsolute(x))); } catch {}
   if (!selected && platform === 'darwin') roots.push('/Applications/Codex.app', '/Applications/ChatGPT.app', p.join(os.homedir(),'Applications/Codex.app'), p.join(os.homedir(),'Applications/ChatGPT.app'));
@@ -25,6 +33,7 @@ export function codexCandidates({ selected = '', env = process.env, executable =
   if(!selected) roots.push(p.resolve(p.dirname(executable),'..','..'));
   const names = windows ? ['codex.exe'] : ['codex'];
   const layouts = ['Contents/Resources/codex-cli/bin','Contents/Resources/codex-cli','resources/codex-cli/bin','app/resources/codex-cli/bin','resources/codex-cli','app/resources/codex-cli','resources','app/resources','codex-cli/bin','codex-cli'];
+  if (platform === 'darwin') layouts.push('Contents/Resources');
   const result = selected ? [] : [env.POCKET_CODEX_CLI];
   for (const root of [...new Set(roots)]) for(const layout of layouts) for(const name of names) result.push(p.join(root,layout,name));
   // Only an explicit file selection may be a standalone CLI. Installed GUI
@@ -80,6 +89,15 @@ export class CodexInstallation {
     const binary = this.candidates()[0];
     if (!binary) throw codexLaunchError({ code:'ENOENT' }, this.platform);
     return binary;
+  }
+  desktopBinary() {
+    // A live connection belongs to the binary that completed initialization.
+    // A fresh launch may rediscover alternatives, but a send must not do so.
+    if (!this.confirmedBinary) return this.binary();
+    if (this.selected() !== this.confirmedSelection || !this.exists(this.confirmedBinary)) {
+      throw new Error('已连接的 Codex 安装位置已变更，请重新连接。');
+    }
+    return this.confirmedBinary;
   }
   confirm(binary) { this.confirmedBinary = binary; this.confirmedSelection = this.selected(); this.startupIssue = null; }
   launchOptions() {

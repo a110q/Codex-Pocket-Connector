@@ -1536,7 +1536,9 @@ class UiRedesignTest {
         compose.onNodeWithText("没有找到相关对话").assertIsDisplayed();shot("08-empty-error")
     }
 
-    private inner class UiPeer {
+    internal class UiPeer {
+        private val instrumentation get()=InstrumentationRegistry.getInstrumentation()
+        private val context get()=instrumentation.targetContext
         val server=MockWebServer();val website=MockWebServer()
         val calls=CopyOnWriteArrayList<JSONObject>()
         private val sockets=CopyOnWriteArrayList<WebSocket>()
@@ -1557,6 +1559,10 @@ class UiRedesignTest {
         var approval=false
         var reference=false
         val settings=JSONObject().put("model","gpt-6.1-sol").put("reasoningEffort","high").put("permissionMode","auto")
+        val settingsByThread=ConcurrentHashMap<String,JSONObject>()
+        private fun settingsFor(id:String)=settingsByThread[id]?:settings
+        // Return a response body for a simulated failure, or null for the ordinary peer behavior.
+        @Volatile var responseOverride:((String,JSONObject)->JSONObject?)?=null
         val projects=JSONArray().put(JSONObject().put("projectId","p1").put("title","codex_android").put("path","/workspace/codex_android")).put(JSONObject().put("projectId","p2").put("title","个人网站").put("path","/workspace/website")).put(JSONObject().put("projectId","p3").put("title","数据分析").put("path","/workspace/analysis"))
         val threads=JSONArray()
         val pendingByThread=ConcurrentHashMap<String,JSONArray>()
@@ -1592,7 +1598,11 @@ class UiRedesignTest {
                     calls.add(payload)
                     if(ignoreMessages&&payload.optString("action")=="message.send")return
                     workers.execute{
-                        try{val result=handle(payload.getString("action"),payload.getJSONObject("args"));send(webSocket,JSONObject().put("type","response").put("channel",channel).put("id",payload.getString("id")).put("result",result))}
+                        try{
+                            val action=payload.getString("action");val args=payload.getJSONObject("args")
+                            val body=responseOverride?.invoke(action,args)?:JSONObject().put("result",handle(action,args))
+                            send(webSocket,body.put("type","response").put("channel",channel).put("id",payload.getString("id")))
+                        }
                         catch(e:Exception){send(webSocket,JSONObject().put("type","response").put("channel",channel).put("id",payload.getString("id")).put("error",e.message))}
                     }
                 }
@@ -1617,7 +1627,7 @@ class UiRedesignTest {
             artifacts.objects().first{it.optString("id")==id}.put("size",files[id]!!.size)
         }
         private fun snapshot(id:String):JSONObject{
-            val thread=JSONObject((threads.objects().firstOrNull{it.optString("id")==id}?:threads.getJSONObject(0)).toString()).put("id",id).put("settings",JSONObject(settings.toString())).put("cwd","/workspace/codex_android")
+            val thread=JSONObject((threads.objects().firstOrNull{it.optString("id")==id}?:threads.getJSONObject(0)).toString()).put("id",id).put("settings",JSONObject(settingsFor(id).toString())).put("cwd","/workspace/codex_android")
             if(active)thread.put("activeTurnId","qa-active-turn")
             return JSONObject().apply{if(directWriter)put("live",true).put("sendAccess","direct");if(sendModes&&active)put("live",true).put("sendModes",JSONArray(listOf("steer","queue")))}
                 .put("thread",thread).put("messages",if(id=="ui-side")JSONArray()else JSONArray(messages.toString())).put("artifacts",if(reference)JSONArray()else artifacts).put("historyComplete",true).put("history",JSONObject().put("total",messages.length()).put("hasEarlier",false)).put("requests",pendingByThread[id]?:if(approval)JSONArray().put(JSONObject().put("id","ui-approval").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command",if(reference)"./gradlew :app:testDebugUnitTest --tests \"*ReconnectAckTest\""else"npm test").put("reason","仅用于隔离界面验收").put("cwd","~/Projects/codex_android")))else JSONArray())
@@ -1628,7 +1638,11 @@ class UiRedesignTest {
             "models.list"->JSONObject().put("models",JSONArray().also{listOf("gpt-6.1-sol","gpt-6-sol","gpt-6-luna").forEach{id->it.put(JSONObject().put("id",id).put("reasoningEfforts",JSONArray(listOf("low","medium","high"))))}})
             "thread.read"->snapshot(args.getString("threadId"))
             "thread.create"->JSONObject().put("threadId","ui-created").put("hostId","local")
-            "thread.settings.update"->{listOf("model","reasoningEffort","permissionMode").forEach{if(args.has(it))settings.put(it,args.get(it))};JSONObject().put("verified",true)}
+            "thread.settings.update"->{
+                val target=settingsFor(args.getString("threadId"))
+                listOf("model","reasoningEffort","permissionMode").forEach{if(args.has(it))target.put(it,args.get(it))}
+                JSONObject().put("verified",true)
+            }
             "queue.manage"->{
                 val row=messages.getJSONObject(1)
                 require(args.getString("threadId")=="ui-0" && args.getString("version")==row.getString("queueVersion"))

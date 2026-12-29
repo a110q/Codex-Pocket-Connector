@@ -144,7 +144,12 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         const options = installation.launchOptions?.() ?? { binary: installation.binary() };
         if (canCheckSharing) {
           options.verifyDesktopSocket = async socket => (await desktopSharing.status(socket)) === 'connected';
-          options.privateDesktopRunning = async () => (await desktopSharing.status()) === 'running';
+          options.privateDesktopRunning = async ({ confirmedWriter = false } = {}) => {
+            // A connected desktop also has a verified PID in this installation.
+            // Its socket alone cannot establish ownership of a particular chat.
+            const state = await desktopSharing.status();
+            return state === 'running' || (state === 'connected' && confirmedWriter === true);
+          };
         } else if (platform === 'win32' && typeof desktopSharing.windowsDesktopRunning === 'function') {
           options.windowsDesktopRunning = () => desktopSharing.windowsDesktopRunning();
         }

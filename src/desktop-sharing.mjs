@@ -9,6 +9,31 @@ import { AppServerClient } from './app-server-client.mjs';
 const execute = promisify(execFile);
 export const localCodexHome = (env = process.env) => path.resolve(env.CODEX_HOME || path.join(env.HOME || homedir(), '.codex'));
 
+function windowsDrivePath(file) {
+  // The packaged CLI or the process API can return a native extended drive path.
+  // Do not turn a network share, device name or drive-relative path into a match.
+  const local = file.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
+  if (!/^[a-z]:[\\/]/i.test(local) || /[\x00-\x1f]/.test(local)) return '';
+  return path.win32.normalize(local).replace(/\\$/, '').toLowerCase();
+}
+
+function windowsGuiPaths(binary, selection) {
+  const cli = windowsDrivePath(binary);
+  const app = cli.match(/^([a-z]:\\.+)\\resources\\(?:codex-cli\\(?:bin\\)?)?codex\.exe$/)?.[1];
+  if (!app) return [];
+  const selected = windowsDrivePath(selection);
+  if (selection && !selected) return [];
+  const explicitGui = selected !== cli && /\\(?:codex|chatgpt)\.exe$/.test(selected);
+  const directory = explicitGui ? path.win32.dirname(selected) : selected;
+  const roots = [app];
+  // A selected outer executable may ship its CLI inside app\resources.
+  // Only allow the parent when it was explicitly selected as this installation.
+  if (directory && path.win32.join(directory, 'app') === app) roots.push(directory);
+  else if (directory && directory !== app && directory !== cli && !cli.startsWith(directory + '\\')) return [];
+  const names = roots.flatMap(root => ['codex.exe', 'chatgpt.exe'].map(name => path.win32.join(root, name)));
+  return explicitGui ? names.filter(name => name === selected) : names;
+}
+
 // Discover only the official daemon's fixed, current-user Unix endpoint.
 export function localControlSocket(home) {
   if (!process.getuid) return null;
@@ -49,9 +74,10 @@ export class DesktopSharing {
   async desktopPid(bundle) {
     const { stdout } = await this.run('/usr/bin/lsappinfo', ['find', `bundlepath=${bundle}`], { timeout: 3000 });
     if (!stdout.trim()) return null;
+    if (/[\r\n]/.test(stdout.trim())) throw new Error('无法确认唯一的 Codex 桌面进程。');
     const details = await this.run('/usr/bin/lsappinfo', ['info', '-only', 'pid', '-app', stdout.trim()], { timeout: 3000 });
-    const pid = Number(details.stdout.match(/\bpid\s*=\s*(\d+)/)?.[1]);
-    if (!pid) throw new Error('无法确认 Codex 桌面进程，请稍后重试。');
+    const pid = Number(details.stdout.trim().match(/^(?:pid|"pid")\s*=\s*(\d+)$/i)?.[1]);
+    if (!Number.isSafeInteger(pid) || pid < 1) throw new Error('无法确认 Codex 桌面进程，请稍后重试。');
     return pid;
   }
   async windowsDesktopRunning() {
@@ -59,20 +85,30 @@ export class DesktopSharing {
     try {
       // The CLI we started is also called codex.exe. Only count a GUI from
       // the same installation and Windows session, never the CLI itself.
-      const binary = path.win32.normalize(this.installation.binary());
-      const root = binary.match(/^([a-z]:\\.+)\\resources\\(?:codex-cli\\(?:bin\\)?)?codex\.exe$/i)?.[1];
-      if (!root) return false;
+      const binary = this.installation.desktopBinary?.() ?? this.installation.binary();
+      const executables = windowsGuiPaths(binary, this.installation.selected?.() ?? '');
+      if (!executables.length) return false;
       const script = `
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        $session = (Get-Process -Id $PID).SessionId
-        Get-Process -Name Codex,ChatGPT -ErrorAction SilentlyContinue |
-          Where-Object { $_.SessionId -eq $session } |
-          ForEach-Object { if ($_.Path) { [Console]::WriteLine($_.Path) } }
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $filter = "SessionId=$session AND (Name='Codex.exe' OR Name='ChatGPT.exe')"
+        Get-CimInstance -ClassName Win32_Process -Filter $filter -Property ProcessId,SessionId,ExecutablePath -ErrorAction Stop |
+          ForEach-Object {
+            $app = $_
+            $gui = Get-Process -Id $app.ProcessId -ErrorAction SilentlyContinue
+            if ($gui -and $gui.SessionId -eq $session -and $gui.MainWindowHandle -ne [IntPtr]::Zero -and $app.ExecutablePath) {
+              $owner = Invoke-CimMethod -InputObject $app -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+              if ($owner -and $owner.ReturnValue -eq 0 -and $owner.Sid -eq $userSid) {
+                [Console]::WriteLine($app.ExecutablePath)
+              }
+            }
+          }
         exit 0`;
       const { stdout } = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
         Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 2500, maxBuffer: 32768 });
-      const executables = ['Codex.exe', 'ChatGPT.exe'].map(name => path.win32.join(root, name).toLowerCase());
-      return stdout.split(/\r?\n/).some(file => executables.includes(file.toLowerCase()));
+      return stdout.split(/\r?\n/).some(file => executables.includes(windowsDrivePath(file)) &&
+        (!this.installation.exists || this.installation.exists(file)));
     } catch { return false; }
   }
   async attached(pid, socket, bundle) {
@@ -98,7 +134,7 @@ export class DesktopSharing {
   }
   target() {
     if (this.installation.platform !== 'darwin') throw new Error('跨端同步启动目前仅支持 macOS。');
-    const binary = this.installation.binary();
+    const binary = this.installation.desktopBinary?.() ?? this.installation.binary();
     const bundle = binary.match(/^(.+?\.app)\/Contents\/Resources\/(?:codex-cli\/)?(?:bin\/)?codex$/i)?.[1];
     if (!bundle) throw new Error('请选择 Codex 或 ChatGPT 桌面应用的安装位置，再开启跨端同步。');
     return { binary, bundle, home: localCodexHome(this.installation.env) };

@@ -6,7 +6,8 @@ import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import WebSocket from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
-import { startCompanion } from '../src/companion.mjs';
+import { CommandLedger, startCompanion } from '../src/companion.mjs';
+import { DesktopAdapter } from '../src/desktop-adapter.mjs';
 import { startConnector } from '../src/connector-server.mjs';
 import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
 import { CipherChannel, digest, secret } from '../src/protocol.mjs';
@@ -171,6 +172,13 @@ test('Mac pairing stays available while sharing is off; sending rechecks the cur
   assert.equal((await api('codex/open-shared', { expectedBinary: binary })).status, 200);
   assert.equal((await (await api('state')).json()).desktopSharing, 'connected');
   assert.equal(await running(), false);
+  assert.equal(await running({ confirmedWriter:true }), true);
+  for (const state of ['unconfirmed', 'closed']) {
+    const check = desktopSharing.status;
+    desktopSharing.status = async () => state;
+    assert.equal(await running({ confirmedWriter:true }), false);
+    desktopSharing.status = check;
+  }
   assert.equal(await verify('previous'), false); assert.equal(await verify('current'), true);
   shared = false;
   assert.equal(await verify('current'), false);
@@ -192,6 +200,91 @@ test('Windows connect supplies an on-demand desktop check without exposing Mac s
   assert.equal(options.privateDesktopRunning, undefined); assert.equal(options.verifyDesktopSocket, undefined);
   assert.equal(probes, 0); assert.equal(await options.windowsDesktopRunning(), false);
   running = true; assert.equal(await options.windowsDesktopRunning(), true);
+});
+
+test('settings receipts distinguish legacy validation failures from unknown write outcomes without replay', async t => {
+  const ledger = new CommandLedger(':memory:'); t.after(() => ledger.close());
+  const args = { threadId: 'test', model: 'example', reasoningEffort: 'high' };
+  const action = 'thread.settings.update';
+  for (const [error, state] of [['思考强度不可用', 'rejected'], ['Reasoning effort is not supported by this model', 'rejected'],
+    ['read timed out', 'uncertain'], ['provider: 思考强度不可用', 'uncertain']]) {
+    const command = { id: randomUUID(), action, args };
+    await assert.rejects(ledger.run(command, () => { throw Error(error); }), { uncertain:true });
+    const receipt = await ledger.inspect(command);
+    assert.equal(receipt.state, state);
+    if (state === 'rejected') assert.match(receipt.error, /思考强度/);
+    await assert.rejects(ledger.run(command, () => assert.fail('no replay')), { uncertain: state === 'uncertain' });
+  }
+  const running = { id:randomUUID(), action, args };
+  const lost = { id:randomUUID(), action, args };
+  await assert.rejects(ledger.run(lost, () => { throw Error('timeout'); }));
+  const expected = {verified:true, threadId:args.threadId, hostId:'local', settings:{model:args.model, reasoningEffort:args.reasoningEffort}};
+  for (const change of [{verified:false}, {threadId:'other'}, {hostId:'other'}, {settings:{model:args.model, reasoningEffort:'low'}}]) {
+    assert.equal((await ledger.inspect(lost, () => ({...expected, ...change}))).state, 'uncertain');
+  }
+  assert.equal((await ledger.inspect(lost, () => expected)).state, 'done');
+  let release;
+  const pending = ledger.run(running, () => new Promise(resolve => { release = resolve; }));
+  await until(() => release);
+  assert.equal((await ledger.inspect(running, () => assert.fail('still pending'))).state, 'running');
+  release({verified:true}); await pending;
+});
+
+test('settings over an encrypted connection are rejected before submission or confirmed by a fresh owner read only', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const {config, paths} = await f.enroll('settings-receipts');
+  const {adapter} = await f.companion(config, paths);
+  const desktop = new DesktopAdapter({ catalog:false }); desktop.ready = true;
+  t.after(() => desktop.close());
+  desktop.modelCatalog = () => [{ id:'example', reasoningEfforts:['low','high'] }];
+  desktop.owner = async (id, host) => id === 'test' && host === 'remote' ? 'owner' : null;
+  let reads = 0, writes = 0, effort = 'low', failure = false;
+  desktop.request = async (method, params, { hostId, targetClientId }) => {
+    assert.equal(hostId, 'remote'); assert.equal(targetClientId, 'owner'); assert.equal(params.conversationId, 'test');
+    if (method === 'thread-follower-read-model-settings') {
+      reads++;
+      if (failure) throw Object.assign(Error('read timed out: private path'), {uncertain:true});
+      return {result:{settings:{model:'example', reasoningEffort:effort, private:'do not return'}}};
+    }
+    assert.equal(method, 'thread-follower-update-thread-settings');
+    writes++; throw Error('write timed out: private path');
+  };
+  adapter.call = desktop.call.bind(desktop);
+  adapter.confirmSettings = desktop.confirmSettings.bind(desktop);
+  const p = await phone(f, config);
+  await until(() => p.messages.some(m => m.type === 'hello' && m.desktopReady));
+  const invoke = async command => {
+    const start = p.messages.length;
+    p.send({type:'request', sentAt:Date.now(), ...command});
+    const response = () => p.messages.slice(start).find(m => m.id === command.id);
+    await until(response); return response();
+  };
+  const status = async command => (await invoke({id:randomUUID(), action:'command.status', args:command})).result;
+  const args = { threadId:'test', hostId:'remote', model:'example', reasoningEffort:'high' };
+  const action = 'thread.settings.update';
+  const invalid = { id:randomUUID(), action, args:{ ...args, reasoningEffort:'unsupported' } };
+  const refusal = await invoke(invalid);
+  assert.equal(refusal.uncertain, false); assert.match(refusal.error, /思考强度/);
+  assert.deepEqual(await status(invalid), {state:'rejected', error:refusal.error});
+  failure = true;
+  const before = { id:randomUUID(), action, args };
+  assert.equal((await invoke(before)).uncertain, false);
+  const rejected = await status(before);
+  assert.equal(rejected.state, 'rejected'); assert.doesNotMatch(rejected.error, /private/);
+  assert.equal(writes, 0);
+  failure = false;
+  const command = {id:randomUUID(), action, args};
+  const lost = await invoke(command);
+  assert.equal(lost.uncertain, true); assert.doesNotMatch(lost.error, /private/);
+  assert.equal((await status(command)).state, 'uncertain');
+  failure = true;
+  assert.equal((await status(command)).state, 'uncertain');
+  failure = false; effort = 'high';
+  const receipt = await status(command);
+  assert.deepEqual(receipt, {state:'done', result:{verified:true, threadId:'test', hostId:'remote', settings:{model:'example', reasoningEffort:'high'}}});
+  const readCount = reads;
+  assert.deepEqual((await invoke(command)).result, receipt.result);
+  assert.equal(reads, readCount); assert.equal(writes, 1);
 });
 
 test('an online phone receives the safe pre-send reason on refusal, replay and receipt lookup', async t => {

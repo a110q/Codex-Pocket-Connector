@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { digest } from './protocol.mjs';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeQueuedMessages, orderedTurns, normalizeProjectMembership, normalizeLocalProjectHost, checkContinuation } from './desktop-adapter.mjs';
+import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeThreadSettings, normalizeQueuedMessages, orderedTurns, normalizeProjectMembership, normalizeLocalProjectHost, checkContinuation, confirmedModelSettings, settingsNotSubmitted } from './desktop-adapter.mjs';
 import { AppServerClient, protocolMismatch } from './app-server-client.mjs';
 import { localCodexHome, localControlSocket } from './desktop-sharing.mjs';
 import { DesktopOwnerBridge } from './desktop-owner-bridge.mjs';
@@ -985,24 +985,37 @@ export class StandaloneAdapter extends DesktopAdapter {
     const server = this.server, session = this.queueUnsupportedServers;
     const available = () => this.ready && server === this.server && session === this.queueUnsupportedServers &&
       !this.ownedThreads.has(threadId) && !this.sharedThreads.has(threadId);
+    // A stale in-progress turn alone cannot identify a shared writer. Recheck
+    // thread identity and permissions after the potentially slow process probe.
+    const activeWriter = conflict.desktopOwned === true && original.status?.type === 'active';
+    const confirmedWriter = writerConflictId(conflict) === threadId || activeWriter;
     let verified = false;
-    try { verified = await this.desktopQueueProbe(); } catch { /* An inaccessible process is not evidence of a running desktop. */ }
-    if (verified !== true) throw this.ownerUnavailable(threadId, 'desktop-not-verified');
+    try { verified = await this.desktopQueueProbe({ confirmedWriter }); } catch { /* No evidence of a running desktop. */ }
     if (!available()) throw this.ownerUnavailable(threadId, 'thread-changed');
     let thread;
     try {
       ({ thread } = await server.request('thread/read', { threadId, includeTurns: false }));
     } catch { throw this.ownerUnavailable(threadId, 'queue-unavailable'); }
     if (!available() || thread?.id !== threadId || thread.path !== original.path || thread.cwd !== original.cwd ||
-        [thread, original].some(t => t.canAcceptDirectInput === false || t.ephemeral || t.archived)) throw this.ownerUnavailable(threadId, 'thread-changed');
+        [thread, original].some(t => (t.hostId ?? 'local') !== 'local' || t.canAcceptDirectInput === false || t.ephemeral || t.archived)) throw this.ownerUnavailable(threadId, 'thread-changed');
     if ((args.model && args.model !== thread.model) || (args.thinking && args.thinking !== thread.reasoningEffort)) {
       throw notSubmitted(new Error('排队消息沿用电脑的模型和推理设置。请先在电脑上确认设置，再发送。'));
     }
     const queue = await this.readServerQueuedMessages(threadId, 'local');
     if (!available()) throw this.ownerUnavailable(threadId, 'thread-changed');
     if (!queue) throw this.ownerUnavailable(threadId, this.serverQueueUnsupported ? 'queue-unsupported' : 'queue-unavailable');
-    const existing = queue.find(m => m.id && m.clientUserMessageId === clientUserMessageId);
-    if (existing) return { threadId, queued: true, queuedSubmissionId: existing.id };
+    // A read-only receipt for this exact submission survives a desktop exit.
+    // Never enqueue a second copy to recover a missing acknowledgement.
+    const matches = queue.filter(m => m?.clientUserMessageId === clientUserMessageId);
+    if (matches.length) {
+      const [existing] = matches;
+      if (matches.length !== 1 || !existing.id || (existing.threadId != null && existing.threadId !== threadId)) {
+        throw Object.assign(new Error('无法核对原消息的排队结果，请勿重复发送。'), { uncertain: true });
+      }
+      return { threadId, queued: true, queuedSubmissionId: existing.id };
+    }
+    if (activeWriter && thread.status?.type !== 'active') throw this.ownerUnavailable(threadId, 'thread-changed');
+    if (verified !== true) throw this.ownerUnavailable(threadId, 'desktop-not-verified');
     return this.addToQueue(server, threadId, input, clientUserMessageId);
   }
   async addToQueue(server, threadId, input, clientUserMessageId, explicit = false) {
@@ -1206,29 +1219,55 @@ export class StandaloneAdapter extends DesktopAdapter {
     try { await this.releaseThread(args.threadId); } catch { /* Retain ownership if release was not confirmed. */ }
     return result;
   }
-  async updateSettingsLocked(args, knownOwner) {
+  async confirmSettings(args) {
+    if (!this.ready || (args.hostId !== undefined && args.hostId !== 'local') || Object.hasOwn(args, 'permissionMode')) return null;
+    const threadId = string(args.threadId, '对话 ID', 200);
+    if (!this.sharedThreads.has(threadId) && !this.ownedThreads.has(threadId)) return super.confirmSettings(args);
+    // A receipt lookup must never resume a thread, acquire a writer, or merge
+    // cached next-turn settings into a fresh but unrelated history record.
+    const server = this.serverFor(threadId);
+    if (!this.controlsQueue(threadId, server)) return null;
+    const response = await server.request('thread/read', { threadId, includeTurns: false });
+    const thread = response.thread;
+    if (!this.controlsQueue(threadId, server) || thread?.id !== threadId || response.live === false ||
+        thread.live === false || thread.archived || thread.source === 'desktop-history-summary' ||
+        (thread.hostId ?? 'local') !== 'local' || !['idle','active'].includes(thread.status?.type)) return null;
+    return confirmedModelSettings(args, thread, this.models);
+  }
+  async prepareLocalSettings(args, knownOwner) {
+    if (!this.ready || (args.hostId !== undefined && args.hostId !== 'local')) throw new Error('电脑标识无效');
+    const threadId = string(args.threadId, '对话 ID', 200);
     if (Object.keys(args).some(key => !['threadId','hostId','model','reasoningEffort','permissionMode'].includes(key))) throw new Error('不支持的设置字段');
-    if (!this.ownedThreads.has(args.threadId) && !await this.attachSharedThread(args.threadId)) {
-      const owner = knownOwner ?? await this.desktopOwner(args.threadId, args.hostId);
-      if (owner) return super.updateSettings(args, { owner });
+    if (!this.ownedThreads.has(threadId) && !await this.attachSharedThread(threadId)) {
+      const owner = knownOwner ?? await this.desktopOwner(threadId, args.hostId);
+      if (owner) return { owner };
     }
-    await this.resume(string(args.threadId, '对话 ID', 200));
+    await this.resume(threadId);
     const settings = {};
-    if (args.model) { if (!this.models.some(m => m.id === args.model)) throw new Error('模型不可用'); settings.model = args.model; }
+    if (Object.hasOwn(args, 'model')) { if (!this.models.some(m => m.id === args.model)) throw new Error('模型不可用'); settings.model = args.model; }
     if (Object.hasOwn(args, 'reasoningEffort')) {
       const model = this.models.find(m => m.id === (args.model ?? this.states.get(args.threadId)?.latestThreadSettings?.model));
       if (args.reasoningEffort !== null && !model?.reasoningEfforts.includes(args.reasoningEffort)) throw new Error('思考强度不可用');
       settings.effort = args.reasoningEffort;
     }
-    if (args.permissionMode) { if (!Object.hasOwn(modes, args.permissionMode)) throw new Error('权限模式无效'); Object.assign(settings, modes[args.permissionMode]); }
+    if (Object.hasOwn(args, 'permissionMode')) { if (typeof args.permissionMode !== 'string' || !Object.hasOwn(modes, args.permissionMode)) throw new Error('权限模式无效'); Object.assign(settings, modes[args.permissionMode]); }
     if (!Object.keys(settings).length) throw new Error('没有要修改的设置');
-    const server = this.serverFor(args.threadId);
-    if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，设置尚未发送。'));
+    return { server: this.serverFor(threadId), settings };
+  }
+  async updateSettingsLocked(args, knownOwner) {
+    const { owner, server, settings } = await this.prepareLocalSettings(args, knownOwner)
+      .catch(error => { throw settingsNotSubmitted(error); });
+    if (owner) return super.updateSettings(args, { owner });
+    if (!this.controlsQueue(args.threadId, server)) throw notSubmitted(new Error('Codex 连接已关闭，设置尚未发送。'));
     await server.request('thread/settings/update', { threadId: args.threadId, ...settings });
     // Resume reads the server's persisted next-turn settings, without overrides.
-    this.rememberSettings(await server.request('thread/resume', { threadId: args.threadId, excludeTurns: true }));
-    const current = normalizeSnapshot(await this.storedState(args.threadId, server)).thread.settings;
-    const verified = (!args.model || current.model === args.model) && (!Object.hasOwn(args, 'reasoningEffort') || current.reasoningEffort === args.reasoningEffort) && (!args.permissionMode || current.permissionMode === args.permissionMode);
+    const response = await server.request('thread/resume', { threadId: args.threadId, excludeTurns: true })
+      .catch(() => { throw Object.assign(new Error('电脑已接收设置，暂时无法重新读取。请刷新对话核对。'), { uncertain: true }); });
+    if (!this.controlsQueue(args.threadId, server) || response.thread?.id !== args.threadId || (response.thread.hostId ?? 'local') !== 'local') throw protocolMismatch();
+    this.rememberSettings(response);
+    const current = normalizeThreadSettings({ latestThreadSettings: this.states.get(args.threadId).latestThreadSettings });
+    const verified = (!args.model || current.model === args.model) && (!Object.hasOwn(args, 'reasoningEffort') ||
+      (response.reasoningEffort !== undefined && current.reasoningEffort === args.reasoningEffort)) && (!args.permissionMode || current.permissionMode === args.permissionMode);
     return { threadId: args.threadId, hostId: 'local', applied: true, verified, settings: current, appliesTo: 'subsequent-turns' };
   }
   onServerEvent({ method, params }) {
@@ -1554,6 +1593,9 @@ export class StandaloneAdapter extends DesktopAdapter {
     return this.sendMessage({...args,text:`请进行代码审查。${instruction}\n只报告可操作的问题，注明严重程度、文件与行号，解释影响并给出修复建议。不要直接修改文件。`,fileReferences:[],files:[],imagePaths:[]});
   }
   async call(action, args = {}) {
+    if (action === 'thread.settings.update' && (!this.ready || (args.hostId !== undefined && args.hostId !== 'local'))) {
+      throw notSubmitted(new Error(!this.ready ? 'Codex 尚未连接，设置尚未发送。' : '独立连接只支持本机 Codex。'));
+    }
     if (!this.ready) throw new Error('Codex 尚未连接');
     if (args.hostId && args.hostId !== 'local') throw new Error('独立连接只支持本机 Codex。');
     if (['extensions.list','skill.read','skill.set','skill.save','skill.delete','plugin.list','plugin.install','plugin.uninstall','plugin.set','account.usage','mcp.list','mcp.login'].includes(action)) return this.extensions.call(action,args);

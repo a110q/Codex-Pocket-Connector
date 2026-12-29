@@ -7,7 +7,7 @@ import { randomUUID, X509Certificate } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
-import { DesktopAdapter } from './desktop-adapter.mjs';
+import { DesktopAdapter, settingsRejection } from './desktop-adapter.mjs';
 import { PreviewTunnel } from './preview-tunnel.mjs';
 import { ImageUploads } from './image-uploads.mjs';
 import { FileUploads } from './file-uploads.mjs';
@@ -51,18 +51,38 @@ function ownerRefusal(error) {
   return result;
 }
 
+const settingsAction = 'thread.settings.update';
+const settingsUnknown = '尚未确认电脑是否已保存设置，请刷新对话核对。系统不会重复提交。';
+
+async function settingsReceipt(args, reconcile) {
+  if (Object.keys(args).some(key => !['threadId','hostId','model','reasoningEffort'].includes(key)) ||
+      (!Object.hasOwn(args, 'model') && !Object.hasOwn(args, 'reasoningEffort'))) return null;
+  try {
+    const receipt = await reconcile();
+    if (receipt?.verified !== true || receipt.threadId !== args.threadId || receipt.hostId !== (args.hostId ?? 'local') ||
+        !receipt.settings?.model || (Object.hasOwn(args, 'model') && receipt.settings.model !== args.model) ||
+        (Object.hasOwn(args, 'reasoningEffort') && receipt.settings.reasoningEffort !== args.reasoningEffort)) return null;
+    return receipt;
+  } catch { return null; } // A failed read says nothing about the previous write.
+}
+
 export class CommandLedger {
   constructor(path) {
     this.db = new DatabaseSync(path); this.pending = new Map();
     this.db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY, action TEXT, args_hash TEXT, state TEXT, response TEXT, created_at INTEGER);`);
   }
-  resolveRefusedWriter(row) {
+  resolveLegacyRefusal(row) {
     // Older connectors recorded this explicit pre-send refusal as ambiguous.
     // A phone checking the receipt must not have to replay the original command.
-    if (row.state !== 'uncertain' || row.action !== 'message.send' ||
-        !/^thread [\w-]+ already has an active writer[.!]?$/i.test(JSON.parse(row.response ?? '{}').error ?? '')) return;
+    if (row.state !== 'uncertain' || !['message.send', settingsAction].includes(row.action)) return;
+    const { error } = JSON.parse(row.response ?? '{}');
+    let message;
+    if (row.action === 'message.send' && /^thread [\w-]+ already has an active writer[.!]?$/i.test(error ?? '')) {
+      message = '上次消息因电脑会话占用而未发送，已解除等待确认，请重新发送。';
+    } else if (row.action === settingsAction) message = settingsRejection(error);
+    if (!message) return;
     row.state = 'rejected';
-    row.response = JSON.stringify({ error: '上次消息因电脑会话占用而未发送，已解除等待确认，请重新发送。' });
+    row.response = JSON.stringify({ error: message });
     this.db.prepare('UPDATE commands SET state=?,response=? WHERE id=?').run(row.state, row.response, row.id);
   }
   async run(command, execute, reconcile) {
@@ -73,12 +93,12 @@ export class CommandLedger {
       if (previous.action !== command.action || previous.args_hash !== fingerprint) throw new Error('请求 ID 已被用于不同操作');
       if (this.pending.has(command.id)) return this.pending.get(command.id);
       if (previous.state === 'done') return JSON.parse(previous.response);
-      this.resolveRefusedWriter(previous);
+      this.resolveLegacyRefusal(previous);
       if (previous.state === 'rejected') {
         const { error, errorCode, sendReason, desktopPlatform } = JSON.parse(previous.response);
         throw Object.assign(new Error(error), { code: errorCode, sendReason, desktopPlatform, notSubmitted: true, uncertain: false });
       }
-      if (reconcile) {
+      if (reconcile && command.action !== settingsAction) {
         const receipt = await reconcile();
         if (receipt) {
           this.db.prepare('UPDATE commands SET state=?,response=? WHERE id=?').run('done', JSON.stringify(receipt), command.id);
@@ -113,13 +133,16 @@ export class CommandLedger {
     const previous = this.db.prepare('SELECT * FROM commands WHERE id=?').get(command.id);
     if (!previous) return { state: 'not_found' };
     if (previous.action !== command.action || previous.args_hash !== digest(JSON.stringify(command.args))) throw new Error('请求 ID 已被用于不同操作');
-    this.resolveRefusedWriter(previous);
+    this.resolveLegacyRefusal(previous);
     const result = row => row.state === 'done' ? { state: 'done', result: JSON.parse(row.response) }
       : row.state === 'rejected' ? { state: 'rejected', ...JSON.parse(row.response) }
       : { state: this.pending.has(command.id) ? 'running' : 'uncertain' };
     if (previous.state === 'done' || previous.state === 'rejected') return result(previous);
+    // An in-flight settings change may still be refused. The old value alone
+    // cannot settle it, even if it already matches the requested value.
+    if (command.action === settingsAction && this.pending.has(command.id)) return result(previous);
     if (reconcile) {
-      const receipt = await reconcile();
+      const receipt = command.action === settingsAction ? await settingsReceipt(command.args, reconcile) : await reconcile();
       const current = this.db.prepare('SELECT * FROM commands WHERE id=?').get(command.id);
       if (current.state === 'done' || current.state === 'rejected') return result(current);
       if (receipt) {
@@ -440,13 +463,16 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           validateCommand(payload);
           if (payload.action === 'command.status') {
             const command = payload.args;
-            const result = await ledger.inspect(command, isMessage(command.action) && adapter.confirmMessage ? () => adapter.confirmMessage({ ...command.args, clientUserMessageId: command.id }) : undefined);
+            const reconcile = command.action === settingsAction && adapter.ready && adapter.confirmSettings
+              ? () => adapter.confirmSettings(command.args)
+              : isMessage(command.action) && adapter.confirmMessage ? () => adapter.confirmMessage({ ...command.args, clientUserMessageId: command.id }) : undefined;
+            const result = await ledger.inspect(command, reconcile);
             if (link.isCurrent(socket) && channel === requestChannel) send({ type: 'response', id: payload.id, result });
             return;
           }
           if (!adapter.ready) {
             void connectDesktop();
-            throw Object.assign(new Error('电脑上的 Codex 正在自动连接，消息尚未发送，请稍后重试'), { notSubmitted: true });
+            throw Object.assign(new Error(payload.action === settingsAction ? '电脑上的 Codex 正在自动连接，设置尚未提交。请稍后重试。' : '电脑上的 Codex 正在自动连接，消息尚未发送，请稍后重试'), { notSubmitted: true });
           }
           const result = await ledger.run(payload, async () => {
             if (payload.action==='automations.list'||payload.action.startsWith('automation.')) return scheduler.call(payload.action,payload.args);
@@ -483,6 +509,19 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
             if (isMessage(payload.action) || payload.action === 'thread.create') {
               try { args = { ...args, files: fileUploads.resolve(args.fileUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), imagePaths: uploads.resolve(args.imageUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), clientUserMessageId: payload.id }; }
               catch (error) { throw Object.assign(error, { notSubmitted: true }); }
+            }
+            if (payload.action === settingsAction) {
+              let result;
+              try { result = await adapter.call(payload.action, args); }
+              catch (error) {
+                if (error.notSubmitted && !error.uncertain) {
+                  throw Object.assign(new Error(settingsRejection(error.message) ?? '电脑尚未收到这次设置。请检查连接，刷新对话后重试。'), { notSubmitted: true });
+                }
+                throw Object.assign(new Error(settingsUnknown), { uncertain: true });
+              }
+              if (result?.applied === false) throw Object.assign(new Error('电脑上的设置已变化，本次修改未生效。请刷新对话后重新选择。'), { notSubmitted: true });
+              if (result?.verified !== true) throw Object.assign(new Error(settingsUnknown), { uncertain: true });
+              return result;
             }
             const result = await adapter.call(payload.action, args);
             if(payload.action==='thread.read') {

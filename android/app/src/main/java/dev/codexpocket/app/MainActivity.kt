@@ -407,7 +407,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val taskTurnId=runtimeThread.optString("lastTurnId").takeIf{it.isNotBlank()&&it!="null"}?:messages.lastOrNull{it.optString("type")!="queuedUserMessage"}?.optString("turnId")
     val taskError=messages.lastOrNull{it.optString("type")=="turnError"&&it.optString("turnId")==taskTurnId}
     val chatScope=rememberCoroutineScope()
-    var showResults by remember{mutableStateOf(false)};var showSettings by remember{mutableStateOf(false)};var settingsSection by remember{mutableStateOf("model")}
+    var showResults by remember{mutableStateOf(false)};var showSettings by remember(model.profile?.optString("hostId"),threadIdentity(thread)){mutableStateOf(false)};var settingsSection by remember{mutableStateOf("model")}
     var tools by remember{mutableStateOf<String?>(null)};var rename by remember{mutableStateOf(false)}
     var addressFocused by remember { mutableStateOf(false) }
     var composerFocused by remember { mutableStateOf(false) }
@@ -824,10 +824,14 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             if(model.referencesFor().isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState())){model.referencesFor().forEach{path->InputChip(true,{model.removeReference(path)},label={Text("@$path ×",fontSize=12.sp)})}}
             model.imageStatus?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)}
             Column(Modifier.padding(horizontal=14.dp).padding(top=2.dp,bottom=if(keyboardOpen)4.dp else 18.dp)){
-                if(!keyboardOpen)ComposerSettings(settings,model.connected&&!model.loadingThread&&!model.busy){section->focus.clearFocus();settingsSection=section;showSettings=true}
+                if(!keyboardOpen)ComposerSettings(settings,model.canEditSettings){section->focus.clearFocus();settingsSection=section;showSettings=true}
+                if(model.currentSettings?.active == true && !showSettings)
+                    Text("正在核对本对话的设置，完成后可发送",Modifier.padding(start=10.dp,bottom=4.dp),
+                        fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(model.connected && model.pendingOperation==null && !model.busy && !model.loadingThread){
                     when{
-                        readOnly->Row(Modifier.fillMaxWidth().padding(start=10.dp),verticalAlignment=Alignment.CenterVertically){
+                        readOnly || (sendAccess == ChatSendAccess.REFUSED && modes.isEmpty() && !expiredChoice && !queueBlocked) ->
+                        Row(Modifier.fillMaxWidth().padding(start=10.dp),verticalAlignment=Alignment.CenterVertically){
                             Text(sendAccess.label,Modifier.weight(1f).testTag("chat-send-access"),fontSize=13.sp)
                             TextButton(onClick={model.refreshSelectedSnapshot(force=true)},enabled=!model.loadingHistory,modifier=Modifier.heightIn(min=48.dp)){Text("刷新对话")}
                         }
@@ -866,7 +870,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         val stop=active && empty && snapshot?.optBoolean("live",true)==true && model.chatSyncIssue==null && !hasLater
                         val resume=showStopped && empty && !hasLater && !thread.optBoolean("archived") && thread.optString("managementStatus")!="pending"
                         val ready=model.connected&&!model.busy&&!model.checkingContinuation&&model.pendingOperation==null
-                        val enabled=ready && ((hasContent && !readOnly && !expiredChoice && !queueBlocked) || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
+                        val enabled=ready && ((hasContent && model.currentSettings?.active!=true && !readOnly && !expiredChoice && !queueBlocked) || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
                         val kind=when{stop->"停止";resume->"继续";else->"发送"}
                         val actionLabel=when{!resume->kind;continueOnComputer->"请在电脑上继续";queueUnavailable->"正在核对排队消息";else->"继续任务"}
                         val sendTouch=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
@@ -888,7 +892,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     if(rename)RenameThreadDialog(model,thread){rename=false}
     if(deleting)DeleteThreadDialog(model,thread,deleteBlock){deleting=false}
     tools?.let{initial->ToolboxScreen(model,initial){tools=null}}
-    if(showSettings)ThreadSettingsSheet(model,settingsSection){showSettings=false}
+    if(showSettings)key(model.profile?.optString("hostId"),threadIdentity(thread)){ThreadSettingsSheet(model,settingsSection){showSettings=false}}
     if(showResults)ResultsDialog(model){showResults=false}
     if(model.chatSearch.open)ConversationSearchScreen(model)
     if(model.detailMessage!=null)MessageDetails(model)

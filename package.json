@@ -20,6 +20,6 @@
     "qrcode": "1.5.4",
     "ws": "8.23.2"
   },
-  "pocketVersion": "0.9.36",
-  "pocketBuild": 96
+  "pocketVersion": "0.9.36.1",
+  "pocketBuild": 97
 }

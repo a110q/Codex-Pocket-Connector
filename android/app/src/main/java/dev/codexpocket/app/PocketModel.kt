@@ -127,7 +127,14 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     var collapsedProjects by mutableStateOf(setOf<String>())
     var busy by mutableStateOf(false); private set
     var pairing by mutableStateOf(profile != null && profile?.optBoolean("approved") != true); private set
-    var pendingOperation by mutableStateOf(saved.optJSONObject("pending")); private set
+    var pendingOperation by mutableStateOf(ThreadSettingsState.pendingOther(saved)); private set
+    private var settingsByThread by mutableStateOf(ThreadSettingsState.restore(saved))
+    private val settingsChecks = mutableMapOf<String, Job>()
+    internal val currentSettings get() = selected?.let { settingsByThread[threadIdentity(it)] }
+    internal val canEditSettings get() = connected && !loadingThread && !checkingContinuation &&
+        (!busy || pendingOperation?.isChatSend() == true) && selected?.let(::threadIdentity) != null &&
+        snapshot?.optJSONObject("thread")?.let(::threadIdentity) == selected?.let(::threadIdentity)
+    internal val canChangePermissions get() = canEditSettings && !busy && pendingOperation == null
     var pendingStatus by mutableStateOf(""); private set
     private var computerGeneration=0
     private var supportsReceipts=false
@@ -357,11 +364,12 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             saved.put("timelineFormat", 3).put("profile", profile ?: JSONObject.NULL).put("threads", JSONArray(threads)).put("snapshot", snapshot ?: JSONObject.NULL)
                 .put("completedChats",JSONArray(completedChats.toList()))
                 .put("steerOnly",JSONArray(steerOnly.toList()))
+                .put("settingsReceipts", ThreadSettingsState.persisted(settingsByThread.values))
                 .put("pending", pendingOperation ?: JSONObject.NULL).put("drafts", JSONObject(drafts.entries)).put("projects", JSONArray(projects)).put("appearance", appearance)
             saved.remove("draft")
             profile?.let{p->
                 computers=computers.filter{it.optString("hostId")!=p.optString("hostId")}+JSONObject(p.toString())
-                val cache=JSONObject();listOf("threads","projects","snapshot","pending","drafts","outgoingImages","outgoingFiles","referenceDrafts","completedChats","steerOnly").forEach{cache.put(it,saved.opt(it))};computerStates.put(p.getString("hostId"),cache)
+                val cache=JSONObject();listOf("threads","projects","snapshot","pending","settingsReceipts","drafts","outgoingImages","outgoingFiles","referenceDrafts","completedChats","steerOnly").forEach{cache.put(it,saved.opt(it))};computerStates.put(p.getString("hostId"),cache)
             }
             saved.put("computers",JSONArray(computers)).put("computerStates",computerStates)
             saved.put("pendingScan",pendingScannedPair?:JSONObject.NULL)
@@ -425,6 +433,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         closePreview();clearFileLinkCapabilities();resetHistoryRequest()
         chatSearch.cancel()
         connectionState=null;connectorRelease=null
+        pauseSettingsChecks()
         foreground = false; resetChatSync(); reconnect?.let(handler::removeCallbacks); reconnect = null
         cacheWrite?.let(handler::removeCallbacks);cacheWrite=null
         receiptPolling?.cancel();receiptPolling=null
@@ -434,6 +443,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     private fun connect() {
         val p = profile ?: return
+        pauseSettingsChecks()
         connectorRelease=null;snapshotFresh=false
         connectionState=ConnectionState.CONNECTING;status=ConnectionState.CONNECTING.label;connected=false
         clearFileLinkCapabilities();interruptFileLink()
@@ -447,6 +457,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             if(!connected){
                 clearFileLinkCapabilities();interruptFileLink()
                 connectorRelease=null
+                pauseSettingsChecks()
                 snapshotFresh=false;receiptPolling?.cancel();receiptPolling=null
                 if(pendingOperation!=null){busy=false;pendingStatus="连接恢复后会继续确认操作结果。"}
             }
@@ -474,7 +485,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                         supportsReceipts=capabilities?.optBoolean("command.status")==true
                     }
                     previewRevision++; error = event.optString("error").takeIf { it.isNotBlank() }
-                    if(connected){refresh(); selected?.let { openThread(it) };watchPendingReceipt(0)}
+                    if(connected){refresh(); selected?.let { openThread(it) };watchPendingReceipt(0);resumeSettingsChecks()}
                 }
                 "event" -> {
                     val change = event.optJSONObject("event") ?: return@post
@@ -508,7 +519,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         computerGeneration++;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingStatus="";pendingCompletion=null
         profile=next?.let{JSONObject(it.toString())};account?.let{profile?.put("accountToken",it.token)}
         val cache=next?.let{computerStates.optJSONObject(it.optString("hostId"))}?:JSONObject()
-        threads=cache.optJSONArray("threads").objects().map(::normalizeLocalThreadHost);projects=localProjects(cache.optJSONArray("projects").objects());snapshot=cache.optJSONObject("snapshot");pendingOperation=cache.optJSONObject("pending")
+        threads=cache.optJSONArray("threads").objects().map(::normalizeLocalThreadHost);projects=localProjects(cache.optJSONArray("projects").objects());snapshot=cache.optJSONObject("snapshot");pendingOperation=ThreadSettingsState.pendingOther(cache)
+        settingsByThread=ThreadSettingsState.restore(cache)
         completedChats=cache.optJSONArray("completedChats")?.let{a->(0 until a.length()).map{a.getString(it)}.toSet()}.orEmpty()
         steerOnly=queuePreferences(cache)
         referenceDrafts=cache.optJSONObject("referenceDrafts")?.let{obj->obj.keys().asSequence().associateWith{key->obj.optJSONArray(key)?.let{a->(0 until a.length()).map{a.getString(it)}}.orEmpty()}}.orEmpty()
@@ -578,6 +590,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             closePreview(); closeMessage(); threadBackStack.clear(); threads = emptyList(); projects = emptyList(); models = emptyList(); snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); drafts = DraftBook(); outgoing=emptyMap()
             computerGeneration++;resetChatSearch();supportsConversationSearch=false;clearFileLinkCapabilities();supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;receiptPolling?.cancel();receiptPolling=null
             connectorRelease=null;snapshotFresh=false
+            pauseSettingsChecks();settingsByThread=emptyMap()
             profile = next;messageImages=MessageImageLoader(context,next.getString("hostId")); pairing = true; error = null; persist()
             sendReceipt=null;progressByThread=emptyMap();listVerified=false;ownerRefusal=null
             TaskMonitorService.releaseUi(context,this)
@@ -833,7 +846,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private fun readSelectedChat(thread:JSONObject,tailOnly:Boolean,continueId:String?=null){
         val token=Any();val computer=computerGeneration;val identity=threadIdentity(thread);val version=summaryVersion
         val liveBefore=liveChatUpdates
-        val recovering=chatSyncIssue!=null||snapshot?.optBoolean("live",true)==false
+        val recovering=chatSyncIssue!=null||snapshot?.optBoolean("live",true)==false||
+            ownerRefusal?.first==identity
         val args=JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local"))
             .put("refreshLive",true)
         if(tailOnly)args.put("tailOnly",true) else loadingThread=true
@@ -1237,6 +1251,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun send(text: String, model: String? = null) = sendDraft(text,model,null,null)
     internal fun sendDraft(text:String,model:String?,mode:SubmissionMode?,expectedTurnId:String?) {
         val thread = selected ?: return
+        if(currentSettings?.active==true){notice="请等本对话的设置保存完成后再发送";return}
         if(chatSendAccess==ChatSendAccess.READ_ONLY){error=ChatSendAccess.READ_ONLY.label;return}
         if(queueDisabled && mode==null && threadActivity(snapshot?.optJSONObject("thread")?:thread).inFlight){
             error="本对话已关闭手机排队。请等待当前任务结束，或开启排队后再发送。";return
@@ -1283,11 +1298,111 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val turnId = thread.optString("activeTurnId").takeIf { it.isNotBlank() && it != "null" } ?: run { error = "当前没有可停止的运行任务"; return }
         mutate("turn.stop", JSONObject().put("threadId", thread.getString("id")).put("hostId", thread.optString("hostId", "local")).put("turnId", turnId))
     }
-    fun updateSettings(model: String?, effort: String?, permission: String?) {
-        val thread = selected ?: return
+    private fun pauseSettingsChecks() {
+        settingsChecks.values.forEach { it.cancel() }
+        settingsChecks.clear()
+    }
+    private fun resumeSettingsChecks() {
+        settingsByThread.values.filter { it.active }.forEach { watchSettings(it, immediately = true) }
+    }
+    private fun activeSettings(op: ThreadSettingsState) =
+        settingsByThread[op.key]?.let { it.id == op.id && it.active } == true
+
+    // A settings receipt has its own lifetime. It must never complete, clear
+    // or replay a message, an approval or a write in another conversation.
+    private fun watchSettings(op: ThreadSettingsState, immediately: Boolean) {
+        if (!foreground || !connected || !activeSettings(op)) return
+        if (!immediately && settingsChecks[op.key]?.isActive == true) return
+        settingsChecks.remove(op.key)?.cancel()
+        val channel = connection
+        val generation = computerGeneration
+        fun current() = foreground && connected && generation == computerGeneration && channel === connection && activeSettings(op)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            if (!immediately) delay(3000)
+            if (!current()) return@launch
+            settingsByThread = settingsByThread + (op.key to op.copy(phase = ThreadSettingsState.Phase.CHECKING))
+            // Query only the original ID. Never issue a second settings write.
+            if (supportsReceipts) {
+                var attempts = 0
+                var unknown = 0
+                // Even a connector stuck in "running" cannot pin the sheet.
+                // Allow a fresh read, but never retry the original write.
+                while (current() && attempts++ < 4) {
+                    val receipt = try { withTimeoutOrNull(6000) { rpc("command.status", op.request) } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                    if (!current()) return@launch
+                    when (receipt?.optString("state")) {
+                        "done" -> {
+                            finishSettings(op, receipt.optJSONObject("result"))
+                            return@launch
+                        }
+                        "rejected" -> {
+                            finishSettings(op, null, settingsFailure(receipt.optString("error")))
+                            return@launch
+                        }
+                        "running" -> {
+                            if (attempts < 4) delay(2500)
+                            continue
+                        }
+                        "not_found" -> break
+                        else -> if (++unknown >= 2) break
+                    }
+                    delay(1200)
+                }
+            }
+            if (current()) finishSettings(op, null)
+        }
+        settingsChecks[op.key] = job
+        job.start()
+    }
+
+    private fun finishSettings(op: ThreadSettingsState, result: JSONObject?, problem: String? = null) {
+        if (!activeSettings(op)) return
+        val ok = result != null && op.verified(result)
+        val issue = when {
+            ok -> null
+            problem != null -> problem
+            op.args.has("permissionMode") -> "未能核实权限变更，请先核对电脑端的当前权限。没有自动重试。"
+            else -> "未能核实保存结果，已请求刷新当前设置。请核对后重新选择。"
+        }
+        settingsChecks.remove(op.key)?.cancel()
+        settingsByThread = settingsByThread + (op.key to op.copy(
+            phase = if (ok) ThreadSettingsState.Phase.SAVED else ThreadSettingsState.Phase.FAILED, issue = issue))
+        persist()
+        if (!connected || selected?.let(::threadIdentity) != op.key) return
+        notice = if (ok) "设置已保存，应用到后续消息" else issue
+        // Invalidate a read started before this write. Do not reuse a stale
+        // snapshot or synthesize a successful value from a local selection.
+        if (!checkingContinuation && !loadingHistory) readSelectedChat(selected!!, tailOnly = !loadingThread)
+        if (!ok) request("models.list") { response, _ ->
+            response?.optJSONArray("models")?.objects()?.takeIf { it.isNotEmpty() }?.let { models = it }
+        }
+    }
+
+    fun updateSettings(model: String?, effort: String?, permission: String?): String? {
+        val thread = selected ?: return null
+        if (!canEditSettings || currentSettings?.active == true || (permission != null && !canChangePermissions)) return null
+        if (model == null && effort == null && permission == null) return null
         val args = JSONObject().put("threadId", thread.getString("id")).put("hostId", thread.optString("hostId", "local"))
-        model?.let { args.put("model", it) }; effort?.let { args.put("reasoningEffort", it) }; permission?.let { args.put("permissionMode", it) }
-        mutate("thread.settings.update", args) { result -> if (!result.optBoolean("verified")) error = result.optString("error", "电脑已接收设置，但重新读取尚未确认，请刷新检查") else notice = "设置已保存，应用到后续消息" }
+        model?.let { args.put("model", it) }
+        effort?.let { args.put("reasoningEffort", it) }
+        permission?.let { args.put("permissionMode", it) }
+        val id = UUID.randomUUID().toString()
+        val op = ThreadSettingsState(JSONObject().put("id", id).put("action", SETTINGS_ACTION).put("args", args), ThreadSettingsState.Phase.SAVING)
+        settingsByThread = settingsByThread + (op.key to op)
+        persist()
+        val channel = connection
+        request(SETTINGS_ACTION, args, id) { result, problem ->
+            if (!activeSettings(op) || channel !== connection || !foreground || !connected) return@request
+            when {
+                result?.optBoolean("_confirmed") != true || result.optBoolean("_uncertain") -> watchSettings(op, immediately = true)
+                problem != null -> finishSettings(op, null, settingsFailure(problem))
+                else -> finishSettings(op, result)
+            }
+        }
+        watchSettings(op, immediately = false)
+        return id
     }
     fun toggleArchived(){showArchived=!showArchived;refresh()}
     internal fun threadManagementBlock():String? = when {
@@ -1581,7 +1696,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         pairingRequest?.cancel();pairingRequest=null
         computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
         scope.cancel();scope=CoroutineScope(SupervisorJob()+Dispatchers.Main);busy=false
-        stop(); threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject(); persist()
+        stop(); settingsByThread=emptyMap();threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject(); persist()
         computers=emptyList();computerStates=JSONObject();pendingScannedPair=null;persist()
     }
     suspend fun chunk(threadId: String, artifactId: String, offset: Long): JSONObject = suspendCancellableCoroutine { continuation ->

@@ -41,6 +41,49 @@ const PERMISSION_MODES = Object.freeze({
   'full-access': Object.freeze({ permissions: ':danger-full-access', approvalPolicy: 'never', approvalsReviewer: 'user' }),
 });
 
+// Only these local validation failures are known to precede a settings write
+// even in older ledgers, which did not store the stage of a failure.
+const settingsRejections = new Map([
+  ['Model is not available in the desktop catalog', '模型不可用'],
+  ['Reasoning effort is not supported by this model', '思考强度不可用'],
+  ['Select a supported reasoning effort with this model', '思考强度不可用'],
+  ['Unsupported thread setting field', '不支持的设置字段'],
+  ['Unsupported permission mode', '权限模式无效'],
+  ['No thread settings were supplied', '没有要修改的设置'],
+  ['Invalid threadId', '对话 ID 无效'], ['Invalid hostId', '电脑标识无效'], ['Invalid model', '模型不可用'],
+]);
+const settingsGuidance = new Map([
+  ['模型不可用', '当前电脑不支持这个模型。请刷新模型列表后重新选择。'],
+  ['思考强度不可用', '当前模型不支持这个思考强度。请刷新并选择可用的强度。'],
+  ['权限模式无效', '权限模式无效。请刷新对话后重新选择。'],
+  ['不支持的设置字段', '这项设置暂不支持。请核对手机与电脑上的版本。'],
+  ['没有要修改的设置', '没有要修改的设置。'],
+  ['对话 ID 无效', '对话标识无效。请重新打开对话。'],
+  ['电脑标识无效', '电脑标识无效。请重新连接。'],
+]);
+export function settingsRejection(message) {
+  return settingsGuidance.get(settingsRejections.get(message) ?? message);
+}
+export function settingsNotSubmitted(error) {
+  // Keep the diagnostic name for internal validation callers, never expose
+  // unexpected desktop errors (which may include paths or provider details).
+  const message = settingsRejection(error.message) ? error.message : '无法读取电脑上的当前设置，本次修改尚未提交。请刷新对话后重试。';
+  return Object.assign(new Error(message), { notSubmitted: true, uncertain: false });
+}
+
+// Permission summaries may include defaults from an older turn. They cannot
+// resolve an uncertain change to permissions, even when the model matches.
+export function confirmedModelSettings(args, settings, models) {
+  if (!settings || Object.keys(args).some(k => !['threadId','hostId','model','reasoningEffort'].includes(k)) ||
+      (!Object.hasOwn(args, 'model') && !Object.hasOwn(args, 'reasoningEffort'))) return null;
+  const { model, reasoningEffort } = settings;
+  const selected = models.find(item => item.id === model);
+  if (typeof model !== 'string' || !model || !selected || (Object.hasOwn(args, 'model') && model !== args.model) ||
+      (Object.hasOwn(args, 'reasoningEffort') && (reasoningEffort !== args.reasoningEffort ||
+        (reasoningEffort !== null && !selected.reasoningEfforts.includes(reasoningEffort))))) return null;
+  return { verified: true, settings: { model, reasoningEffort }, threadId: args.threadId, hostId: args.hostId ?? 'local' };
+}
+
 function record(value) { return value != null && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
 function strings(value) { return Array.isArray(value) ? value.filter(item => typeof item === 'string') : []; }
 function timestamp(milliseconds, seconds) {
@@ -918,10 +961,30 @@ export class DesktopAdapter extends EventEmitter {
     });
     return { ...result, projects, catalog: { source: 'desktop-visible-projects', localComplete: true, limitations: catalog.limitations } };
   }
-  async updateSettings(args, { owner: knownOwner } = {}) {
+  async readOwnerModelSettings(threadId, hostId, owner) {
+    if (!owner) throw new Error('Desktop owner unavailable');
+    const ipc = this.ipc;
+    const response = await this.request('thread-follower-read-model-settings', { conversationId: threadId }, { hostId, targetClientId: owner });
+    const settings = response.result?.settings;
+    if (ipc !== this.ipc || (response.handledByClientId != null && response.handledByClientId !== owner) ||
+        [response, response.result, settings].some(data => data?.live === false || data?.source === 'desktop-history-summary' ||
+          (data?.hostId != null && data.hostId !== hostId) ||
+          (data?.conversationId != null && data.conversationId !== threadId) || (data?.threadId != null && data.threadId !== threadId)) ||
+        !settings || typeof settings.model !== 'string' || !settings.model.trim()) throw new Error('Desktop settings unavailable');
+    return { model: settings.model, reasoningEffort: settings.reasoningEffort };
+  }
+  async confirmSettings(args) {
+    if (!this.ready || Object.hasOwn(args, 'permissionMode')) return null;
+    const threadId = requireString(args.threadId, 'threadId');
+    const hostId = args.hostId === undefined ? 'local' : requireString(args.hostId, 'hostId');
+    const owner = await this.owner(threadId, hostId);
+    const settings = await this.readOwnerModelSettings(threadId, hostId, owner);
+    return this.ready ? confirmedModelSettings(args, settings, this.modelCatalog()) : null;
+  }
+  async prepareSettings(args, knownOwner) {
     const allowed = new Set(['threadId', 'hostId', 'model', 'reasoningEffort', 'permissionMode']);
     if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => !allowed.has(key))) throw new Error('Unsupported thread setting field');
-    const threadId = requireString(args.threadId, 'threadId'); const hostId = args.hostId == null ? 'local' : requireString(args.hostId, 'hostId'); const threadSettings = {};
+    const threadId = requireString(args.threadId, 'threadId'); const hostId = args.hostId === undefined ? 'local' : requireString(args.hostId, 'hostId'); const threadSettings = {};
     const models = this.modelCatalog();
     if (Object.hasOwn(args, 'model')) {
       requireString(args.model, 'model', 200);
@@ -929,11 +992,11 @@ export class DesktopAdapter extends EventEmitter {
       threadSettings.model = args.model;
     }
     if (Object.hasOwn(args, 'permissionMode')) {
-      if (!Object.hasOwn(PERMISSION_MODES, args.permissionMode)) throw new Error('Unsupported permission mode');
+      if (typeof args.permissionMode !== 'string' || !Object.hasOwn(PERMISSION_MODES, args.permissionMode)) throw new Error('Unsupported permission mode');
       Object.assign(threadSettings, PERMISSION_MODES[args.permissionMode]);
     }
     const owner = knownOwner ?? await this.owner(threadId, hostId);
-    const before = (await this.request('thread-follower-read-model-settings', { conversationId: threadId }, { hostId, targetClientId: owner })).result.settings;
+    const before = await this.readOwnerModelSettings(threadId, hostId, owner);
     if (Object.hasOwn(args, 'reasoningEffort')) {
       const selected = models.find(model => model.id === (args.model ?? before?.model));
       if (args.reasoningEffort !== null && (typeof args.reasoningEffort !== 'string' || !selected?.reasoningEfforts.includes(args.reasoningEffort))) throw new Error('Reasoning effort is not supported by this model');
@@ -942,25 +1005,30 @@ export class DesktopAdapter extends EventEmitter {
       throw new Error('Select a supported reasoning effort with this model');
     }
     if (!Object.keys(threadSettings).length) throw new Error('No thread settings were supplied');
+    return { threadId, hostId, owner, before, threadSettings };
+  }
+  async updateSettings(args, { owner: knownOwner } = {}) {
+    const { threadId, hostId, owner, before, threadSettings } = await this.prepareSettings(args, knownOwner)
+      .catch(error => { throw settingsNotSubmitted(error); });
     const modelOnly = !Object.hasOwn(args, 'permissionMode');
     const matchesModel = settings => !!settings && (!Object.hasOwn(args, 'model') || settings.model === args.model) &&
       (!Object.hasOwn(args, 'reasoningEffort') || settings.reasoningEffort === args.reasoningEffort);
     if (modelOnly && matchesModel(before)) return { threadId, hostId, applied: true, verified: true, unchanged: true, appliesTo: 'subsequent-turns', settings: { model: before.model, reasoningEffort: before.reasoningEffort } };
     const response = await this.request('thread-follower-update-thread-settings', { conversationId: threadId, threadSettings,
       ...(before ? { condition: { ifModelEquals: before.model, ifEffortEquals: before.reasoningEffort } } : {}) }, { hostId, targetClientId: owner });
-    const applied = response.result.applied === true;
+    const applied = response.result?.applied;
+    if (typeof applied !== 'boolean') throw Object.assign(new Error('电脑未确认设置结果，请刷新对话核对。'), { uncertain: true });
     let settings = null; let verified = false;
     if (applied) {
       // A transport success alone does not confirm that the setting persisted.
       // Refresh the actual owner snapshot; never synthesize a saved UI state.
       try {
         if (modelOnly) {
-          const after = (await this.request('thread-follower-read-model-settings', { conversationId: threadId }, { hostId, targetClientId: owner })).result.settings;
-          settings = after ? { model: after.model, reasoningEffort: after.reasoningEffort } : null;
+          settings = await this.readOwnerModelSettings(threadId, hostId, owner);
           verified = matchesModel(settings);
         } else {
           const snapshot = await this.readThread({ threadId, hostId }, { owner, liveOnly: true, loadHistory: false, refresh: true });
-          if (snapshot.source === 'desktop-live') {
+          if (snapshot.source === 'desktop-live' && snapshot.live !== false && snapshot.thread.id === threadId && snapshot.thread.hostId === hostId) {
           settings = snapshot.thread.settings;
           verified = (!Object.hasOwn(args, 'model') || settings.model === args.model) &&
             (!Object.hasOwn(args, 'reasoningEffort') || settings.reasoningEffort === args.reasoningEffort) &&
@@ -973,6 +1041,7 @@ export class DesktopAdapter extends EventEmitter {
       ...(!applied ? { error: 'Thread settings changed concurrently; refresh and try again.' } : !verified ? { error: 'The desktop accepted the update, but a fresh settings read could not confirm it. Refresh before retrying.' } : {}) };
   }
   async call(action, args = {}) {
+    if (!this.ready && action === 'thread.settings.update') throw settingsNotSubmitted(new Error('Desktop is disconnected'));
     if (!this.ready) throw new Error('Desktop is disconnected');
     switch (action) {
       case 'threads.list': return this.listThreads(args);

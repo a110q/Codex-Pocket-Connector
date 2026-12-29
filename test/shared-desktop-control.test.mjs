@@ -308,6 +308,43 @@ test('shared reads distinguish queue failure, pending messages and a verified em
   assert.equal(recovered.stoppedTurn.id, 'stopped');
 });
 
+test('a connected Mac can queue for an exact existing writer, never from a stale busy marker or another writer', async t => {
+  for (const scenario of ['writer','busy-history','other-writer','other-host','changed-path','changed-during-check','read-only']) {
+    const { adapter, backend, main, args, writes } = privateMac(t, {
+      privateDesktopRunning: async options => {
+        if (scenario === 'changed-during-check') main.readOverride = {cwd:'/changed'};
+        return options?.confirmedWriter === true;
+      },
+    });
+    if (scenario === 'busy-history') backend.thread.turns.push({id:'past', status:'inProgress', items:[]});
+    if (scenario === 'other-host') main.readOverride = {hostId:'other'};
+    if (scenario === 'changed-path') main.readOverride = {path:'/changed.jsonl'};
+    if (scenario === 'read-only') main.readOverride = {canAcceptDirectInput:false};
+    if (scenario === 'other-writer') {
+      const request = main.request;
+      main.request = async (method, params) => {
+        if (method === 'thread/resume') throw Error('thread other already has an active writer');
+        return request(method, params);
+      };
+    }
+    if (scenario === 'writer') assert.equal((await adapter.sendMessage(args)).queued, true);
+    else await assert.rejects(adapter.sendMessage(args), e => e.notSubmitted && !e.uncertain, scenario);
+    assert.equal(writes(), scenario === 'writer' ? 1 : 0, scenario);
+    assert(![...main.calls, ...backend.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/queue/start'));
+  }
+});
+
+test('an existing queued request is acknowledged after the desktop closes without issuing a second write', async t => {
+  let running = true;
+  const { adapter, args, writes } = privateMac(t, { privateDesktopRunning: async () => running });
+  const existing = await adapter.sendMessage(args);
+  running = false;
+  assert.deepEqual(await adapter.sendMessage(args), existing);
+  await assert.rejects(adapter.sendMessage({...args, clientUserMessageId:randomUUID()}),
+    e => e.sendReason === 'desktop-not-verified' && e.notSubmitted && !e.uncertain);
+  assert.equal(writes(), 1);
+});
+
 test('an already open private Mac queues once in the original chat without interrupting work or claiming live control', async t => {
   for (const busy of [false, true]) {
     const { adapter, backend, main, args, queue, writes } = privateMac(t);
@@ -485,6 +522,42 @@ test('shared desktop reads and completion events publish actual live data, and s
   assert.equal(await adapter.releaseThread('desktop-chat'), false);
   assert.equal(adapter.approvals.size, 0); assert.equal(adapter.approvalServers.size, 0);
   assert.equal(backend.closed, 0, 'completion must not close the shared server or desktop');
+});
+
+test('settings status reads only live data from the matching owned or shared thread without resuming it', async t => {
+  for (const shared of [true, false]) {
+    const {adapter, backend, main} = fixture(t);
+    const args = {threadId:'desktop-chat', model:'test-model', reasoningEffort:'low'};
+    if (shared) await adapter.attachSharedThread(args.threadId);
+    else { adapter.ownedThreads.add(args.threadId); adapter.threadServers.set(args.threadId, backend); }
+    adapter.states.set(args.threadId, {latestThreadSettings:{model:'test-model', effort:'low'}});
+    backend.calls = [];
+    assert.equal(await adapter.confirmSettings(args), null, 'missing effort must not use the cache');
+    backend.thread.reasoningEffort = 'low';
+    assert.deepEqual(await adapter.confirmSettings(args), {verified:true, threadId:args.threadId, hostId:'local', settings:{model:args.model, reasoningEffort:'low'}});
+    for (const patch of [{reasoningEffort:'high'}, {model:'next-model'}, {status:{type:'notLoaded'}}, {id:'wrong'}, {hostId:'remote'},
+      {live:false}, {source:'desktop-history-summary'}, {archived:true}]) {
+      const original = backend.thread; backend.thread = {...original, ...patch};
+      assert.equal(await adapter.confirmSettings(args), null); backend.thread = original;
+    }
+    assert.equal(await adapter.confirmSettings({...args, permissionMode:'auto'}), null);
+    assert.equal(await adapter.confirmSettings({...args, hostId:'other'}), null);
+    assert.equal(main.calls.length, 0);
+    assert(backend.calls.every(({method,params}) => method === 'thread/read' && params.includeTurns === false));
+  }
+});
+
+test('settings validation and pre-write read failures never submit settings or an attached message', async t => {
+  const {adapter, backend} = fixture(t);
+  const args = {threadId:'desktop-chat', reasoningEffort:'unknown'};
+  await assert.rejects(adapter.updateSettings(args), {notSubmitted:true, uncertain:false});
+  await assert.rejects(adapter.sendMessage({threadId:args.threadId, text:'test', thinking:'unknown'}), {notSubmitted:true, uncertain:false});
+  await assert.rejects(adapter.call('thread.settings.update', {...args, hostId:'other'}), {notSubmitted:true, uncertain:false});
+  assert(!backend.calls.some(c => ['thread/settings/update','turn/start','turn/steer'].includes(c.method)));
+  const isolated = fixture(t, {sharedDesktop:false});
+  isolated.adapter.attachSharedThread = async () => false;
+  isolated.main.request = async () => { throw Error('read timed out: private path'); };
+  await assert.rejects(isolated.adapter.updateSettings(args), e => e.notSubmitted && !e.uncertain && !e.message.includes('private'));
 });
 
 test('shared settings are written and read back, then survive a fresh client reading the saved values', async t => {
