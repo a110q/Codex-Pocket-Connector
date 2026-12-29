@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { DesktopAdapter, FramedSocket, FrameDecoder, encodeFrame, applyPatches, normalizeSnapshot, normalizeThreadSettings, modelsFromTools, readDesktopCatalog } from '../desktop-adapter.mjs';
+import { DesktopAdapter, FramedSocket, FrameDecoder, encodeFrame, applyPatches, normalizeSnapshot, normalizeThreadSettings, modelsFromTools, readDesktopCatalog } from '../src/desktop-adapter.mjs';
 
 test('framing handles fragmented UTF-8, fragmented headers and multiple frames', () => {
   const decoder = new FrameDecoder();

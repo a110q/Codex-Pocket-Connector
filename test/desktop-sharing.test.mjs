@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DesktopSharing, hasDesktopSocket } from '../desktop-sharing.mjs';
+import { DesktopSharing, hasDesktopSocket } from '../src/desktop-sharing.mjs';
 
 const bundle = '/Applications/ChatGPT.app';
 const binary = `${bundle}/Contents/Resources/codex-cli/bin/codex`;

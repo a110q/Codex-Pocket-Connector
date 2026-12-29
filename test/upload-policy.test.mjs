@@ -6,11 +6,11 @@ import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import WebSocket from 'ws';
-import { generateLanCertificate } from '../lan.mjs';
-import { createRelay } from '../relay.mjs';
-import { relayRequest, startCompanion } from '../companion.mjs';
-import { connectorPaths, Enrollment, readJson } from '../connector-core.mjs';
-import { CipherChannel, digest, secret } from '../protocol.mjs';
+import { generateLanCertificate } from '../src/lan.mjs';
+import { createRelay } from '../src/relay.mjs';
+import { relayRequest, startCompanion } from '../src/companion.mjs';
+import { connectorPaths, Enrollment, readJson } from '../src/connector-core.mjs';
+import { CipherChannel, digest, secret } from '../src/protocol.mjs';
 
 const MB = 1024 * 1024;
 const loopback = '127.0.0.1';

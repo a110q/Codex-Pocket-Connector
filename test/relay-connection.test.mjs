@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { once } from 'node:events';
 import { WebSocketServer } from 'ws';
-import { RelayConnection } from '../relay-connection.mjs';
-import { CipherChannel, secret } from '../protocol.mjs';
+import { RelayConnection } from '../src/relay-connection.mjs';
+import { CipherChannel, secret } from '../src/protocol.mjs';
 
 async function until(condition, timeout = 5000) {
   const end = Date.now() + timeout;

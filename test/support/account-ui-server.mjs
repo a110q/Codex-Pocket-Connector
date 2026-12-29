@@ -1,9 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { fixture } from './connector-fixture.mjs';
-import { startConnector } from '../../connector-server.mjs';
-import { secret } from '../../protocol.mjs';
+import { startConnector } from '../../src/connector-server.mjs';
+import { secret } from '../../src/protocol.mjs';
 import { X509Certificate } from 'node:crypto';
-import { prepareLan,startLanRelay } from '../../lan.mjs';
+import { prepareLan,startLanRelay } from '../../src/lan.mjs';
 import { resolve } from 'node:path';
 const f=await fixture();
 await f.call('/api/admin/bootstrap',{username:'owner',password:'Local-ui-test-password-060',displayName:'本地测试管理员'},f.admin);
@@ -11,7 +11,7 @@ const connector=await startConnector({paths:f.paths('ui-browser'),defaults:f.def
 const local=prepareLan(f.directory,{addresses:['10.0.2.2'],port:24446});const lan=await startLanRelay(local.config,{dbPath:resolve(f.directory,'native-lan.sqlite')});
 await f.companion(local.config,{state:resolve(f.directory,'native-commands'),config:local.file});
 const cloudPaths=f.paths('mobile-cloud-claim');
-const {Enrollment,readJson}=await import('../../connector-core.mjs');
+const {Enrollment,readJson}=await import('../../src/connector-core.mjs');
 await new Enrollment({paths:cloudPaths,defaults:f.defaults}).prepare();
 const cloud=readJson(cloudPaths.config);await f.companion(cloud,cloudPaths);
 const cloudPairing=JSON.stringify({v:1,mode:'cloud',claimFromMobile:true,relay:cloud.relay.replace('127.0.0.1','localhost'),hostId:cloud.hostId,name:cloud.name,pairCode:cloud.pairCode,key:cloud.key,pin:cloud.pin,expiresAt:cloud.pairExpires});

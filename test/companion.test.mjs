@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, symlinkSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CommandLedger, FileAccess, boundedSnapshot } from '../companion.mjs';
+import { CommandLedger, FileAccess, boundedSnapshot } from '../src/companion.mjs';
 
 test('receipt inspection never executes an unknown operation and can confirm a delayed acknowledgement',async t=>{
   const directory=resolve('.private/tests',randomUUID());mkdirSync(directory,{recursive:true});const path=resolve(directory,'commands.sqlite');

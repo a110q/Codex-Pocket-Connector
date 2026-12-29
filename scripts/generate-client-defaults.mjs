@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { validateDefaults } from '../connector-core.mjs';
+import { validateDefaults } from '../src/connector-core.mjs';
 
 const root=resolve(import.meta.dirname,'..'),defaults=validateDefaults(JSON.parse(readFileSync(resolve(root,'.private/companion.json'))));
 const result=spawnSync(resolve(process.env.ANDROID_HOME??resolve(process.env.HOME,'Library/Android/sdk'),'build-tools/37.0.0/apksigner'),['verify','--print-certs',resolve(root,'android/app/build/outputs/apk/release/app-release.apk')],{env:{...process.env,JAVA_HOME:process.env.JAVA_HOME??'/Applications/Android Studio.app/Contents/jbr/Contents/Home'},encoding:'utf8'});

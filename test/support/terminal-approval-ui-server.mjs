@@ -5,12 +5,12 @@ import { EventEmitter } from 'node:events';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
-import { AppServerClient } from '../../app-server-client.mjs';
-import { relayRequest, startCompanion } from '../../companion.mjs';
-import { generateLanCertificate } from '../../lan.mjs';
-import { digest, secret } from '../../protocol.mjs';
-import { createRelay } from '../../relay.mjs';
-import { StandaloneAdapter } from '../../standalone-adapter.mjs';
+import { AppServerClient } from '../../src/app-server-client.mjs';
+import { relayRequest, startCompanion } from '../../src/companion.mjs';
+import { generateLanCertificate } from '../../src/lan.mjs';
+import { digest, secret } from '../../src/protocol.mjs';
+import { createRelay } from '../../src/relay.mjs';
+import { StandaloneAdapter } from '../../src/standalone-adapter.mjs';
 
 const loopback = '127.0.0.1';
 const acceptThreadId = 'qa-terminal-accept', declineThreadId = 'qa-terminal-decline';

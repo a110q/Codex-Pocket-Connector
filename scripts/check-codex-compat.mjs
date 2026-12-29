@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { AppServerClient } from '../app-server-client.mjs';
-import { validateCodexCLI } from '../codex-installation.mjs';
-import { diagnosticError } from '../connection-diagnostics.mjs';
+import { AppServerClient } from '../src/app-server-client.mjs';
+import { validateCodexCLI } from '../src/codex-installation.mjs';
+import { diagnosticError } from '../src/connection-diagnostics.mjs';
 
 const binary = process.argv[2] ?? 'codex';
 const base = fileURLToPath(new URL('../.private/compatibility/', import.meta.url));

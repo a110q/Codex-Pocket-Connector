@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { ArtifactWebServer } from '../artifact-web-server.mjs';
-import { PreviewTunnel } from '../preview-tunnel.mjs';
-import { WorkspaceTools } from '../workspace-tools.mjs';
+import { ArtifactWebServer } from '../src/artifact-web-server.mjs';
+import { PreviewTunnel } from '../src/preview-tunnel.mjs';
+import { WorkspaceTools } from '../src/workspace-tools.mjs';
 function fixture(t){mkdirSync('.private/tests',{recursive:true});const base=mkdtempSync(resolve('.private/tests/html-preview-'));t.after(()=>rmSync(base,{recursive:true,force:true}));const root=join(base,'project');mkdirSync(join(root,'pages'),{recursive:true});mkdirSync(join(root,'assets'));writeFileSync(join(root,'pages','review page.html'),'<h1>审核页</h1><script src="../assets/app.js"></script>');writeFileSync(join(root,'assets','app.js'),'document.title="READY"');writeFileSync(join(root,'assets','style.css'),'body { color: green; }');writeFileSync(join(root,'.env'),'SECRET');writeFileSync(join(base,'secret.txt'),'SECRET');symlinkSync(join(base,'secret.txt'),join(root,'escape.txt'));return{root,path:join(root,'pages','review page.html')};}
 test('HTML service loads relative and root assets, requires a token and blocks private files',async t=>{
   const f=fixture(t),server=new ArtifactWebServer();t.after(()=>server.close());const url=await server.start(f);

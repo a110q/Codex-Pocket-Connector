@@ -49,7 +49,7 @@ HTML 静态检测执行一次，报告一个 `broken-image` 候选项，指向�
 
 独立视觉复核结论为 `ship`：查看了参考图和 16 张指定运行截图，未提出必须修复项。当前工具没有命名的专用复核角色，由不继承主任务历史的通用代理执行同等检查。结论仅适用于这些浏览器与 Android 截图和本轮源码；不代表 Windows 实机或正式安装包验收。详见 `design/review/0.9.21/finish-review.md`。
 
-设计文档已由独立文档代理按实际代码和截图保存为根目录 `DESIGN.md` 及 `.impeccable/design.json`，记录亮暗色与 Web / Android 的单位差异。YAML、JSON、章节顺序和 token 引用检查通过；主任务再次核对了文档和 JSON 解析。
+设计文档已由独立文档代理按实际代码和截图保存为当时的根目录 `DESIGN.md`（现为[设计规范](../design/DESIGN.md)） 及 `.impeccable/design.json`，记录亮暗色与 Web / Android 的单位差异。YAML、JSON、章节顺序和 token 引用检查通过；主任务再次核对了文档和 JSON 解析。
 
 解除绑定截图仍保留前一次中继地址错误，因此只用它证明解除后刷新读回的结果，不宣称页面上所有错误都已消除。原有 87 个电脑界面元素 ID 均保留，内嵌脚本只修改了无效地址的中文说明。
 

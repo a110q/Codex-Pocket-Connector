@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { DesktopRuntime } from '../desktop-runtime.mjs';
+import { DesktopRuntime } from '../src/desktop-runtime.mjs';
 
 class Transport extends EventEmitter {
   constructor(){super();this.calls=[];this.follows=[];this.owners=new Set(['qa']);this.version=11;}

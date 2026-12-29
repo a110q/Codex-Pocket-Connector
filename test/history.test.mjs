@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HistoryStore } from '../history.mjs';
-import { normalizeSnapshot, DesktopAdapter } from '../desktop-adapter.mjs';
+import { HistoryStore } from '../src/history.mjs';
+import { normalizeSnapshot, DesktopAdapter } from '../src/desktop-adapter.mjs';
 
 test('message timing survives bounded tails, older pages and search navigation without extra fields', () => {
   const store = new HistoryStore(), base = 1_800_000_000_123;

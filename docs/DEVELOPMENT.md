@@ -77,7 +77,7 @@ Release 使用自己的签名。参考 `config/android-signing.properties.exampl
 | 命令审批 | `CommandApproval.kt` 显示当前请求和详情。`PocketModel.canRespond` 校验请求是否仍可答复，`ExtendedApprovals.kt` 解析可用决定。手机随决定带回电脑提供的 `requestVersion`，连接器核对请求版本。历史执行记录和单独的等待状态都不能用于授权。 |
 | 设置和后台 | `UtilityScreens.kt` 组织连接、任务通知和外观，`AccountScreens.kt` 与 `AdminToolbar.kt` 处理账号列表和筛选。管理员的「用户中心」默认显示全部账号，「管理中心」默认显示待审批。测试返回时要区分设置入口和管理通知入口。 |
 
-消息时间经 `desktop-adapter.mjs` 的 `normalizeSnapshot` 和 `history.mjs` 的历史分页传到手机。`messages[].createdAt` 是该条记录的 Unix 时间戳，`durationMs` 是该步的非负耗时，两者均为整数毫秒。零耗时有效。缺少单条记录的时间或耗时时省略对应字段，不从整轮、相邻消息或本机时间推算。
+消息时间经 `src/desktop-adapter.mjs` 的 `normalizeSnapshot` 和 `src/history.mjs` 的历史分页传到手机。`messages[].createdAt` 是该条记录的 Unix 时间戳，`durationMs` 是该步的非负耗时，两者均为整数毫秒。零耗时有效。缺少单条记录的时间或耗时时省略对应字段，不从整轮、相邻消息或本机时间推算。
 
 ## macOS
 
@@ -151,7 +151,7 @@ node --test --test-name-pattern='message timing' test/desktop-adapter.test.mjs t
 3. 运行 `dev.codexpocket.app.TerminalApprovalIntegrationTest` 时传入仪器参数 `terminalFixturePort=<端口>`。未传参数时该测试会跳过，须确认 `allowAndDeclineThroughConnectorThenReopenBothThreads` 实际执行。
 4. 核对两条原对话重新打开后均无待处理请求、最后一条消息分别为允许和拒绝的回执。还要检查 `resultsPath` 中的 `passed` 为 `true`。夹具要求两条请求都在 `thread/resume` 返回前送达、版本匹配、各收到一次对应决定并完成回读。
 
-本版的界面、升级和终端回执检查见 [0.9.33 验收记录](../design-qa.md)。
+本版的界面、升级和终端回执检查见 [0.9.33 验收记录](../design/QA.md)。
 
 ## 跨端删除和归档验收
 
@@ -171,24 +171,30 @@ macOS 连接器在「连接 Codex」和「配对手机」检查桌面状态。�
 
 ## 目录
 
+在仓库根目录运行 `npm ci` 和 `npm test`。中继入口为 `npm run relay`，电脑连接服务入口为 `npm run companion`。直接调用脚本时请使用 `node src/relay.mjs` 或 `node src/companion.mjs`。私有配置和本地数据仍从原来的位置读取。
+
+[产品说明](PRODUCT.md) · [设计规范](../design/DESIGN.md) · [界面验收](../design/QA.md)
+
 ```text
-android/                 安卓 Compose 客户端
-desktop/                 macOS / Windows 原生启动器
-scripts/                 配置、打包、管理员工具
-test/                    Node 测试和隔离夹具
-deploy/                  中继容器配置
-config/                  使用 XX 的脱敏模板
-docs/                    使用、自建、开发文档
-accounts.mjs             账号、权限和设备配额
-relay.mjs                HTTPS / WSS 中继
-companion.mjs            电脑连接服务与加密消息处理
-desktop-adapter.mjs       桌面 IPC 适配
-standalone-adapter.mjs    Codex App Server 适配
-history.mjs               消息分页、历史窗口与搜索定位
-relay-profiles.mjs        自建中继校验与服务身份隔离
-image-uploads.mjs         加密通道中的图片分片接收与校验
-file-uploads.mjs          普通文件上传、校验与本地附件引用
-approvals.mjs             审批版本、命令决定、目录和网络权限范围及 MCP 响应校验
-.private/                本机私密数据，禁止提交
-releases/                本地构建产物，只发布到 Release
+android/                       安卓 Compose 客户端
+desktop/                       macOS / Windows 原生启动器
+scripts/                       配置、打包、管理员工具
+test/                          Node 测试和隔离夹具
+deploy/                        中继容器配置
+config/                        公开默认配置和脱敏模板
+design/                        设计规范、图标与界面验收
+src/web/                       电脑连接器与本机管理页面
+docs/                          使用、自建、开发文档
+src/accounts.mjs               账号、权限和设备配额
+src/relay.mjs                  HTTPS / WSS 中继
+src/companion.mjs              电脑连接服务与加密消息处理
+src/desktop-adapter.mjs        桌面 IPC 适配
+src/standalone-adapter.mjs     Codex App Server 适配
+src/history.mjs                消息分页、历史窗口与搜索定位
+src/relay-profiles.mjs         自建中继校验与服务身份隔离
+src/image-uploads.mjs          加密通道中的图片分片接收与校验
+src/file-uploads.mjs           普通文件上传、校验与本地附件引用
+src/approvals.mjs              审批版本、命令决定、目录和网络权限范围及 MCP 响应校验
+.private/                      本机私密数据，禁止提交
+releases/                      本地构建产物，只发布到 Release
 ```

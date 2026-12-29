@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { secret } from '../protocol.mjs';
-import { relayRequest } from '../companion.mjs';
-import { validateDefaults } from '../connector-core.mjs';
+import { secret } from '../src/protocol.mjs';
+import { relayRequest } from '../src/companion.mjs';
+import { validateDefaults } from '../src/connector-core.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');const args=process.argv.slice(2);
 const arg=(name,fallback)=>args.includes(name)?args[args.indexOf(name)+1]:fallback;
 try{

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { readRuntimeWriters } from '../../rollout-runtime.mjs';
+import { readRuntimeWriters } from '../../src/rollout-runtime.mjs';
 
 const [filename, expectedPidText, startedAtText] = process.argv.slice(2);
 const expectedPid = Number(expectedPidText);

@@ -36,7 +36,7 @@ test('native connector executes its entry point through a directory alias', t =>
   symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
   const corrupt = '{"token":"diagnostic-must-not-disclose-this",';
   writeFileSync(config, corrupt);
-  const child = run(resolve(alias, 'connector.mjs'));
+  const child = run(resolve(alias, 'src/connector.mjs'));
   assert.equal(child.status, 1);
   assert.equal(child.stderr.trim(), 'POCKET_STARTUP_ERROR:LOCAL_CONFIG:INVALID_JSON');
   assert.equal(readFileSync(config, 'utf8'), corrupt);
@@ -44,8 +44,9 @@ test('native connector executes its entry point through a directory alias', t =>
 
 test('native connector reports a missing module without leaking the absolute path', t => {
   const { fixture, run } = launch(t);
-  const entry = resolve(fixture, 'connector.mjs');
-  copyFileSync(resolve(root, 'connector.mjs'), entry);
+  const entry = resolve(fixture, 'src/connector.mjs');
+  mkdirSync(resolve(fixture, 'src'));
+  copyFileSync(resolve(root, 'src/connector.mjs'), entry);
   const child = run(entry);
   assert.equal(child.status, 1);
   assert.equal(child.stderr.trim(), 'POCKET_STARTUP_ERROR:BACKEND_IMPORT:ERR_MODULE_NOT_FOUND');
@@ -53,7 +54,7 @@ test('native connector reports a missing module without leaking the absolute pat
 
 // Run this on the Windows runner as well as on Unix, using a real local volume.
 test('native connector reads reviewed and directly opened documents across directories on a local volume', async t => {
-  const { FileAccess } = await import('../companion.mjs');
+  const { FileAccess } = await import('../src/companion.mjs');
   const parent = resolve(root, 'output/qa-0.9.36-file-review');
   mkdirSync(parent, { recursive: true });
   const fixture = mkdtempSync(resolve(parent, 'native-'));

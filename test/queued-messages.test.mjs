@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { DesktopAdapter, normalizeQueuedMessages, normalizeSnapshot } from '../desktop-adapter.mjs';
-import { StandaloneAdapter } from '../standalone-adapter.mjs';
-import { HistoryStore } from '../history.mjs';
+import { DesktopAdapter, normalizeQueuedMessages, normalizeSnapshot } from '../src/desktop-adapter.mjs';
+import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
+import { HistoryStore } from '../src/history.mjs';
 
 const queued = (id, text = id) => ({ id, text, context: { prompt: text, developerInstructions: 'PRIVATE', imageAttachments: [], fileAttachments: [] } });
 const state = { id: 'qa', turns: [{ id: 'A', status: 'inProgress', items: [{ id: 'question', type: 'userMessage', content: [{ type: 'text', text: 'Run A' }] }] }] };

@@ -2,10 +2,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
-import { createRelay } from '../../relay.mjs';
-import { relayRequest, startCompanion } from '../../companion.mjs';
-import { Enrollment, connectorPaths, readJson } from '../../connector-core.mjs';
-import { secret } from '../../protocol.mjs';
+import { createRelay } from '../../src/relay.mjs';
+import { relayRequest, startCompanion } from '../../src/companion.mjs';
+import { Enrollment, connectorPaths, readJson } from '../../src/connector-core.mjs';
+import { secret } from '../../src/protocol.mjs';
 
 export async function fixture(options = {}) {
   const base = resolve('.private/tests'); mkdirSync(base, { recursive: true });

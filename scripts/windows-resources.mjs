@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { versionParts } from '../version.mjs';
+import { versionParts } from '../src/version.mjs';
 const pad = data => Buffer.concat([data, Buffer.alloc((4-data.length%4)%4)]);
 const utf16 = value => Buffer.from(value+'\0','utf16le');
 function resource(type, name, data) {

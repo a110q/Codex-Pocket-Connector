@@ -4,11 +4,11 @@ import { EventEmitter } from 'node:events';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { CommandLedger, FileAccess } from '../companion.mjs';
-import { StandaloneAdapter } from '../standalone-adapter.mjs';
-import { normalizeSnapshot } from '../desktop-adapter.mjs';
-import { HistoryStore } from '../history.mjs';
-import { validateCommand } from '../protocol.mjs';
+import { CommandLedger, FileAccess } from '../src/companion.mjs';
+import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
+import { normalizeSnapshot } from '../src/desktop-adapter.mjs';
+import { HistoryStore } from '../src/history.mjs';
+import { validateCommand } from '../src/protocol.mjs';
 
 test('tool pictures survive compact history, can be read in chunks and never grant an upload exception', () => {
   const cwd = resolve('android/app/src/androidTest/assets'), path = resolve(cwd,'desktop-attachment.jpg');

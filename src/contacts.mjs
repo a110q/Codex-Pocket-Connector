@@ -33,4 +33,4 @@ export function validateContacts(body) {
   if (groupExpiresOn && (!/^\d{4}-\d{2}-\d{2}$/.test(groupExpiresOn) || !Number.isFinite(Date.parse(groupExpiresOn)) || new Date(groupExpiresOn).toISOString().slice(0,10) !== groupExpiresOn)) throw fail('群码有效期请按年-月-日填写，例如 2026-11-06');
   return { schema:1, title:string(body.title,60,'标题'), description:string(body.description,500,'联系说明'), wechatId:string(body.wechatId,64,'微信号'), personalQr:image(body.personalQr), groupQr:image(body.groupQr), groupExpiresOn };
 }
-export const defaultContacts = Object.freeze({ ...validateContacts(JSON.parse(readFileSync(new URL('./contact-defaults.json',import.meta.url),'utf8'))), updatedAt:0 });
+export const defaultContacts = Object.freeze({ ...validateContacts(JSON.parse(readFileSync(new URL('../config/contact-defaults.json',import.meta.url),'utf8'))), updatedAt:0 });

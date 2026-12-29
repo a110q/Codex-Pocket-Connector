@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {approvalResponse,validateForm} from '../approvals.mjs';
-import {DesktopAdapter} from '../desktop-adapter.mjs';
-import {validateCommand} from '../protocol.mjs';
+import {approvalResponse,validateForm} from '../src/approvals.mjs';
+import {DesktopAdapter} from '../src/desktop-adapter.mjs';
+import {validateCommand} from '../src/protocol.mjs';
 import {randomUUID} from 'node:crypto';
 const permission={id:'p',method:'item/permissions/requestApproval',params:{threadId:'t',permissions:{network:{enabled:true},fileSystem:{read:['/project'],write:['/project/out'],globScanMaxDepth:3}}}};
 test('explicit terminal decisions never expand to suggested permanent rules or session grants', () => {

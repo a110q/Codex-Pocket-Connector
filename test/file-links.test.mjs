@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
-import { filePathKey, linkedDocumentPaths, linkedFilePaths, localFilePath, nativeFilePath } from '../file-links.mjs';
-import { FileAccess } from '../companion.mjs';
-import { HistoryStore } from '../history.mjs';
+import { filePathKey, linkedDocumentPaths, linkedFilePaths, localFilePath, nativeFilePath } from '../src/file-links.mjs';
+import { FileAccess } from '../src/companion.mjs';
+import { HistoryStore } from '../src/history.mjs';
 
 test('local Markdown files accept URLs, editor suffixes, encoded spaces and Windows paths', () => {
   assert.equal(localFilePath('file:///project/design%20review.html#section', '/project'), '/project/design review.html');

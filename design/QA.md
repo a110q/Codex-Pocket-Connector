@@ -1,6 +1,6 @@
 # Codex Pocket 0.9.36 手机直开文档验收
 
-[文件链接、PDF 和保存](design/review/0.9.36/direct.png) · [Word、Excel 和 PowerPoint](design/review/0.9.36/office.png)
+[文件链接、PDF 和保存](review/0.9.36/direct.png) · [Word、Excel 和 PowerPoint](review/0.9.36/office.png)
 
 使用中文 Android 14 模拟器、正式 APK、Mac 正式包内的连接器、本地隔离中继与测试对话。独立对话有 63 份交付文件，回复含两个其他目录的 PDF 链接。
 
@@ -14,7 +14,7 @@
 
 # Codex Pocket 0.9.35 跨目录文档验收
 
-[蓝链、手机申请与 PDF](design/review/0.9.35/approval.png) · [Word、Excel、PowerPoint](design/review/0.9.35/office.png) · [小屏大字和重新交付](design/review/0.9.35/retry.png)
+[蓝链、手机申请与 PDF](review/0.9.35/approval.png) · [Word、Excel、PowerPoint](review/0.9.35/office.png) · [小屏大字和重新交付](review/0.9.35/retry.png)
 
 - 中文 Android 模拟器从 0.9.34 覆盖安装正式 APK。使用隔离的本地中继、正式 Mac 包内的连接器和测试对话，模拟独立对话定时更新、63 个已有交付文件和两个目录外 PDF。允许第一份后自动打开并翻页，第二份仍单独申请。电脑拒绝后，手机显示拒绝结果。
 - Word 正文和表格、Excel 两张工作表、PowerPoint 两页文字均可查看。四份原件从手机回读，逐字节一致。没有兼容应用时仍保留文件，另用独立测试应用验证 PPTX 只读打开。未在真实 Windows 电脑、手机或第三方办公软件中验收。
@@ -24,7 +24,7 @@
 
 # Codex Pocket 0.9.34 文件阅读和上传验收
 
-[Word、Excel 和 PowerPoint](design/review/0.9.34/office.png) · [PDF 和外部阅读器](design/review/0.9.34/pdf.png) · [管理员自定义上限和草稿保护](design/review/0.9.34/limits.png)
+[Word、Excel 和 PowerPoint](review/0.9.34/office.png) · [PDF 和外部阅读器](review/0.9.34/pdf.png) · [管理员自定义上限和草稿保护](review/0.9.34/limits.png)
 
 以下场景取自中文 Android 14 模拟器，使用测试账号、测试对话和本地隔离的连接器。截图裁去系统栏后等比缩放。常规屏幕宽 390 dp，上传设置弹窗取自宽 320 dp 的小屏。
 
@@ -39,14 +39,14 @@
 
 本轮对照 A 项目目录和 A2 执行时间线，另查设置、用户中心和管理中心。以下图片取自中文 Android 14 模拟器。工作空间、对话和账号使用测试数据。审批回执来自独立的本机测试连接器。
 
-[手机三屏](design/review/0.9.33/mobile.png) · [设置和管理](design/review/0.9.33/settings.png) · [长命令与两种回执](design/review/0.9.33/approval.png)
+[手机三屏](review/0.9.33/mobile.png) · [设置和管理](review/0.9.33/settings.png) · [长命令与两种回执](review/0.9.33/approval.png)
 
 ## 同尺寸对照
 
 - 选稿为 1170 × 2532 像素。模拟器密度为 3，原截图为 1170 × 2743 像素，去掉顶部 139 和底部 72 像素的系统区域后，内容区同为 390 × 844 dp。逐屏并排检查，未拉伸画面。
-- [工作空间](design/review/0.9.33/workspace.png)保留浅蓝渐变、电脑切换、四种筛选、按项目折叠的对话和底部四个入口。数量、时间、展开状态和运行图标随当前数据变化。320 dp 下筛选项允许上下两行，保留触控范围。
-- [聊天页](design/review/0.9.33/timeline.png)保留用户消息、助手正文、执行节点和审批卡。命令卡增加工作目录。只有可识别的 PowerShell 前缀才显示该名称。步骤耗时、文件名和增删行数来自电脑，缺少对应字段时隐藏。
-- [账号管理](design/review/0.9.33/admin.png)把分类、搜索和状态筛选放在列表前。用户中心默认打开全部账号，管理中心默认打开待审批。另查深色外观、长名称、放大字体、空列表和失败重试。
+- [工作空间](review/0.9.33/workspace.png)保留浅蓝渐变、电脑切换、四种筛选、按项目折叠的对话和底部四个入口。数量、时间、展开状态和运行图标随当前数据变化。320 dp 下筛选项允许上下两行，保留触控范围。
+- [聊天页](review/0.9.33/timeline.png)保留用户消息、助手正文、执行节点和审批卡。命令卡增加工作目录。只有可识别的 PowerShell 前缀才显示该名称。步骤耗时、文件名和增删行数来自电脑，缺少对应字段时隐藏。
+- [账号管理](review/0.9.33/admin.png)把分类、搜索和状态筛选放在列表前。用户中心默认打开全部账号，管理中心默认打开待审批。另查深色外观、长名称、放大字体、空列表和失败重试。
 
 ## 修订和复测
 

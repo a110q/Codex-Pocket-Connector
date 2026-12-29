@@ -1,6 +1,6 @@
 # Codex Pocket 0.9.27（86）本地验收记录
 
-本次按 [DSH Go 对照与 Codex 兼容调查](pocket-compatibility-0.9.26.1.md) 调整手机操作及电脑连接器。交互规则见 [DESIGN.md](../DESIGN.md)。本页记录本地验收，线上版本以 [GitHub Releases](https://github.com/a110q/Codex-Pocket-Connector/releases/latest) 和应用内签名清单为准。
+本次按 [DSH Go 对照与 Codex 兼容调查](pocket-compatibility-0.9.26.1.md) 调整手机操作及电脑连接器。交互规则见 [DESIGN.md](../design/DESIGN.md)。本页记录本地验收，线上版本以 [GitHub Releases](https://github.com/a110q/Codex-Pocket-Connector/releases/latest) 和应用内签名清单为准。
 
 ## 手机实际操作
 

@@ -130,7 +130,7 @@ export function parseWriterProcesses(output) {
 
 async function readWindowsWriters(filenames) {
   const executable = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const script = path.join(import.meta.dirname, 'scripts/read-runtime-writers.ps1');
+  const script = path.join(import.meta.dirname, '../scripts/read-runtime-writers.ps1');
   const output = await new Promise((resolve, reject) => {
     const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '', failed = false;

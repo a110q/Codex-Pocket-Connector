@@ -4,7 +4,7 @@ import {promises as fs} from 'node:fs';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {WorkspaceTools} from '../workspace-tools.mjs';
+import {WorkspaceTools} from '../src/workspace-tools.mjs';
 const exec=promisify(execFile);
 async function fixture(t){await fs.mkdir('.private',{recursive:true});const root=await fs.mkdtemp(path.resolve('.private/workspace-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const adapter={listProjects:async()=>({projects:[{projectId:'p',path:root,hostId:'local'}]}),storedState:async()=>({cwd:root})};const run=(command,argv,options={})=>exec(command,argv,{...options,env:{...process.env,...options.env,GIT_CEILING_DIRECTORIES:path.dirname(root)}});return {root,w:new WorkspaceTools(adapter,{run}),args:{projectId:'p'},git:async(...args)=>(await run('git',args,{cwd:root})).stdout};}
 test('project tree/search paginates and never traverses private directories or symlinks',async t=>{const {root,w,args}=await fixture(t);await fs.mkdir(path.join(root,'src'));await fs.mkdir(path.join(root,'.private'));await fs.writeFile(path.join(root,'src/a b.kt'),'hello');await fs.writeFile(path.join(root,'.private/secret'),'hidden');await fs.symlink('/etc',path.join(root,'outside'));

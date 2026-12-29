@@ -10,7 +10,7 @@ export function compareVersions(a, b) {
   for (let i = 0; i < 4; i++) if ((left[i] ?? 0n) !== (right[i] ?? 0n)) return (left[i] ?? 0n) > (right[i] ?? 0n) ? 1 : -1;
   return 0;
 }
-const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 export const PRODUCT_VERSION = manifest.pocketVersion ?? manifest.version;
 export const BUILD_NUMBER = manifest.pocketBuild ?? 1;
 versionParts(PRODUCT_VERSION);

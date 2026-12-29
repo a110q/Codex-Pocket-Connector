@@ -1,8 +1,7 @@
 import { PRODUCT_VERSION } from './version.mjs';
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { Enrollment, ConnectorAccount, connectorPaths, readJson, writePrivate, validateDefaults, connectionCommand, companionStatus, missingCapabilities, diagnose } from './connector-core.mjs';
@@ -16,7 +15,7 @@ import { ConnectorRuntime } from './connector-runtime.mjs';
 import { UpdateManager, loadUpdateConfig, revealUpdate } from './updates.mjs';
 import { collectConnectionDiagnostics, saveConnectionDiagnostics, safeDiagnosticDetails } from './connection-diagnostics.mjs';
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(import.meta.dirname, '..');
 const hashScript = html => createHash('sha256').update(html.match(/<script>([\s\S]*?)<\/script>/)[1]).digest('base64');
 export async function startConnector({ paths = connectorPaths(), defaults, port = 43786, managerPort = 43787, root = ROOT, request, status = companionStatus, runtime = new ConnectorRuntime(), installation = new CodexInstallation(paths.state), desktopSharing = new DesktopSharing(installation), updates = new UpdateManager({ config:loadUpdateConfig(root), directory:resolve(paths.state,'updates') }), revealDiagnostics = revealUpdate, onShutdown } = {}) {
   const profiles = new RelayProfiles(paths, defaults);
@@ -57,10 +56,10 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
     const response = await fetch(`http://127.0.0.1:${currentPort(config)}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${config.managerToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(5000) });
     const data = await response.json(); if (!response.ok) throw new Error(data.error || '配对服务尚未就绪'); return data;
   };
-  let html = readFileSync(resolve(root, 'connector.html'), 'utf8').replace('/* POCKET_GLASS_OPTICS */', () => readFileSync(resolve(root, 'liquid-glass.js'), 'utf8'));
+  let html = readFileSync(resolve(root, 'src/web/connector.html'), 'utf8').replace('/* POCKET_GLASS_OPTICS */', () => readFileSync(resolve(root, 'src/web/liquid-glass.js'), 'utf8'));
   // Both local pages use one review component. Insert only the static fragments
   // before hashing the script; filenames and request data never enter the HTML.
-  const manager = readFileSync(resolve(root, 'manager.html'), 'utf8');
+  const manager = readFileSync(resolve(root, 'src/web/manager.html'), 'utf8');
   for (const kind of ['STYLE', 'MARKUP', 'SCRIPT']) {
     const marker = name => kind === 'MARKUP' ? '<!-- ' + name + ' -->' : '/* ' + name + ' */';
     const key = 'FILE_REVIEW_' + kind;

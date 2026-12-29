@@ -2,9 +2,9 @@ import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { X509Certificate } from 'node:crypto';
 import { fixture } from './connector-fixture.mjs';
-import { startConnector } from '../../connector-server.mjs';
-import { writePrivate } from '../../connector-core.mjs';
-import { secret } from '../../protocol.mjs';
+import { startConnector } from '../../src/connector-server.mjs';
+import { writePrivate } from '../../src/connector-core.mjs';
+import { secret } from '../../src/protocol.mjs';
 
 const f=await fixture(),password='Local-ui-test-password-060';
 await f.call('/api/admin/bootstrap',{username:'owner',password,displayName:'隔离测试管理员'},f.admin);

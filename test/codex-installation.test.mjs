@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CodexInstallation, resolveCodexCLI } from '../codex-installation.mjs';
+import { CodexInstallation, resolveCodexCLI } from '../src/codex-installation.mjs';
 
 test('Windows CLI discovery separates a moved Node runtime from standard and selected Codex installs',()=>{
   const cli='D:\\软件 安装\\Codex\\app\\resources\\codex.exe';

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CipherChannel, secret, deriveKey, validateCommand, digest } from '../protocol.mjs';
+import { CipherChannel, secret, deriveKey, validateCommand, digest } from '../src/protocol.mjs';
 import { randomUUID } from 'node:crypto';
 
 test('mobile and desktop encrypt in separate directions and reject tampering and replay', () => {

@@ -6,11 +6,11 @@ import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import WebSocket from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
-import { startCompanion } from '../companion.mjs';
-import { startConnector } from '../connector-server.mjs';
-import { StandaloneAdapter } from '../standalone-adapter.mjs';
-import { CipherChannel, digest, secret } from '../protocol.mjs';
-import { PRODUCT_VERSION, BUILD_NUMBER } from '../version.mjs';
+import { startCompanion } from '../src/companion.mjs';
+import { startConnector } from '../src/connector-server.mjs';
+import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
+import { CipherChannel, digest, secret } from '../src/protocol.mjs';
+import { PRODUCT_VERSION, BUILD_NUMBER } from '../src/version.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(condition, timeout = 2000) {

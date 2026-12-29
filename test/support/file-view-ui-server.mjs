@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixture } from './connector-fixture.mjs';
-import { digest, secret } from '../../protocol.mjs';
+import { digest, secret } from '../../src/protocol.mjs';
 
 // Small self-contained multi-page vector PDF, including a distinct page number.
 function document() {

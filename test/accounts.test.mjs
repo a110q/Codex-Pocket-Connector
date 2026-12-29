@@ -4,14 +4,14 @@ import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
-import { secret, digest, CipherChannel } from '../protocol.mjs';
-import { ConnectorAccount, Enrollment, readJson } from '../connector-core.mjs';
-import { relayRequest } from '../companion.mjs';
+import { secret, digest, CipherChannel } from '../src/protocol.mjs';
+import { ConnectorAccount, Enrollment, readJson } from '../src/connector-core.mjs';
+import { relayRequest } from '../src/companion.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { startConnector } from '../connector-server.mjs';
-import { ConnectorRuntime } from '../connector-runtime.mjs';
+import { startConnector } from '../src/connector-server.mjs';
+import { ConnectorRuntime } from '../src/connector-runtime.mjs';
 
 const pass = 'Test-only-long-password-429';
 async function setup(t) {

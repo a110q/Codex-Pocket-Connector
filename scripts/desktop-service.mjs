@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { processIdentity, openBrowser } from '../platform.mjs';
+import { processIdentity, openBrowser } from '../src/platform.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const state = resolve(process.env.POCKET_STATE_DIR ?? (process.env.POCKET_CONFIG ? dirname(process.env.POCKET_CONFIG) : resolve(root, '.private')));
@@ -46,7 +46,7 @@ try {
       }
       mkdirSync(state, { recursive: true, mode: 0o700 });
       console.log('正在连接桌面 Codex。请保持此 Codex 内置终端运行；可将桌面应用最小化。');
-      const child = spawn(process.execPath, [resolve(root, 'companion.mjs'), 'start'], { cwd: root, stdio: 'inherit' });
+      const child = spawn(process.execPath, [resolve(root, 'src/companion.mjs'), 'start'], { cwd: root, stdio: 'inherit' });
       const record = { root, pid: process.pid, childPid: child.pid, childIdentity: identity(child.pid), identity: identity(process.pid), startedAt: Date.now() };
       writeFileSync(pidFile, JSON.stringify(record), { mode: 0o600 });
       let exited = false, rejected = false;

@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, 
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { FileAccess } from '../companion.mjs';
-import { DocumentAccess, MAX_DELIVERY_BYTES } from '../document-access.mjs';
-import { validateCommand } from '../protocol.mjs';
+import { FileAccess } from '../src/companion.mjs';
+import { DocumentAccess, MAX_DELIVERY_BYTES } from '../src/document-access.mjs';
+import { validateCommand } from '../src/protocol.mjs';
 
 function fixture(t, ext='pdf') {
   const parent=resolve('output/qa-0.9.36-file-review');

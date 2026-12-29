@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fixture } from './support/connector-fixture.mjs';
-import { defaultContacts, validateContacts } from '../contacts.mjs';
-import { secret } from '../protocol.mjs';
+import { defaultContacts, validateContacts } from '../src/contacts.mjs';
+import { secret } from '../src/protocol.mjs';
 
 test('contact defaults contain the supplied QR images and match Android assets',()=>{
   const android=JSON.parse(readFileSync(new URL('../android/app/src/main/assets/contacts.json',import.meta.url)));

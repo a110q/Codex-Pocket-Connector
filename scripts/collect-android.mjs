@@ -1,7 +1,7 @@
-import { BUILD_NUMBER, PRODUCT_VERSION } from '../version.mjs';
+import { BUILD_NUMBER, PRODUCT_VERSION } from '../src/version.mjs';
 import { readFileSync } from 'node:fs';
 import { resolve, basename } from 'node:path';
-import { readJson, validateDefaults } from '../connector-core.mjs';
+import { readJson, validateDefaults } from '../src/connector-core.mjs';
 import { verifyAndroidRelay } from './verify-android-relay.mjs';
 import { publishReleaseFile } from './release-layout.mjs';
 

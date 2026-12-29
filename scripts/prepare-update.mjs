@@ -4,9 +4,9 @@ import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto
 import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { PRODUCT_VERSION, BUILD_NUMBER } from '../version.mjs';
-import { assetName, loadUpdateConfig, verifyRelease } from '../updates.mjs';
-import { readJson, validateDefaults } from '../connector-core.mjs';
+import { PRODUCT_VERSION, BUILD_NUMBER } from '../src/version.mjs';
+import { assetName, loadUpdateConfig, verifyRelease } from '../src/updates.mjs';
+import { readJson, validateDefaults } from '../src/connector-core.mjs';
 import { verifyAndroidRelay } from './verify-android-relay.mjs';
 
 const root=resolve(import.meta.dirname,'..');

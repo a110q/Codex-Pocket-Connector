@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash, createPublicKey, X509Certificate } from 'node:crypto';
-import { validateUpdateConfig } from '../updates.mjs';
+import { validateUpdateConfig } from '../src/updates.mjs';
 
 const arg = name => { const index=process.argv.indexOf(name); if(index<0||!process.argv[index+1])throw Error(`Missing ${name}`);return process.argv[index+1]; };
 const root=resolve(import.meta.dirname,'..');

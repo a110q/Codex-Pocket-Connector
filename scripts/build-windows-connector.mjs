@@ -1,13 +1,14 @@
-import { PRODUCT_VERSION, BUILD_NUMBER, versionParts } from '../version.mjs';
+import { PRODUCT_VERSION, BUILD_NUMBER, versionParts } from '../src/version.mjs';
 import { cpSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { PNG } from 'pngjs';
-import { validateDefaults } from '../connector-core.mjs';
+import { validateDefaults } from '../src/connector-core.mjs';
 import { windowsResources } from './windows-resources.mjs';
-import { validateUpdateConfig } from '../updates.mjs';
+import { validateUpdateConfig } from '../src/updates.mjs';
+import { copyConnectorFiles } from './connector-files.mjs';
 import { releaseDirectory, publishReleaseFile } from './release-layout.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,9 +44,7 @@ export function buildWindowsConnector({ out = releaseDirectory('windows'), confi
   const defaults = validateDefaults(JSON.parse(readFileSync(config, 'utf8')));
   const stage = resolve(root, '.private', `windows-connector-build-${Date.now()}`), name = `Codex-Pocket-Connector-${version}-Windows`, directory = resolve(stage, name), bundle = resolve(directory, 'app');
   mkdirSync(resolve(bundle, 'scripts'), { recursive: true }); mkdirSync(resolve(directory, 'scripts'), { recursive: true }); mkdirSync(out, { recursive: true });
-  const files = ['updates.mjs', 'file-links.mjs', 'document-access.mjs', 'artifact-web-server.mjs', 'version.mjs', 'pocket-scheduler.mjs', 'extensions-tools.mjs', 'workspace-tools.mjs', 'file-uploads.mjs', 'approvals.mjs', 'image-uploads.mjs', 'relay-profiles.mjs', 'companion.mjs', 'connector.mjs', 'connector-server.mjs', 'connector-core.mjs', 'connector-runtime.mjs', 'app-server-client.mjs', 'desktop-sharing.mjs', 'codex-installation.mjs', 'standalone-adapter.mjs', 'desktop-runtime.mjs', 'rollout-runtime.mjs', 'desktop-owner-bridge.mjs', 'platform.mjs', 'lan.mjs', 'relay.mjs', 'accounts.mjs', 'phone-recovery.mjs', 'contacts.mjs', 'contact-defaults.json', 'desktop-adapter.mjs', 'history.mjs', 'protocol.mjs', 'relay-connection.mjs', 'preview-tunnel.mjs', 'manager.html', 'connector.html', 'liquid-glass.js', 'package.json', 'package-lock.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md'];
-  files.push('connection-diagnostics.mjs');
-  for (const file of files) cpSync(resolve(root, file), resolve(bundle, file));
+  copyConnectorFiles(root, bundle);
   const manifest = JSON.parse(readFileSync(resolve(bundle, 'package.json'), 'utf8')); manifest.pocketVersion = version; writeFileSync(resolve(bundle, 'package.json'), JSON.stringify(manifest, null, 2));
   for (const file of ['desktop-service.mjs', 'find-codex-node.ps1', 'windows-state-directory.ps1', 'connect-installed.ps1', 'start-connector.ps1', 'native-window.ps1', 'read-runtime-writers.ps1']) {
     const target = resolve(bundle, 'scripts', file);

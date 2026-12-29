@@ -2,8 +2,8 @@
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fixture } from './connector-fixture.mjs';
-import { digest, secret } from '../../protocol.mjs';
-import { WorkspaceTools } from '../../workspace-tools.mjs';
+import { digest, secret } from '../../src/protocol.mjs';
+import { WorkspaceTools } from '../../src/workspace-tools.mjs';
 const base=resolve('.private/fix-history-html-0.9.9.2');mkdirSync(base,{recursive:true,mode:0o700});
 const f=await fixture();const {config,paths}=await f.enroll('HTML 历史验收');
 const mobileToken=secret();await f.call('/api/pair',{hostId:config.hostId,pairCode:config.pairCode,mobileToken});

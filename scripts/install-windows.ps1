@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 try {
     $pocketSource = Join-Path (Split-Path -Parent $PSScriptRoot) 'app'
-    if (-not (Test-Path -LiteralPath (Join-Path $pocketSource 'connector.mjs') -PathType Leaf)) { throw 'Extract the whole ZIP before starting the installer.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $pocketSource 'src\connector.mjs') -PathType Leaf)) { throw 'Extract the whole ZIP before starting the installer.' }
     $pocketManifest = Get-Content -LiteralPath (Join-Path $pocketSource 'package.json') -Raw | ConvertFrom-Json
     $pocketVersion = $pocketManifest.pocketVersion
     if (-not $pocketVersion) { $pocketVersion = $pocketManifest.version }

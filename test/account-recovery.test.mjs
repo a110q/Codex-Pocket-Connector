@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { fixture } from './support/connector-fixture.mjs';
-import { secret } from '../protocol.mjs';
+import { secret } from '../src/protocol.mjs';
 
 const password = 'Isolated-recovery-test-password';
 async function setup(t) {

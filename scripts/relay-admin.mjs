@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { relayRequest } from '../companion.mjs';
-import { validateDefaults } from '../connector-core.mjs';
+import { relayRequest } from '../src/companion.mjs';
+import { validateDefaults } from '../src/connector-core.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), operation = args.shift();

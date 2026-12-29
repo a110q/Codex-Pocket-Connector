@@ -82,7 +82,7 @@ try {
     $pocketDescriptor = Join-Path $env:POCKET_STATE_DIR ('native-' + [Guid]::NewGuid().ToString('N') + '.json')
     $pocketStart = New-Object Diagnostics.ProcessStartInfo
     $pocketStart.FileName = $pocketNode
-    $pocketStart.Arguments = '"' + (Join-Path $pocketRoot 'connector.mjs') + '" --native --descriptor "' + $pocketDescriptor + '"'
+    $pocketStart.Arguments = '"' + (Join-Path $pocketRoot 'src\connector.mjs') + '" --native --descriptor "' + $pocketDescriptor + '"'
     $pocketStart.WorkingDirectory = $pocketRoot
     $pocketStart.UseShellExecute = $false
     $pocketStart.CreateNoWindow = $true

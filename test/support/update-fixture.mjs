@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign, X509Certificate } from 'node:crypto';
 import https from 'node:https';
-import { assetName } from '../../updates.mjs';
+import { assetName } from '../../src/updates.mjs';
 
 export async function updateFixture({ version='0.9.10', build=36 }={}) {
   const base=resolve('.private/tests');mkdirSync(base,{recursive:true});

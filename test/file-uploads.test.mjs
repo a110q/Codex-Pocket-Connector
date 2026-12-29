@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs, {mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,statSync,createReadStream,appendFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
-import {FileUploads,attachmentText} from '../file-uploads.mjs';
-import {FileAccess} from '../companion.mjs';
-import {digest,validateCommand} from '../protocol.mjs';
+import {FileUploads,attachmentText} from '../src/file-uploads.mjs';
+import {FileAccess} from '../src/companion.mjs';
+import {digest,validateCommand} from '../src/protocol.mjs';
 const MB = 1024 * 1024, CHUNK = 192 * 1024;
 function fixture(t){
   mkdirSync('.private/tests',{recursive:true});

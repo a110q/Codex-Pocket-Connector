@@ -4,10 +4,10 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
-import { RelayProfiles, verifyRelay } from '../relay-profiles.mjs';
-import { startConnector } from '../connector-server.mjs';
-import { Enrollment, readJson } from '../connector-core.mjs';
-import { digest, secret } from '../protocol.mjs';
+import { RelayProfiles, verifyRelay } from '../src/relay-profiles.mjs';
+import { startConnector } from '../src/connector-server.mjs';
+import { Enrollment, readJson } from '../src/connector-core.mjs';
+import { digest, secret } from '../src/protocol.mjs';
 
 test('custom relay validates TLS, host and protocol, isolates identities, and restores built-in pairing',async t=>{
   const a=await fixture(),b=await fixture({allowPairingOnly:true});t.after(()=>a.close());t.after(()=>b.close());

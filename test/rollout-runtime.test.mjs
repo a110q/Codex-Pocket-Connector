@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, appendFile, rm, symlink, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { LifecycleLog, RolloutRuntime, parseOpenWriters, parseWriterProcesses } from '../rollout-runtime.mjs';
-import { CompatibleDesktopRuntime } from '../desktop-runtime.mjs';
+import { LifecycleLog, RolloutRuntime, parseOpenWriters, parseWriterProcesses } from '../src/rollout-runtime.mjs';
+import { CompatibleDesktopRuntime } from '../src/desktop-runtime.mjs';
 
 const at = '2026-12-01T14:00:00.000Z';
 const event = (type, id = 'turn-1') => JSON.stringify({ timestamp: at, type: 'event_msg', payload: { type, turn_id: id, last_agent_message: 'private message never returned' } }) + '\n';

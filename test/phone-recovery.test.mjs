@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import WebSocket from 'ws';
-import { createRelay } from '../relay.mjs';
-import { secret, digest } from '../protocol.mjs';
+import { createRelay } from '../src/relay.mjs';
+import { secret, digest } from '../src/protocol.mjs';
 
 const login = '/api/account/login', request = '/api/account/phone-recovery/request';
 const review = '/api/admin/phone-recovery/decision', desktopReview = '/api/hosts/phone-recovery/decision';

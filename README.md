@@ -43,7 +43,7 @@
 
 [手机直接打开文档](design/review/0.9.36/direct.png) · [办公文件预览](design/review/0.9.36/office.png) · [PDF 和外部应用](design/review/0.9.34/pdf.png) · [上传设置](design/review/0.9.34/limits.png)
 
-[手机审批实测](design/review/0.9.33/approval.png) · [设置与账号管理](design/review/0.9.33/settings.png) · [界面验收](design-qa.md)
+[手机审批实测](design/review/0.9.33/approval.png) · [设置与账号管理](design/review/0.9.33/settings.png) · [界面验收](design/QA.md)
 
 ![电脑连接器选择连接方式](design/review/0.9.25.2/mac-hover.png)
 
@@ -146,7 +146,9 @@ npm ci
 npm test
 ```
 
-- [源码构建与项目目录](docs/DEVELOPMENT.md)：三端构建、自有签名与测试。
+[项目目录](docs/DEVELOPMENT.md#目录) · [连接器与中继源码](src/) · [产品说明](docs/PRODUCT.md) · [设计规范](design/DESIGN.md)
+
+- [源码构建](docs/DEVELOPMENT.md)：三端构建、自有签名与测试。
 - [自建 HTTPS 中继](docs/SELF_HOSTING.md)：证书、环境变量、管理员初始化和客户端配置。
 - [安全反馈](SECURITY.md)：反馈前移除密码、Token、完整二维码和个人对话。
 

@@ -16,18 +16,15 @@
 
 参考项目为 `ccch1mneyyy/dsh-TUI`，核对提交 `bf8a23c717c7b066190ceb39420cb80614fbc184` 的 README 预览、主题源码及 MIT 许可。参考其 Gentle Mist Blue 主题和内容层次，保留 Codex Pocket 原有品牌图标，自行绘制字标与布局。许可已写入根目录 `THIRD_PARTY_NOTICES.md`。
 
-视觉规则见根目录 `DESIGN.md`；实测范围和限制见 [验证记录](verification-0.9.21.md)。
+视觉规则见[设计规范](../design/DESIGN.md)；实测范围和限制见 [验证记录](verification-0.9.21.md)。
 
 ## 实际截图
 
-以下为本轮本地运行截图。账号、电脑、项目及消息内容均来自隔离测试，不是客户数据。
+本轮截图保存在本地 `design/review/0.9.21/` 目录，未随公开源码发布。账号、电脑、项目及消息内容均来自隔离测试。
 
-![电脑深色连接页](../design/review/0.9.21/desktop-dark.png)
-
-![手机连接首页](../design/review/0.9.21/android-landing-light.png)
-
-![手机深色工作空间](../design/review/0.9.21/android-workspace-dark.png)
-
-![手机浅色聊天](../design/review/0.9.21/android-chat-light.png)
+- 电脑深色连接页 `desktop-dark.png`
+- 手机连接首页 `android-landing-light.png`
+- 手机深色工作空间 `android-workspace-dark.png`
+- 手机浅色聊天 `android-chat-light.png`
 
 本轮仅完成本地修改与测试，未制作正式发行包、发布 GitHub 或更新线上服务。

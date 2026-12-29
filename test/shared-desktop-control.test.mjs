@@ -5,14 +5,14 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { StandaloneAdapter } from '../standalone-adapter.mjs';
-import { AppServerClient } from '../app-server-client.mjs';
+import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
+import { AppServerClient } from '../src/app-server-client.mjs';
 import WebSocket, { WebSocketServer } from 'ws';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fixture as relayFixture } from './support/connector-fixture.mjs';
-import { startCompanion } from '../companion.mjs';
-import { CipherChannel, digest, secret } from '../protocol.mjs';
+import { startCompanion } from '../src/companion.mjs';
+import { CipherChannel, digest, secret } from '../src/protocol.mjs';
 
 class SharedBackend extends EventEmitter {
   calls = []; replies = []; connected = 0; closed = 0;

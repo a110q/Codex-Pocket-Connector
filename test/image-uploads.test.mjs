@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ImageUploads } from '../image-uploads.mjs';
-import { digest, validateCommand } from '../protocol.mjs';
+import { ImageUploads } from '../src/image-uploads.mjs';
+import { digest, validateCommand } from '../src/protocol.mjs';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
 test('image uploads are scoped, bounded, integrity checked, durable, and retry idempotent', t=>{
   mkdirSync('.private/tests',{recursive:true});const dir=mkdtempSync(resolve('.private/tests/images-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));

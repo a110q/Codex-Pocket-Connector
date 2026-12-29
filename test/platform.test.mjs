@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { connectorStateDirectory, findDesktopEndpoints, openBrowser, processIdentity, windowsConnectionCommand } from '../platform.mjs';
+import { connectorStateDirectory, findDesktopEndpoints, openBrowser, processIdentity, windowsConnectionCommand } from '../src/platform.mjs';
 
 test('connector state remains per-user on Windows and honors explicit absolute paths', () => {
   assert.equal(connectorStateDirectory({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\User Name\\AppData\\Local' }, home: 'C:\\Users\\User Name' }), 'C:\\Users\\User Name\\AppData\\Local\\Codex Pocket');
@@ -61,7 +61,7 @@ test('Windows browser opening encodes a literal URL and fails on OS errors', () 
 });
 
 test('process ownership identity changes when a PID is reused and never trusts inaccessible processes', () => {
-  const win = created => ({ status: 0, stdout: JSON.stringify({ pid: 123, created, executable: 'C:\\Codex\\node.exe', command: 'node companion.mjs' }) });
+  const win = created => ({ status: 0, stdout: JSON.stringify({ pid: 123, created, executable: 'C:\\Codex\\node.exe', command: 'node src/companion.mjs' }) });
   const first = processIdentity(123, { platform: 'win32', run: () => win('2026-10-24T01:02:03Z') });
   const second = processIdentity(123, { platform: 'win32', run: () => win('2026-10-24T01:02:04Z') });
   assert.match(first, /^[a-f0-9]{64}$/); assert.notEqual(first, second);

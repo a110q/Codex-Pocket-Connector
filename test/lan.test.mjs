@@ -6,10 +6,10 @@ import WebSocket from 'ws';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { fixture } from './support/connector-fixture.mjs';
-import { generateLanCertificate, privateIPv4, prepareLan, startLanRelay, lanAddresses } from '../lan.mjs';
-import { relayRequest } from '../companion.mjs';
-import { secret, digest } from '../protocol.mjs';
-import { readJson } from '../connector-core.mjs';
+import { generateLanCertificate, privateIPv4, prepareLan, startLanRelay, lanAddresses } from '../src/lan.mjs';
+import { relayRequest } from '../src/companion.mjs';
+import { secret, digest } from '../src/protocol.mjs';
+import { readJson } from '../src/connector-core.mjs';
 
 test('LAN certificates use actual IP SANs, an authentic signature and a private key retained only on the computer',async()=>{
  const tls=generateLanCertificate(['192.168.1.12']);const cert=new X509Certificate(tls.cert);

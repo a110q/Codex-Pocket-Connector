@@ -6,8 +6,8 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import WebSocket from 'ws';
-import { startConnector } from '../connector-server.mjs';
-import { CipherChannel, digest, secret } from '../protocol.mjs';
+import { startConnector } from '../src/connector-server.mjs';
+import { CipherChannel, digest, secret } from '../src/protocol.mjs';
 import { fixture } from './support/connector-fixture.mjs';
 
 async function waitFor(get) {
@@ -216,7 +216,7 @@ test('paired phone directly opens only a fresh assistant link with no desktop re
 });
 
 test('the shared review card isolates stale controls, preserves the scroll position and expires without consent', async () => {
-  const html = readFileSync(new URL('../manager.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../src/web/manager.html', import.meta.url), 'utf8');
   const script = html.split('/* FILE_REVIEW_SCRIPT */')[1].split('/* END_FILE_REVIEW_SCRIPT */')[0];
   const nodes = new Map(), decisions = [];
   let now = 10000, tick, finish, refreshes = 0;

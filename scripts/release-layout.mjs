@@ -1,7 +1,7 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
-import { VERSION_PATTERN, versionParts } from '../version.mjs';
+import { VERSION_PATTERN, versionParts } from '../src/version.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const formats = {

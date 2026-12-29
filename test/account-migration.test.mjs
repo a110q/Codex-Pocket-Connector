@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {DatabaseSync} from 'node:sqlite';import {Accounts} from '../accounts.mjs';
+import {DatabaseSync} from 'node:sqlite';import {Accounts} from '../src/accounts.mjs';
 test('the one-computer schema migrates losslessly and supports multiple owned computers',()=>{
   const db=new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE accounts(id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,display_name TEXT NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL,status TEXT NOT NULL,reason TEXT NOT NULL,rejection_reason TEXT NOT NULL DEFAULT '',expires_at INTEGER,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);

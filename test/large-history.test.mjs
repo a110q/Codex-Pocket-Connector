@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { DesktopAdapter, FrameDecoder, encodeFrame, applyPatches } from '../desktop-adapter.mjs';
-import { StandaloneAdapter } from '../standalone-adapter.mjs';
-import { AppServerClient } from '../app-server-client.mjs';
-import { HistoryStore } from '../history.mjs';
+import { DesktopAdapter, FrameDecoder, encodeFrame, applyPatches } from '../src/desktop-adapter.mjs';
+import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
+import { AppServerClient } from '../src/app-server-client.mjs';
+import { HistoryStore } from '../src/history.mjs';
 
 const envelope = (change, owner = 'owner') => ({ type: 'broadcast', method: 'thread-stream-state-changed', version: 11, sourceClientId: owner, params: { hostId: 'local', conversationId: 'qa', change } });
 const state = (text = 'before') => ({ id: 'qa', cwd: '/qa', turnsPagination: { hasLoadedOldest: true }, turns: [{ id: 'turn', status: 'completed', items: [{ id: 'a', type: 'agentMessage', text }] }] });

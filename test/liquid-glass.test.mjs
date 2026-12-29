@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../liquid-glass.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/web/liquid-glass.js', import.meta.url), 'utf8');
 function optics(canvas) {
   const window = {};
   runInNewContext(source, { window, document: { createElement: () => canvas } });

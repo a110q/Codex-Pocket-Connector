@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import WebSocket from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
 import { searchSnapshot } from './support/search-fixture.mjs';
-import { CipherChannel, digest, secret } from '../protocol.mjs';
+import { CipherChannel, digest, secret } from '../src/protocol.mjs';
 
 const until=async(condition)=>{const end=Date.now()+5000;while(!condition()){assert(Date.now()<end,'Timed out waiting for encrypted search');await new Promise(r=>setTimeout(r,10))}};
 test('authorized encrypted search routes only to its computer, reads old originals and never writes a command',async()=>{

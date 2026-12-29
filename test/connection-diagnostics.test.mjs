@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import https from 'node:https';
 import WebSocket, { WebSocketServer } from 'ws';
-import { createDiagnosticLogger, hostReference, safeDiagnosticDetails } from '../connection-diagnostics.mjs';
-import { AppServerClient } from '../app-server-client.mjs';
-import { RelayConnection } from '../relay-connection.mjs';
-import { startCompanion } from '../companion.mjs';
-import { CipherChannel, digest, secret } from '../protocol.mjs';
+import { createDiagnosticLogger, hostReference, safeDiagnosticDetails } from '../src/connection-diagnostics.mjs';
+import { AppServerClient } from '../src/app-server-client.mjs';
+import { RelayConnection } from '../src/relay-connection.mjs';
+import { startCompanion } from '../src/companion.mjs';
+import { CipherChannel, digest, secret } from '../src/protocol.mjs';
 import { fixture } from './support/connector-fixture.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -273,10 +273,13 @@ test('the exact Docker source inventory can start an isolated relay without miss
   const directory = temp(t), dockerfile = readFileSync(new URL('../deploy/Dockerfile', import.meta.url), 'utf8');
   for (const line of dockerfile.split('\n')) {
     if (!line.startsWith('COPY ')) continue;
-    const files = line.slice(5).trim().split(/\s+/); assert.equal(files.pop(), './');
-    for (const file of files) cpSync(new URL('../' + file, import.meta.url), resolve(directory, file));
+    const files = line.slice(5).trim().split(/\s+/), target = files.pop();
+    assert.ok(['./', './src/', './config/'].includes(target));
+    for (const file of files) cpSync(new URL('../' + file, import.meta.url), resolve(directory, target, basename(file)));
   }
-  const { createRelay } = await import(pathToFileURL(resolve(directory, 'relay.mjs')).href);
+  const cmd = JSON.parse(dockerfile.match(/^CMD\s+(.+)$/m)[1]);
+  assert.deepEqual(cmd, ['node', 'src/relay.mjs']);
+  const { createRelay } = await import(pathToFileURL(resolve(directory, cmd[1])).href);
   const rows = [], relay = createRelay({ adminToken: secret(), allowInsecureLocal: true, diagnosticSink: line => rows.push(JSON.parse(line)) });
   t.after(() => relay.close()); await new Promise(resolve => relay.server.listen(0, '127.0.0.1', resolve));
   const result = await fetch(`http://127.0.0.1:${relay.server.address().port}/healthz`).then(response => response.json());

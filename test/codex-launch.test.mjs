@@ -5,8 +5,8 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { mkdirSync, mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { AppServerClient } from '../app-server-client.mjs';
-import { CodexInstallation } from '../codex-installation.mjs';
+import { AppServerClient } from '../src/app-server-client.mjs';
+import { CodexInstallation } from '../src/codex-installation.mjs';
 
 const first = 'C:\\Test Codex A\\resources\\codex.exe';
 const second = 'D:\\Test Codex B\\resources\\codex.exe';

@@ -59,7 +59,7 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
         guard let resources = Bundle.main.resourceURL else { showError("应用文件不完整，请重新解压安装包。"); return }
         let root = resources.appendingPathComponent("connector").path
         let process = Process(); process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-c", "set -e; cd \"$1\"; source scripts/find-codex-node.sh; exec \"$POCKET_NODE\" connector.mjs --native", "--", root]
+        process.arguments = ["-c", "set -e; cd \"$1\"; source scripts/find-codex-node.sh; exec \"$POCKET_NODE\" src/connector.mjs --native", "--", root]
         var env = ProcessInfo.processInfo.environment
         for key in ["CODEX_THREAD_ID", "CODEX_DESKTOP_CONTEXT_THREAD_ID", "CODEX_APP_TOOLS_PIPE_PATH"] { env.removeValue(forKey: key) }
         process.environment = env

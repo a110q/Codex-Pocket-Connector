@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HistoryStore } from '../history.mjs';
-import { normalizeSnapshot } from '../desktop-adapter.mjs';
-import { validateCommand, MUTATIONS, MAX_FRAME } from '../protocol.mjs';
+import { HistoryStore } from '../src/history.mjs';
+import { normalizeSnapshot } from '../src/desktop-adapter.mjs';
+import { validateCommand, MUTATIONS, MAX_FRAME } from '../src/protocol.mjs';
 import { randomUUID } from 'node:crypto';
 import { searchSnapshot } from './support/search-fixture.mjs';
 

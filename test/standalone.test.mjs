@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { AppServerClient, findCodexCLI } from '../app-server-client.mjs';
-import { StandaloneAdapter } from '../standalone-adapter.mjs';
-import { DesktopAdapter } from '../desktop-adapter.mjs';
+import { AppServerClient, findCodexCLI } from '../src/app-server-client.mjs';
+import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
+import { DesktopAdapter } from '../src/desktop-adapter.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
@@ -516,7 +516,7 @@ test('worker handoff closes only the idle chat and routes equal approval IDs to 
   assert(a.ownedThreads.has('two')); assert.equal(await a.releaseThread('two'), false);
 });
 test('connector UI has no dangling controls or manually entered caller chat ID', () => {
-  const html=readFileSync(new URL('../connector.html',import.meta.url),'utf8');
+  const html=readFileSync(new URL('../src/web/connector.html',import.meta.url),'utf8');
   const ids=new Set([...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]));
   for(const m of html.matchAll(/\$\('([^']+)'\)/g)){const id=m[1].match(/^#([\w-]+)/)?.[1];if(id)assert(ids.has(id),'Missing control: '+m[1]);}
   assert(!ids.has('context'));assert(ids.has('connect'));assert(ids.has('qr'));

@@ -4,11 +4,11 @@ import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { resolve } from 'node:path';
 import { fixture } from './support/connector-fixture.mjs';
-import { prepareLan, lanAddresses } from '../lan.mjs';
-import { ConnectorRuntime } from '../connector-runtime.mjs';
-import { readJson, writePrivate } from '../connector-core.mjs';
-import { relayRequest } from '../companion.mjs';
-import { secret, digest } from '../protocol.mjs';
+import { prepareLan, lanAddresses } from '../src/lan.mjs';
+import { ConnectorRuntime } from '../src/connector-runtime.mjs';
+import { readJson, writePrivate } from '../src/connector-core.mjs';
+import { relayRequest } from '../src/companion.mjs';
+import { secret, digest } from '../src/protocol.mjs';
 
 class Adapter extends EventEmitter {
   async connect() { this.ready = true; }

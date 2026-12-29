@@ -21,7 +21,7 @@ import { CLIENT_DIAGNOSTIC_EVENTS, createDiagnosticLogger, clientDiagnosticInfo,
 import { startLanRelay } from './lan.mjs';
 import { CipherChannel, secret, digest, equalHash, validateCommand, isMessage, MUTATIONS, MAX_FRAME } from './protocol.mjs';
 
-const ROOT = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(import.meta.dirname, '..');
 const CONFIG = resolve(process.env.POCKET_CONFIG ?? `${ROOT}/.private/companion.json`);
 export function savePrivate(path, data) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -506,7 +506,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('X-Frame-Options', 'DENY');
     const url = new URL(req.url, 'http://127.0.0.1');
     if (!['127.0.0.1', 'localhost'].includes((req.headers.host ?? '').split(':')[0])) { res.writeHead(403).end(); return; }
-    if (req.method === 'GET' && url.pathname === '/') { res.setHeader('Content-Type','text/html; charset=utf-8'); res.end(readFileSync(`${ROOT}/manager.html`)); return; }
+    if (req.method === 'GET' && url.pathname === '/') { res.setHeader('Content-Type','text/html; charset=utf-8'); res.end(readFileSync(`${ROOT}/src/web/manager.html`)); return; }
     if (req.method === 'GET' && url.pathname === '/assets/logo.png') { res.setHeader('Content-Type','image/png'); res.end(readFileSync(`${ROOT}/design/brand/codex-pocket-logo.png`)); return; }
     if (!equalHash(digest(req.headers.authorization ?? ''), digest(`Bearer ${config.managerToken}`))) { res.writeHead(401).end('{}'); return; }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');

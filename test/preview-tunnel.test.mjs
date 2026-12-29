@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { gunzipSync } from 'node:zlib';
-import { PreviewTunnel } from '../preview-tunnel.mjs';
+import { PreviewTunnel } from '../src/preview-tunnel.mjs';
 
 async function collect(tunnel, args) {
   const parts = [];

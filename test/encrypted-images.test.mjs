@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import WebSocket from 'ws';
 import {fixture} from './support/connector-fixture.mjs';
-import {CipherChannel,secret,digest} from '../protocol.mjs';
+import {CipherChannel,secret,digest} from '../src/protocol.mjs';
 
 test('actual encrypted companion routes multi-chunk images and text into one adapter call, with replay protection',async t=>{
   const f=await fixture();t.after(()=>f.close());const {paths,config}=await f.enroll('encrypted-images');const mobileToken=secret();

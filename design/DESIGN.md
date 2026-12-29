@@ -199,7 +199,7 @@ components:
 
 参考 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass/tree/eb79ea775ff7f099145a2731c4468dc756337fbf)。电脑连接器的 `liquid-glass.js` 复用 `physics.ts` 与 `refractionMap.ts`，由 `connector-server.mjs` 本地注入并校验脚本摘要；不加载远程资源。`connector.html` 和 `manager.html` 使用原生界面元素，Android 的 `LiquidGlass.kt` 与 `DesignSystem.kt` 适配 Compose，无需 React。MIT 许可保留在本地脚本、`THIRD_PARTY_NOTICES.md` 及 Android 资源 `assets/liquid-glass-LICENSE.txt`。
 
-0.9.26 见 [双端截图](design/review/0.9.26/) 和 [验收记录](docs/verification-0.9.26.md)。历史截图、来源和评审结论只对应当时构建。
+0.9.26 见 [双端截图](review/0.9.26/) 和 [验收记录](../docs/verification-0.9.26.md)。历史截图、来源和评审结论只对应当时构建。
 
 ## Colors
 
@@ -214,7 +214,7 @@ components:
 
 公网用蓝色地球，局域网用青绿色 Wi-Fi，自建中继用橙色服务器。三行的排列和按钮相同，颜色便于快速定位；始终保留不同的图形、中文名称和使用条件。第二步根据本机返回的方式显示同色终端和名称；状态读取失败时恢复中性图标，清空旧名称。是否在线只看状态提示，不从图标颜色推断。
 
-YAML 的 `cloud-`、`lan-`、`selfhost-` 对应 HTML 中各 `data-mode`。`tile-top` 到 `tile` 的同色渐变仅用于小图标底，延续 Mac 应用图标的上亮下深质感，白色线条在两端的对比度均不低于 3:1。`mode-ink` 用于箭头和第二步名称，`tint` 用于悬停、键盘焦点和中继展开。强制颜色模式使用系统色。内嵌 Lucide 图标来源见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+YAML 的 `cloud-`、`lan-`、`selfhost-` 对应 HTML 中各 `data-mode`。`tile-top` 到 `tile` 的同色渐变仅用于小图标底，延续 Mac 应用图标的上亮下深质感，白色线条在两端的对比度均不低于 3:1。`mode-ink` 用于箭头和第二步名称，`tint` 用于悬停、键盘焦点和中继展开。强制颜色模式使用系统色。内嵌 Lucide 图标来源见 [第三方说明](../THIRD_PARTY_NOTICES.md)。
 
 ### Neutral
 

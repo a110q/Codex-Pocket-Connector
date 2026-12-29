@@ -2,9 +2,9 @@
 import http from 'node:http';
 import { writeFileSync,readFileSync,mkdirSync,existsSync } from 'node:fs';
 import { fixture } from './connector-fixture.mjs';
-import { digest, secret } from '../../protocol.mjs';
-import { PreviewTunnel } from '../../preview-tunnel.mjs';
-import {relayRequest} from '../../companion.mjs';
+import { digest, secret } from '../../src/protocol.mjs';
+import { PreviewTunnel } from '../../src/preview-tunnel.mjs';
+import {relayRequest} from '../../src/companion.mjs';
 mkdirSync('.private/preview-095',{recursive:true,mode:0o700});
 const call = PreviewTunnel.prototype.call;
 PreviewTunnel.prototype.call = async function(action,args) {

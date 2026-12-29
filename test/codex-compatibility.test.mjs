@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { AppServerClient } from '../app-server-client.mjs';
-import { StandaloneAdapter } from '../standalone-adapter.mjs';
-import { normalizeSnapshot } from '../desktop-adapter.mjs';
-import { validateCommand } from '../protocol.mjs';
-import { CommandLedger } from '../companion.mjs';
+import { AppServerClient } from '../src/app-server-client.mjs';
+import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
+import { normalizeSnapshot } from '../src/desktop-adapter.mjs';
+import { validateCommand } from '../src/protocol.mjs';
+import { CommandLedger } from '../src/companion.mjs';
 import { randomUUID } from 'node:crypto';
 
 const unknown = method => Object.assign(new Error(`Invalid request: unknown variant \`${method}\`, expected one of \`initialize\`, \`thread/list\``), { code: -32600 });

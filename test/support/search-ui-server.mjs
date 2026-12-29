@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import http from 'node:http';
 import { fixture } from './connector-fixture.mjs';
-import { digest, secret } from '../../protocol.mjs';
+import { digest, secret } from '../../src/protocol.mjs';
 import { searchSnapshot } from './search-fixture.mjs';
 const base=resolve('.private/mobile-batch3-20261211');mkdirSync(base,{recursive:true,mode:0o700});
 const f=await fixture();const peers=[],profiles=[];const controlToken=secret();

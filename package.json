@@ -11,8 +11,8 @@
     "package:mac": "node scripts/build-connector.mjs",
     "package:windows": "node scripts/build-windows-connector.mjs",
     "package:android": "node scripts/collect-android.mjs",
-    "relay": "node relay.mjs",
-    "companion": "node companion.mjs"
+    "relay": "node src/relay.mjs",
+    "companion": "node src/companion.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0",

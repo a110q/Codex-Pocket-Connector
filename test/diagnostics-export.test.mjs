@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import http from 'node:http';
-import { collectConnectionDiagnostics } from '../connection-diagnostics.mjs';
-import { startConnector } from '../connector-server.mjs';
-import { writePrivate } from '../connector-core.mjs';
+import { collectConnectionDiagnostics } from '../src/connection-diagnostics.mjs';
+import { startConnector } from '../src/connector-server.mjs';
+import { writePrivate } from '../src/connector-core.mjs';
 import { fixture } from './support/connector-fixture.mjs';
 
 function temporary(t) {

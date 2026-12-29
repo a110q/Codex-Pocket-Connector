@@ -5,8 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
-import { createRelay } from '../relay.mjs';
-import { secret, CipherChannel, digest } from '../protocol.mjs';
+import { createRelay } from '../src/relay.mjs';
+import { secret, CipherChannel, digest } from '../src/protocol.mjs';
 
 test('relay requires valid credentials, desktop approval, supports encrypted routing and durable revocation', async t => {
   const directory = `.private/tests/${randomUUID()}`; mkdirSync(directory, { recursive: true });

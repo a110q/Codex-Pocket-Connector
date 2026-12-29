@@ -7,10 +7,10 @@ import { resolve, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
-import { generateLanCertificate } from '../../lan.mjs';
-import { createRelay } from '../../relay.mjs';
-import { relayRequest, startCompanion } from '../../companion.mjs';
-import { secret, digest } from '../../protocol.mjs';
+import { generateLanCertificate } from '../../src/lan.mjs';
+import { createRelay } from '../../src/relay.mjs';
+import { relayRequest, startCompanion } from '../../src/companion.mjs';
+import { secret, digest } from '../../src/protocol.mjs';
 
 const loopback = '127.0.0.1';
 const thread = { id: 'qa-upload-limit', hostId: 'local', title: '核对文件上传', status: 'idle' };

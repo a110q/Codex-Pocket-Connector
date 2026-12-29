@@ -12,7 +12,7 @@ try {
     Write-Host '正在打开 Codex Pocket。使用连接器期间，请保持此窗口打开。'
     Push-Location -LiteralPath $pocketRoot
     try {
-        & $pocketNode (Join-Path $pocketRoot 'connector.mjs') 2>> (Join-Path $env:POCKET_STATE_DIR 'connector.log')
+        & $pocketNode (Join-Path $pocketRoot 'src\connector.mjs') 2>> (Join-Path $env:POCKET_STATE_DIR 'connector.log')
         $pocketExitCode = $LASTEXITCODE
     } finally { Pop-Location }
     if ($pocketExitCode -ne 0) { throw '连接器启动失败。请查看本地数据目录中的 connector.log，或联系管理员。' }

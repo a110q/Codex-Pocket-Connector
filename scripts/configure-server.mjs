@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { validateDefaults } from '../connector-core.mjs';
+import { validateDefaults } from '../src/connector-core.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);

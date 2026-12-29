@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync, existsSync, mkdirSync, statSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { once } from 'node:events';
@@ -8,23 +8,40 @@ import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
+import { pathToFileURL } from 'node:url';
+import { copyConnectorFiles } from '../scripts/connector-files.mjs';
 import { fixture } from './support/connector-fixture.mjs';
-import { Enrollment, readJson, connectionCommand, diagnose } from '../connector-core.mjs';
-import { startConnector } from '../connector-server.mjs';
-import { relayRequest } from '../companion.mjs';
-import { secret, digest, CipherChannel } from '../protocol.mjs';
+import { Enrollment, readJson, connectionCommand, diagnose } from '../src/connector-core.mjs';
+import { startConnector } from '../src/connector-server.mjs';
+import { relayRequest } from '../src/companion.mjs';
+import { secret, digest, CipherChannel } from '../src/protocol.mjs';
+
+test('desktop package starts with its own web assets and public defaults', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const bundle = resolve(f.directory, 'desktop package');
+  copyConnectorFiles(resolve(import.meta.dirname, '..'), bundle);
+  for (const name of ['.private', 'connector-defaults.json', 'update-defaults.json', 'config/relay.env.example']) {
+    assert(!existsSync(resolve(bundle, name)), name);
+  }
+  const server = await import(pathToFileURL(resolve(bundle, 'src/connector-server.mjs')));
+  const app = await server.startConnector({ paths: f.paths('local'), defaults: f.defaults, port: 0 });
+  f.apps.push(app);
+  const response = await fetch(app.url);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<title>Codex Pocket<\/title>/);
+  assert(!html.includes('/* POCKET_GLASS_OPTICS */'));
+});
 
 test('native launch failures report only diagnostic codes and close the unannounced listener', async t => {
   const f = await fixture(); t.after(() => f.close());
   const source = resolve(import.meta.dirname, '..'), root = resolve(f.directory, 'package');
   const state = resolve(f.directory, 'isolated state');
   mkdirSync(root); mkdirSync(state);
-  for (const file of readdirSync(source).filter(file => /\.mjs$/.test(file) || ['package.json','connector.html','manager.html','liquid-glass.js','contact-defaults.json'].includes(file))) {
-    copyFileSync(resolve(source, file), resolve(root, file));
-  }
+  copyConnectorFiles(source, root);
   writeFileSync(resolve(root, 'connector-defaults.json'), JSON.stringify(f.defaults));
   const descriptor = resolve(f.directory, 'ready.json');
-  const run = extra => spawnSync(process.execPath, [resolve(root, 'connector.mjs'), '--native', '--descriptor', descriptor], {
+  const run = extra => spawnSync(process.execPath, [resolve(root, 'src/connector.mjs'), '--native', '--descriptor', descriptor], {
     cwd: root, env: { ...process.env, POCKET_STATE_DIR: state, POCKET_MANAGER_PORT: '43787', ...extra }, encoding: 'utf8', timeout: 15000
   });
   const corrupt = '{"token":"should-not-appear-in-diagnostics",';
@@ -109,7 +126,7 @@ test('connector uses authenticated TLS registration and manager status, blocks f
   const app=await startConnector({paths,defaults:f.defaults,port:0});t.after(()=>app.close());const base=`http://127.0.0.1:${app.server.address().port}`;
   const page = await fetch(base);
   const script = (await page.text()).match(/<script>([\s\S]*?)<\/script>/)[1];
-  assert.ok(script.includes(readFileSync(new URL('../liquid-glass.js', import.meta.url), 'utf8')));
+  assert.ok(script.includes(readFileSync(new URL('../src/web/liquid-glass.js', import.meta.url), 'utf8')));
   const hash = createHash('sha256').update(script).digest('base64');
   assert.ok(page.headers.get('content-security-policy').includes(`script-src 'sha256-${hash}';`));
   const api=async(path,body,extra={})=>{const response=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${app.token}`,...(body?{'Content-Type':'application/json'}:{}),...extra},body:body?JSON.stringify(body):undefined});return{status:response.status,body:await response.text()}};

@@ -4,9 +4,9 @@ import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import WebSocket from 'ws';
 import { fixture } from './support/connector-fixture.mjs';
-import { secret, digest } from '../protocol.mjs';
-import { Enrollment, writePrivate } from '../connector-core.mjs';
-import { startConnector } from '../connector-server.mjs';
+import { secret, digest } from '../src/protocol.mjs';
+import { Enrollment, writePrivate } from '../src/connector-core.mjs';
+import { startConnector } from '../src/connector-server.mjs';
 
 async function setup(t) {
   const f=await fixture();t.after(()=>f.close());const password='Isolated-device-binding-password';
