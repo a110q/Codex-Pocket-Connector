@@ -345,6 +345,8 @@ class MainActivity : ComponentActivity() {
             Row(Modifier.padding(start=12.dp,end=4.dp).heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
                 if(model.busy&&model.connected){CircularProgressIndicator(Modifier.size(12.dp),strokeWidth=1.5.dp);Spacer(Modifier.width(8.dp))}
                 val hint=when{
+                    model.connectionState==ConnectionState.DESKTOP_RELOCATING -> "正在重连 Codex，结果待核对"
+                    model.connectionState==ConnectionState.DESKTOP_MISSING -> "未找到 Codex，结果待核对"
                     !model.connected->"连接未就绪 · 操作待确认"
                     pendingMessage && model.busy->explanation
                     pendingMessage->"送达待核对，暂勿重发"

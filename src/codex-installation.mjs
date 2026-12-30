@@ -4,8 +4,17 @@ import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync } from '
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { storeSelection, matchStorePackage, queryWindowsPackages } from './windows-codex.mjs';
 
 const execute = promisify(execFile);
+export function standardWindowsRoots(env) {
+  const roots = [];
+  if (env.LOCALAPPDATA) for (const name of ['Programs/Codex', 'Programs/ChatGPT', 'OpenAI/Codex']) {
+    roots.push(path.win32.join(env.LOCALAPPDATA, name));
+  }
+  if (env.ProgramFiles) for (const name of ['Codex', 'ChatGPT']) roots.push(path.win32.join(env.ProgramFiles, name));
+  return roots;
+}
 export function codexCandidates({ selected = '', env = process.env, executable = process.execPath, platform = process.platform } = {}) {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const windows = platform === 'win32';
@@ -26,10 +35,7 @@ export function codexCandidates({ selected = '', env = process.env, executable =
   }
   if(!selected) try { const supplied=JSON.parse(env.POCKET_CODEX_ROOTS || '[]'); if(Array.isArray(supplied)) roots.push(...supplied.filter(x=>typeof x==='string'&&p.isAbsolute(x))); } catch {}
   if (!selected && platform === 'darwin') roots.push('/Applications/Codex.app', '/Applications/ChatGPT.app', p.join(os.homedir(),'Applications/Codex.app'), p.join(os.homedir(),'Applications/ChatGPT.app'));
-  if (!selected && windows) {
-    if (env.LOCALAPPDATA) for(const r of ['Programs/Codex','Programs/ChatGPT','OpenAI/Codex']) roots.push(p.join(env.LOCALAPPDATA,r));
-    if (env.ProgramFiles) for(const r of ['Codex','ChatGPT']) roots.push(p.join(env.ProgramFiles,r));
-  }
+  if (!selected && windows) roots.push(...standardWindowsRoots(env));
   if(!selected) roots.push(p.resolve(p.dirname(executable),'..','..'));
   const names = windows ? ['codex.exe'] : ['codex'];
   const layouts = ['Contents/Resources/codex-cli/bin','Contents/Resources/codex-cli','resources/codex-cli/bin','app/resources/codex-cli/bin','resources/codex-cli','app/resources/codex-cli','resources','app/resources','codex-cli/bin','codex-cli'];
@@ -81,6 +87,13 @@ export class CodexInstallation {
   selected() { return this.record().selectedPath || ''; }
   candidates(selected = this.selected()) {
     const candidates = codexCandidates({ selected, platform:this.platform, env:this.env, executable:this.executable }).filter(this.exists);
+    // A verified auto-discovery can outlive the launcher's snapshot of WindowsApps.
+    if (!selected && this.platform === 'win32') {
+      const saved = this.record();
+      if (saved.storeFamily && saved.storeFamily === storeSelection(saved.binary)?.family && this.exists(saved.binary)) {
+        return [saved.binary, ...candidates.filter(file => file !== saved.binary)];
+      }
+    }
     const record = this.record();
     const preferred = this.confirmedSelection === selected ? this.confirmedBinary : record.selectedPath === selected ? record.binary : null;
     return candidates.includes(preferred) ? [preferred, ...candidates.filter(binary => binary !== preferred)] : candidates;
@@ -99,14 +112,129 @@ export class CodexInstallation {
     }
     return this.confirmedBinary;
   }
-  confirm(binary) { this.confirmedBinary = binary; this.confirmedSelection = this.selected(); this.startupIssue = null; }
+  confirm(binary, registeredRoot) {
+    this.confirmedBinary = binary; this.confirmedSelection = this.selected(); this.startupIssue = null;
+    this.registeredRoot = registeredRoot; this.pendingReplacement = null;
+  }
+  persist(record) {
+    mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const temp = this.file + '.' + randomUUID() + '.tmp';
+    writeFileSync(temp, JSON.stringify(record, null, 2), { mode: 0o600, flag: 'wx' });
+    renameSync(temp, this.file);
+  }
+  async registrations() {
+    // Coalesce a timer tick and a simultaneous reconnect. Never cache a failed lookup for long.
+    if (!this.discovery || Date.now() >= this.refreshAfter) {
+      this.refreshAfter = Date.now() + 5000;
+      this.discovery = queryWindowsPackages(this.run).catch(() => null);
+    }
+    return this.discovery;
+  }
+  async installationChanged() {
+    const binary = this.confirmedBinary;
+    const current = storeSelection(binary);
+    if (!current || this.busy || this.selected() !== this.confirmedSelection) return false;
+    if (!this.exists(binary)) {
+      // A package can disappear immediately after launch. Force the next
+      // launch to re-enumerate rather than reusing that startup response.
+      this.refreshAfter = 0;
+      return true;
+    }
+    if (this.pendingReplacement === binary) return true;
+    if (Date.now() < this.nextInspection) return false;
+    this.nextInspection = Date.now() + 90000;
+    const found = matchStorePackage(await this.registrations(), current.family);
+    if (found && found.root.toLowerCase() !== current.root.toLowerCase() &&
+        this.confirmedBinary === binary && !this.busy && this.selected() === this.confirmedSelection) {
+      this.pendingReplacement = binary;
+      return true;
+    }
+    return false;
+  }
+  async windowsLaunch() {
+    const saved = this.record(), selected = saved.selectedPath || '';
+    const candidates = this.candidates(selected);
+    const pinned = selected || (saved.storeFamily && saved.binary) || this.confirmedBinary;
+    let target = storeSelection(pinned || candidates[0]);
+    if (!target && (selected || candidates.length)) return { candidates };
+    if (!target) {
+      // The Store may already have removed the launcher's only known package.
+      let roots = [];
+      try { roots = JSON.parse(this.env.POCKET_CODEX_ROOTS || '[]'); } catch {}
+      const old = Array.isArray(roots) ? roots.map(storeSelection).filter(Boolean) : [];
+      if (new Set(old.map(row => row.family)).size === 1) target = old[0];
+    }
+    const missing = () => Object.assign(new Error('未找到更新后的 Codex，请在电脑连接器中检查安装位置。'),
+      { code: 'ENOENT', stage: 'discovery', desktopIssue: 'installation-missing' });
+    if (saved.storeFamily && saved.storeFamily !== target?.family) throw missing();
+    const packages = await this.registrations();
+    if (!target) {
+      if (!packages?.length) return { candidates };
+      const families = new Set(packages.map(row => row.family));
+      if (families.size !== 1) throw missing();
+      target = packages[0];
+    }
+    const registered = matchStorePackage(packages, target.family);
+    if (!registered) {
+      // If PowerShell is unavailable, the original working path is still usable.
+      const original = candidates.filter(file => storeSelection(file)?.root.toLowerCase() === target.root.toLowerCase());
+      if (original.length && !packages?.some(row => row.family === target.family)) return { candidates: original };
+      throw missing();
+    }
+    const root = registered.root;
+    const equivalent = path.win32.join(root, target.relative || '');
+    const fromRoot = codexCandidates({ selected: root, platform: 'win32' }).filter(this.exists);
+    const valid = new Set(fromRoot.map(file => file.toLowerCase()));
+    const preferred = selected ? codexCandidates({ selected: equivalent, platform:'win32' }) : candidates;
+    const matched = [...new Set([...preferred.filter(file => valid.has(file.toLowerCase()) && this.exists(file)), ...fromRoot])];
+    if (!matched.length) throw missing();
+    // Persist only after the CLI identifies itself and the app-server handshake succeeds.
+    const explicitApp = /^(?:app\\)?(codex|chatgpt)\.exe$/i.exec(target.relative);
+    let newSelection = selected ? root : '';
+    if (selected && target.relative && preferred.includes(matched[0]) &&
+        (this.exists(equivalent) || equivalent.toLowerCase() === matched[0].toLowerCase())) {
+      newSelection = equivalent;
+    }
+    if (selected && explicitApp) {
+      const gui = [equivalent, path.win32.join(root, explicitApp[1] + '.exe'),
+        path.win32.join(root, 'app', explicitApp[1] + '.exe')].find(this.exists);
+      if (!gui) throw missing();
+      newSelection = gui;
+    }
+    return { candidates: matched, saved, selectedPath: newSelection, storeFamily: registered.family };
+  }
   launchOptions() {
+    let plan;
+    const windows = this.platform === 'win32';
     return {
       platform: this.platform,
-      binaryCandidates: () => this.candidates(),
+      ...(windows ? {
+        installationChanged: () => this.installationChanged(),
+        // Proxy and per-thread processes must use the established installation.
+        connectedLaunch: { binaryCandidates: () => [this.desktopBinary()], onBinaryReady: undefined, onBinaryFailure: undefined },
+      } : {}),
+      binaryCandidates: windows ? async () => {
+        plan = await this.windowsLaunch();
+        return plan.candidates;
+      } : () => this.candidates(),
       checkBinary: (binary, options) => validateCodexCLI(binary, { ...options, run:this.run }),
-      onBinaryReady: binary => this.confirm(binary),
-      onBinaryFailure: error => { this.confirmedBinary = null; this.startupIssue = { code:error.code, stage:error.stage }; },
+      onBinaryReady: binary => {
+        if (plan?.storeFamily) {
+          const record = this.record();
+          if (this.busy || record.selectedPath !== plan.saved.selectedPath || record.binary !== plan.saved.binary ||
+              record.storeFamily !== plan.saved.storeFamily || !plan.candidates.includes(binary) || !this.exists(binary)) {
+            throw new Error('Codex 安装位置已变化，正在重新连接。请勿重复发送。');
+          }
+          const { selectedPath, storeFamily } = plan;
+          if (record.selectedPath !== selectedPath || record.binary !== binary || record.storeFamily !== storeFamily) {
+            try { this.persist({selectedPath, binary, storeFamily}); }
+            catch { throw new Error('无法保存 Codex 安装位置，请检查连接器的写入权限。'); }
+          }
+          this.nextInspection = Date.now() + 90000;
+        }
+        this.confirm(binary, plan?.storeFamily ? storeSelection(binary)?.root : undefined);
+      },
+      onBinaryFailure: error => { this.confirmedBinary = null; this.startupIssue = { code:error.code, stage:error.stage, ...(error.desktopIssue && {desktopIssue:error.desktopIssue}) }; },
     };
   }
   state() {
@@ -127,8 +255,7 @@ export class CodexInstallation {
         catch (error) { failures.push(codexLaunchError(error, this.platform)); }
       }
       if (!binary) throw preferredLaunchError(failures, this.platform);
-      mkdirSync(path.dirname(this.file),{recursive:true,mode:0o700});
-      const temp=this.file+'.'+randomUUID()+'.tmp';writeFileSync(temp,JSON.stringify({selectedPath,binary},null,2),{mode:0o600,flag:'wx'});renameSync(temp,this.file);
+      this.persist({selectedPath, binary});
       this.confirm(binary); return this.state();
     } finally { this.busy=false; }
   }

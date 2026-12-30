@@ -325,9 +325,11 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   const connectionLog = (event, details = {}) => {
     if (localLog(event, { ...details, connectionId: relayConnectionId }) !== false) reportDiagnostic(event, details);
   };
+  let desktopIssue;
+  const issueFor = value => ['installation-changed', 'installation-missing'].includes(value) ? value : undefined;
   const desktopReady = () => {
     if (desktopReadyReported) return;
-    desktopReadyReported = true; lastError = '';
+    desktopReadyReported = true; lastError = ''; desktopIssue = undefined;
     connectionLog('desktop.ready', { desktopReady: true, attempt: desktopAttempt, durationMs: Math.max(0, Date.now() - desktopStarted), recovered: hadDesktopFailure });
     lastDesktopFailure = {}; hadDesktopFailure = false;
   };
@@ -346,8 +348,9 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     if (event.type === 'desktop.ready') desktopReady();
     if (event.type === 'desktop.disconnected') {
       desktopReadyReported = false; hadDesktopFailure = true;
+      desktopIssue = issueFor(event.desktopIssue);
       lastError = event.error || 'Codex 连接已断开，正在自动恢复';
-      connectionLog('desktop.disconnected', { desktopReady: false, ...lastDesktopFailure });
+      connectionLog('desktop.disconnected', { desktopReady: false, ...lastDesktopFailure, desktopIssue });
     }
     if (event.type === 'runtime.unavailable') connectionLog('runtime.unavailable');
     if (event.type === 'threads.status') connectionLog('runtime.updated', { threads: event.threads.length, active: event.threads.filter(thread => thread.status === 'active').length });
@@ -371,6 +374,10 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   };
   adapter.on('diagnostic', adapterDiagnostic);
   async function connectDesktop() {
+    if (!stopping && adapter.ready && adapter.options?.installationChanged && !ledger.pending.size) {
+      try { await adapter.refreshInstallation(() => !stopping && !ledger.pending.size); }
+      catch (error) { connectionLog('appserver.discovery.failed', diagnosticError(error)); }
+    }
     if (stopping || adapter.ready) return;
     if (desktopConnecting) return desktopConnecting;
     desktopReadyReported = false;
@@ -388,9 +395,10 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           send({ type: 'event', event: { type: 'desktop.ready', capabilities: adapter.diagnostics().capabilities } });
         }
       } catch (e) { if (!stopping) {
-        lastError = `Codex: ${e.message}`; hadDesktopFailure = true;
+        desktopIssue = issueFor(e.desktopIssue);
+        lastError = 'Codex: ' + e.message; hadDesktopFailure = true;
         const currentError = diagnosticError(e);
-        lastDesktopFailure = { stage: 'connect', ...attemptFailure, ...currentError, ...(currentError.code === 'UNKNOWN' && attemptFailure.code ? { code: attemptFailure.code } : {}) };
+        lastDesktopFailure = { stage: 'connect', desktopIssue, ...attemptFailure, ...currentError, ...(currentError.code === 'UNKNOWN' && attemptFailure.code ? { code: attemptFailure.code } : {}) };
         connectionLog('desktop.connect.failed', { ...lastDesktopFailure, attempt: desktopAttempt, durationMs: Date.now() - desktopStarted, desktopReady: false });
       } }
       finally { desktopConnecting = null; }
@@ -446,14 +454,14 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           // Transport readiness must not wait for a slow or restarting Codex.
           send({ type: 'hello', host: { id: config.hostId, name: config.name },
             connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER, ...uploadPolicy(),
-            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.directOpen': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
+            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.directOpen': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, desktopIssue, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
           connectionLog('hello.sent', { desktopReady: adapter.ready });
           void connectDesktop(); return;
         }
         if (!channel || payload.channel !== channel) return;
         if (payload.type === 'ping') {
           if (typeof payload.id !== 'string' || !payload.id.length || payload.id.length > 80) return;
-          send({ type: 'pong', id: payload.id, desktopReady: adapter.ready, error: lastError });
+          send({ type: 'pong', id: payload.id, desktopReady: adapter.ready, desktopIssue, error: lastError });
           connectionLog('ping.replied', { desktopReady: adapter.ready });
           void connectDesktop(); return;
         }

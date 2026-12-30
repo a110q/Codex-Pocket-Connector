@@ -37,6 +37,8 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
     private var probeRetry:ScheduledFuture<*>?=null
     private var probeId:String?=null
     private var welcome:JSONObject?=null
+    private var waitingState:ConnectionState?=null
+    private var waitingError=""
     private var supportsProbe=false
     @Volatile var ready = false; private set
 
@@ -55,6 +57,7 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
                 try {
                     val frame = JSONObject(text)
                     if (frame.optString("type") == "status") {
+                        waitingState=null;waitingError=""
                         if (frame.optBoolean("peerOnline")) {
                             note("peer.online")
                             // The initial hello is already in flight. A relay
@@ -74,7 +77,10 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
                             note("hello.received ready=${payload.optBoolean("desktopReady")} attempts=$helloAttempts")
                             cancelHandshake();cancelHelloRetry();welcome=payload;supportsProbe=payload.optJSONObject("capabilities")?.optBoolean("connection.ping")==true
                             if(payload.optString("connectionError")=="clock-skew"){onEvent(payload);finish(ConnectionState.CLOCK_SKEW);return}
-                            ready = payload.optBoolean("desktopReady"); onStatus(if (ready) ConnectionState.READY else ConnectionState.DESKTOP_UNAVAILABLE); onEvent(payload);scheduleProbe()
+                            waitingState=null;waitingError=""
+                            if(payload.optBoolean("desktopReady")){ready=true;onStatus(ConnectionState.READY)}
+                            else markWaiting(payload)
+                            onEvent(payload);scheduleProbe()
                         }
                         "pong" -> acceptProbe(payload)
                         "response" -> complete(payload.optString("id"),(payload.optJSONObject("result") ?: JSONObject()).put("_confirmed", true).put("_uncertain", payload.optBoolean("uncertain")), payload.optString("error").takeIf { it.isNotBlank() })
@@ -88,7 +94,7 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
                                     .put("uploadRevision",limit.opt("uploadRevision")) }
                             }
                             if (eventType == "desktop.ready") { cancelHandshake();markReady();scheduleProbe() }
-                            if (eventType == "desktop.disconnected") { ready = false; onStatus(ConnectionState.DESKTOP_DISCONNECTED);failPending("电脑上的 Codex 已断开；操作结果待确认");scheduleProbe() }
+                            if (eventType == "desktop.disconnected") { markWaiting(payload.getJSONObject("event"),disconnected=true);scheduleProbe() }
                             if (eventType == "desktop.incompatible") finish(ConnectionState.INCOMPATIBLE)
                             onEvent(payload)
                         }
@@ -149,12 +155,30 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
         probeRetry?.cancel(false);probeRetry=null
         probeDeadline?.cancel(false);probeDeadline=null;probeId=null
         if(payload.optBoolean("desktopReady")){if(!ready)markReady()}
-        else if(ready){ready=false;onStatus(ConnectionState.DESKTOP_UNAVAILABLE);failPending("电脑上的 Codex 已断开；操作结果待确认")}
+        else if(markWaiting(payload)){
+            // A new installation problem can appear after an earlier failed
+            // probe. Update the explanation without replaying a full greeting.
+            onEvent(JSONObject().put("type","desktop.status").put("error",waitingError))
+        }
         scheduleProbe()
     }
+    private fun markWaiting(payload:JSONObject,disconnected:Boolean=false):Boolean{
+        val error=payload.opt("error") as? String ?: ""
+        val state=desktopWaitingState(payload.opt("desktopIssue") as? String ?: "",error,disconnected)
+        val wasReady=ready
+        ready=false
+        val changed=waitingState!=state||waitingError!=error
+        if(waitingState!=state){
+            note("desktop.waiting state=${state.name}")
+            onStatus(state)
+        }
+        waitingState=state;waitingError=error
+        if(wasReady)failPending("电脑上的 Codex 已断开，操作结果待确认。请勿重复发送。")
+        return changed
+    }
     private fun markReady(){
-        val changed=!ready;ready=true;onStatus(ConnectionState.READY)
-        if(changed)onEvent(JSONObject(welcome?.toString()?:"{}").put("type","hello").put("desktopReady",true).put("error",""))
+        val changed=!ready;waitingState=null;waitingError="";ready=true;onStatus(ConnectionState.READY)
+        if(changed)onEvent(JSONObject(welcome?.toString()?:"{}").put("type","hello").put("desktopReady",true).put("error","").apply{remove("desktopIssue")})
     }
     @Synchronized private fun complete(id:String,result:JSONObject?,error:String?){val request=pending.remove(id)?:return;request.timeout?.cancel(false);request.callback(result,error)}
     private fun failPending(message:String) {

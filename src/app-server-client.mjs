@@ -75,10 +75,15 @@ export class AppServerClient extends EventEmitter {
     for (const key of ['CODEX_THREAD_ID', 'CODEX_DESKTOP_CONTEXT_THREAD_ID', 'CODEX_APP_TOOLS_PIPE_PATH']) delete env[key];
     let candidates;
     try {
-      candidates = this.binaryCandidates ? (typeof this.binaryCandidates === 'function' ? this.binaryCandidates() : this.binaryCandidates)
+      candidates = this.binaryCandidates ? (typeof this.binaryCandidates === 'function' ? await this.binaryCandidates() : this.binaryCandidates)
         : this.binary ? [this.binary] : codexCandidates({ env:this.env, platform:this.platform }).filter(existsSync);
     }
-    catch (error) { this.diagnostic('appserver.discovery.failed', { ...diagnosticError(error), stage: 'discovery' }); throw error; }
+    catch (error) {
+      current();
+      this.diagnostic('appserver.discovery.failed', { ...diagnosticError(error), stage: 'discovery' });
+      this.onBinaryFailure?.(error); throw error;
+    }
+    current();
     const failures = [];
     const check = this.checkBinary ?? ((!this.binary || this.binaryCandidates) ? validateCodexCLI : null);
     for (const [index, binary] of [...new Set(candidates)].entries()) {
@@ -95,7 +100,9 @@ export class AppServerClient extends EventEmitter {
       }
       try {
         await this.startProcess(binary, env, index+1); current();
-        this.onBinaryReady?.(binary); return;
+        try { this.onBinaryReady?.(binary); }
+        catch (error) { this.close(); throw error; }
+        return;
       } catch (error) {
         // Only a child that never started may be replaced. Initialization,
         // business requests, and existing conversation writers are not retried.

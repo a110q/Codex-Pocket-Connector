@@ -48,6 +48,58 @@ class ConnectionRecoveryTest {
         Assert.assertEquals(1,peer.opens.get());Assert.assertEquals(1,peer.hellos.get())
         Assert.assertTrue(peer.probes.get()>0)
     }
+    @Test fun installationProgressChangesOnProbesBeforeCodexIsReady(){
+        peer.desktopReady=false;peer.capabilities.put("connection.ping",true)
+        peer.desktopIssue="installation-changed"
+        peer.desktopError="Codex 安装位置已变化，正在重新连接。请勿重复发送。"
+        val states=CopyOnWriteArrayList<ConnectionState>()
+        val events=CopyOnWriteArrayList<JSONObject>()
+        val log=CopyOnWriteArrayList<String>()
+        val connection=PocketConnection(peer.profile,{states.add(it)},{events.add(it)},2500,150,1000,{log.add(it)})
+        try{
+            connection.connect();until{states.lastOrNull()==ConnectionState.DESKTOP_RELOCATING}
+            Assert.assertFalse(connection.ready)
+            peer.desktopError="未找到更新后的 Codex，请在电脑连接器中检查安装位置。"
+            peer.desktopIssue="installation-missing"
+            until{states.lastOrNull()==ConnectionState.DESKTOP_MISSING&&events.lastOrNull()?.optString("error")==peer.desktopError}
+            Assert.assertFalse(connection.ready)
+            Assert.assertEquals("desktop.status",events.last().getString("type"))
+            peer.desktopReady=true
+            until{connection.ready&&events.lastOrNull()?.optBoolean("desktopReady")==true}
+            Assert.assertEquals("",events.last().getString("error"))
+            Assert.assertFalse(events.last().has("desktopIssue"))
+            Assert.assertTrue(log.none{it.contains("安装位置")})
+            Assert.assertTrue(peer.actions.isEmpty())
+            Assert.assertEquals(1,peer.opens.get());Assert.assertEquals(1,peer.hellos.get())
+        }finally{connection.close()}
+    }
+    @Test fun changedInstallationKeepsDraftAndChecksOnePendingReceiptOnTheOriginalComputer(){
+        peer.capabilities.put("command.status",true).put("connection.ping",true)
+        peer.connectorVersion=BuildConfig.VERSION_NAME
+        peer.ignoreMessages=true
+        peer.extra={action,_->if(action=="command.status")JSONObject().put("state","done").put("result",JSONObject().put("submitted",true))else null}
+        start();until{model!!.connected}
+        instrumentation.runOnMainSync{model!!.openThread(JSONObject().put("id","local-network-test").put("hostId","local"))}
+        until{!model!!.loadingThread}
+        instrumentation.runOnMainSync{model!!.send("已送达但回执暂时丢失")}
+        until{peer.messages.size==1}
+        peer.desktopReady=false
+        peer.event(JSONObject().put("type","desktop.disconnected").put("desktopIssue","installation-changed")
+            .put("error","Codex 安装位置已变化，正在重新连接。请勿重复发送。"))
+        until{model!!.connectionState==ConnectionState.DESKTOP_RELOCATING&&!model!!.busy}
+        Assert.assertFalse(model!!.connected)
+        Assert.assertNotNull(model!!.pendingOperation)
+        Assert.assertEquals(BuildConfig.VERSION_NAME,model!!.connectorRelease?.version)
+        instrumentation.runOnMainSync{model!!.draft="恢复后继续编辑"}
+        val reads=peer.actions.count{it=="thread.read"}
+        peer.desktopReady=true;peer.desktopEvent("desktop.ready")
+        until{model!!.connected&&model!!.pendingOperation==null&&!model!!.loadingThread&&peer.actions.count{it=="thread.read"}>reads}
+        Assert.assertEquals("恢复后继续编辑",model!!.draft)
+        Assert.assertEquals("local-network-test",model!!.selected?.optString("id"))
+        Assert.assertEquals(1,peer.actions.count{it=="command.status"})
+        Assert.assertEquals(1,peer.messages.size);Assert.assertEquals(1,peer.opens.get())
+        Assert.assertNull(model!!.error)
+    }
     @Test fun disconnectedCodexRecoversOnTheSameRelayWithoutResendingAnUncertainMessage(){
         peer.capabilities.put("connection.ping",true)
         start();until{model!!.connected}
@@ -302,6 +354,8 @@ class ConnectionRecoveryTest {
         @Volatile var connectorBuild:Int?=null
         var threadStatuses:JSONObject?=null
         @Volatile var desktopReady=true
+        @Volatile var desktopIssue:String?=null
+        @Volatile var desktopError:String?=null
         @Volatile var ignoreProbes=false
         val probes=AtomicInteger()
         var accountResponse:JSONObject?=null
@@ -346,12 +400,14 @@ class ConnectionRecoveryTest {
                         if(payload.optString("type")=="hello"){
                             channels[webSocket]=channel;val n=hellos.incrementAndGet();if(ignoreHellos||(dropFirstHello&&n==1))return
                             webSocket.send(codec.encode(JSONObject().put("type","hello").put("channel",channel).put("desktopReady",desktopReady)
+                                .put("desktopIssue",desktopIssue).put("error",desktopError)
                                 .put("connectorVersion",connectorVersion).put("connectorBuild",connectorBuild)
                                 .put("capabilities",capabilities).put("threadStatuses",threadStatuses)));return
                         }
                         if(payload.optString("type")=="ping"){
                             val n=probes.incrementAndGet()
-                            if(!ignoreProbes&&!(dropFirstProbe&&n==1))webSocket.send(codec.encode(JSONObject().put("type","pong").put("channel",channel).put("id",payload.getString("id")).put("desktopReady",desktopReady)))
+                            if(!ignoreProbes&&!(dropFirstProbe&&n==1))webSocket.send(codec.encode(JSONObject().put("type","pong").put("channel",channel).put("id",payload.getString("id")).put("desktopReady",desktopReady)
+                                .put("desktopIssue",desktopIssue).put("error",desktopError)))
                             return
                         }
                         val action=payload.getString("action");actions.add(action)

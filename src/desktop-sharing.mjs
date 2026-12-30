@@ -5,6 +5,8 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { AppServerClient } from './app-server-client.mjs';
+import { standardWindowsRoots } from './codex-installation.mjs';
+import { storeSelection } from './windows-codex.mjs';
 
 const execute = promisify(execFile);
 export const localCodexHome = (env = process.env) => path.resolve(env.CODEX_HOME || path.join(env.HOME || homedir(), '.codex'));
@@ -17,7 +19,7 @@ function windowsDrivePath(file) {
   return path.win32.normalize(local).replace(/\\$/, '').toLowerCase();
 }
 
-function windowsGuiPaths(binary, selection) {
+function windowsGuiPaths(binary, selection, registeredRoot, env) {
   const cli = windowsDrivePath(binary);
   const app = cli.match(/^([a-z]:\\.+)\\resources\\(?:codex-cli\\(?:bin\\)?)?codex\.exe$/)?.[1];
   if (!app) return [];
@@ -27,7 +29,16 @@ function windowsGuiPaths(binary, selection) {
   const directory = explicitGui ? path.win32.dirname(selected) : selected;
   const roots = [app];
   // A selected outer executable may ship its CLI inside app\resources.
-  // Only allow the parent when it was explicitly selected as this installation.
+  // An automatically selected outer GUI requires a registered package root.
+  const registered = registeredRoot && windowsDrivePath(registeredRoot);
+  if (registered && path.win32.join(registered, 'app') === app && storeSelection(cli)?.root === registered) roots.push(registered);
+  if (!selection && !registered && env) {
+    // A conventional installation can also place the GUI above app. Accept
+    // that layout only under the same fixed local roots as CLI discovery.
+    const defaults = standardWindowsRoots(env).map(windowsDrivePath);
+    const parent = path.win32.dirname(app);
+    if (path.win32.basename(app) === 'app' && defaults.includes(parent)) roots.push(parent);
+  }
   if (directory && path.win32.join(directory, 'app') === app) roots.push(directory);
   else if (directory && directory !== app && directory !== cli && !cli.startsWith(directory + '\\')) return [];
   const names = roots.flatMap(root => ['codex.exe', 'chatgpt.exe'].map(name => path.win32.join(root, name)));
@@ -86,7 +97,7 @@ export class DesktopSharing {
       // The CLI we started is also called codex.exe. Only count a GUI from
       // the same installation and Windows session, never the CLI itself.
       const binary = this.installation.desktopBinary?.() ?? this.installation.binary();
-      const executables = windowsGuiPaths(binary, this.installation.selected?.() ?? '');
+      const executables = windowsGuiPaths(binary, this.installation.selected?.() ?? '', this.installation.registeredRoot, this.installation.env);
       if (!executables.length) return false;
       const script = `
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -107,6 +118,7 @@ export class DesktopSharing {
         exit 0`;
       const { stdout } = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
         Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 2500, maxBuffer: 32768 });
+      if (this.installation.desktopBinary && this.installation.desktopBinary() !== binary) return false;
       return stdout.split(/\r?\n/).some(file => executables.includes(windowsDrivePath(file)) &&
         (!this.installation.exists || this.installation.exists(file)));
     } catch { return false; }

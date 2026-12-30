@@ -456,7 +456,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             connectionState=state;status = state.label; connected = state.ready
             if(!connected){
                 clearFileLinkCapabilities();interruptFileLink()
-                connectorRelease=null
+                if(!state.waitingForCodex)connectorRelease=null
                 pauseSettingsChecks()
                 snapshotFresh=false;receiptPolling?.cancel();receiptPolling=null
                 if(pendingOperation!=null){busy=false;pendingStatus="连接恢复后会继续确认操作结果。"}
@@ -468,6 +468,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         } }, { event -> handler.post {
             if (connection !== candidate || !foreground) return@post
             when (event.optString("type")) {
+                "desktop.status" -> if(connectionState?.waitingForCodex==true){
+                    error=event.optString("error").takeIf{it.isNotBlank()}
+                }
                 "hello" -> {
                     resetSummaryConnection();resetHistoryRequest()
                     val capabilities=event.optJSONObject("capabilities")

@@ -98,6 +98,32 @@ export class StandaloneAdapter extends DesktopAdapter {
       if (this.ready) { this.ready = false; this.emit('event', { type: 'desktop.disconnected', error: error.message }); }
     });
   }
+  async refreshInstallation(idle) {
+    if (!this.ready || !this.options.installationChanged || this.inspectingInstallation) return;
+    const session = this.initializationAttempt;
+    this.inspectingInstallation = true;
+    try {
+      if (!await this.options.installationChanged()) return;
+      // Recheck after the asynchronous package lookup. Only retire Pocket's idle
+      // catalog/proxy. Never touch a user process, a thread writer or an approval.
+      if (!this.ready || session !== this.initializationAttempt || !idle() || this.connecting ||
+          this.threadQueues.size || this.managementInFlight.size || this.approvals.size ||
+          this.sharedConnecting || this.sharedAttachments.size || this.server.pending?.size ||
+          this.sharedDesktop?.pending?.size || [...this.ownedThreads].some(id => this.serverFor(id) === this.server)) return;
+      this.ready = false;
+      this.stopRuntimeMonitor();
+      this.stopDesktopManagementMonitor();
+      if (this.sharedDesktop) this.disconnectSharedDesktop(this.sharedDesktop);
+      this.sharedRetryAt = 0;
+      this.ipcAvailable = false;
+      this.ipc?.close();
+      this.clearStreamState();
+      this.ownerBridge.reset();
+      this.server.close();
+      this.emit('event', { type: 'desktop.disconnected', desktopIssue: 'installation-changed',
+        error: 'Codex 安装位置已变化，正在重新连接。请勿重复发送。' });
+    } finally { this.inspectingInstallation = false; }
+  }
   async connectDesktop() {
     const attempt = Symbol('Codex initialization'); this.initializationAttempt = attempt;
     const current = () => { if (this.initializationAttempt !== attempt) throw new Error('Codex 初始化已取消'); };
@@ -155,7 +181,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     // The installed CLI owns discovery and permission checks for this endpoint.
     const env = { ...(this.options.env ?? process.env) };
     if (this.options.codexHome) env.CODEX_HOME = this.options.codexHome;
-    return new AppServerClient({ ...this.options, env, controlSocket: undefined, proxy: true, timeoutMs: this.options.sharedTimeoutMs ?? 2500 });
+    return new AppServerClient({ ...this.options, ...this.options.connectedLaunch, env, controlSocket: undefined, proxy: true, timeoutMs: this.options.sharedTimeoutMs ?? 2500 });
   }
   forgetApprovals(client, threadId) {
     for (const [key, server] of this.approvalServers) if (server === client && (threadId == null || this.approvals.get(key)?.params?.threadId === threadId)) {
@@ -295,7 +321,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     try { return await attaching; } finally { if (this.sharedAttachments.get(threadId) === attaching) this.sharedAttachments.delete(threadId); }
   }
   async createThreadServer() {
-    const client = this.options.createThreadServer?.() ?? (this.options.server ? this.server : new AppServerClient(this.options));
+    const client = this.options.createThreadServer?.() ?? (this.options.server ? this.server : new AppServerClient({ ...this.options, ...this.options.connectedLaunch }));
     if (client !== this.server) {
       client.on('notification', message => this.onServerEvent(message));
       client.on('request', message => this.onServerRequest(message, client));

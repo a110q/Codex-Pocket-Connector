@@ -69,7 +69,15 @@ import java.time.format.DateTimeFormatter
             Box(Modifier.size(6.dp).background(if(model.connected)pocketSuccess() else PocketPalette.muted,RoundedCornerShape(50)))
             Spacer(Modifier.width(7.dp))
             Text(model.profile?.computerName()?:"我的电脑",modifier=Modifier.weight(1f,false),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            if(!model.connected){Spacer(Modifier.width(4.dp));Text(if(model.status.contains("离线"))"离线"else"未连接",style=MaterialTheme.typography.bodySmall,color=PocketPalette.muted)}
+            if(!model.connected){
+                val label=when{
+                    model.connectionState==ConnectionState.DESKTOP_MISSING -> "待检查"
+                    model.connectionState?.waitingForCodex==true -> "连接中"
+                    model.connectionState==ConnectionState.COMPUTER_OFFLINE -> "离线"
+                    else -> "未连接"
+                }
+                Spacer(Modifier.width(4.dp));Text(label,style=MaterialTheme.typography.bodySmall,color=PocketPalette.muted)
+            }
             Spacer(Modifier.width(6.dp));CompositionLocalProvider(LocalContentColor provides PocketPalette.muted){PocketIcon("下拉",Modifier.size(12.dp))}
         }
     }

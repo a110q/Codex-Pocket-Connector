@@ -33,6 +33,7 @@ const codes = new Set([
   'PROCESS_EXIT', 'INVALID_JSON', 'FRAME_TOO_LARGE', 'NO_MODELS', 'CODEX_PROTOCOL_MISMATCH',
 ]);
 const enums = {
+  desktopIssue: ['installation-changed', 'installation-missing'],
   role: ['desktop', 'mobile'], platform: ['win32', 'darwin', 'linux', 'freebsd', 'openbsd', 'aix', 'sunos'],
   arch: ['x64', 'arm64', 'ia32', 'arm', 'ppc64', 's390x', 'riscv64', 'loong64'],
   stage: ['discovery', 'spawn', 'initialize', 'catalog', 'desktop-ipc', 'stdio', 'shared-socket', 'shared-proxy', 'protocol', 'connect'],

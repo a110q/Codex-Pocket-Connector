@@ -657,7 +657,7 @@ async function refresh(){
     $('#codex-title').textContent=online?'连接成功':state.connecting?'正在连接 Codex…':state.error?'连接失败':'准备连接';
     $('#codex-detail').textContent=online?(state.mobileOnline?'手机已连接。':'请用手机扫码配对，随后在这台电脑上确认。'):state.connecting?'正在读取电脑上的项目与对话。':state.error||'请确认电脑已安装并登录 Codex。';
     $('#connect').textContent=online?'重新连接':state.connecting?'连接中…':state.error?'重新连接':'连接 Codex';const detected=state.installation||{};if(document.activeElement!==$('#codex-path')&&!$('#codex-path').dataset.edited)$('#codex-path').value=detected.selectedPath||'';
-    $('#detected-path').textContent=detected.startupIssue?'已找到程序，但启动检查未通过。请重新选择安装位置或导出连接诊断。':detected.verified?'已验证可运行：'+detected.binary:detected.detected?'已找到，连接时将验证能否运行：'+detected.binary:'尚未找到 Codex，可手动选择安装位置。';if((!detected.detected||detected.startupIssue)&&state.error&&!online)$('#installation').open=true;
+    $('#detected-path').textContent=detected.startupIssue?.desktopIssue==='installation-missing'?'未找到更新后的 Codex。连接器会自动重试，也可以选择当前安装目录。':detected.startupIssue&&detected.detected?'已找到程序，但启动检查未通过。请重新选择安装位置或导出连接诊断。':detected.verified?'已验证可运行：'+detected.binary:detected.detected?'已找到，连接时将验证能否运行：'+detected.binary:'尚未找到 Codex，可手动选择安装位置。';if((!detected.detected||detected.startupIssue)&&state.error&&!online)$('#installation').open=true;
     if(active===3&&!online){
       step(2);
       if(!state.error)showError($('#service-error'),'连接已断开，请重新连接 Codex。');

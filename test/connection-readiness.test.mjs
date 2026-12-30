@@ -326,3 +326,50 @@ test('readiness recovers on the existing phone socket even when the adapter supp
   await until(() => p.messages.some(m => m.event?.type === 'desktop.ready'));
   assert.equal(app.status().desktopReady, true);
 });
+
+test('a Windows update keeps the encrypted relay, reports a missing installation, and returns without replay', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const {config, paths} = await f.enroll('store-rebind');
+  const server = new EventEmitter();
+  let change = false, missing = false;
+  server.connect = async () => {
+    if (missing) throw Object.assign(Error('未找到更新后的 Codex，请在电脑连接器中检查安装位置。'),
+      {code:'ENOENT',stage:'discovery',desktopIssue:'installation-missing'});
+  };
+  server.pages = async () => [{ model:'test-model', supportedReasoningEfforts:[] }];
+  const calls = [];
+  server.request = async method => { calls.push(method); return {}; };
+  server.close = () => {};
+  const adapter = new StandaloneAdapter({ server, installationChanged: async () => change, catalog:false, runtimeCatalog:false });
+  adapter.ensureDesktopIpc = async () => {};
+  adapter.startRuntimeMonitor = () => {};
+  const app = await startCompanion(config, {adapter, port:0, desktopRetryMs:50, statePath:resolve(paths.state,'commands.sqlite')});
+  f.apps.push(app);
+  await until(()=>app.status().desktopReady);
+  const p = await phone(f,config);
+  await until(()=>p.messages.some(m=>m.type==='hello' && m.desktopReady));
+  change = missing = true;
+  await until(()=>p.messages.some(m=>m.event?.desktopIssue==='installation-changed'));
+  change = false;
+  p.send({type:'ping',id:'during'});
+  await until(()=>p.messages.some(m=>m.id==='during'));
+  const pong = p.messages.find(m=>m.id==='during');
+  assert.equal(pong.desktopReady,false);
+  assert.equal(pong.desktopIssue,'installation-missing');
+  assert.equal(app.status().relayOnline,true);
+  const id = randomUUID();
+  p.send({type:'request',id,action:'message.send',args:{threadId:'original',text:'check'},sentAt:Date.now()});
+  await until(()=>p.messages.some(m=>m.id===id));
+  assert.match(p.messages.find(m=>m.id===id).error,/尚未发送/);
+  missing = false;
+  await until(()=>p.messages.some(m=>m.event?.type==='desktop.ready'));
+  p.send({type:'ping',id:'after'});
+  await until(()=>p.messages.some(m=>m.id==='after'));
+  assert.equal(p.messages.find(m=>m.id==='after').desktopReady,true);
+  assert.equal(p.messages.find(m=>m.id==='after').desktopIssue,undefined);
+  assert.equal(p.messages.filter(m=>m.type==='hello').length,1);
+  assert(!calls.some(method=>method.startsWith('turn/')||method==='thread/queue/add'));
+  const logs = readFileSync(resolve(paths.state,'connection-diagnostics.jsonl'),'utf8');
+  assert.match(logs,/installation-changed/);
+  assert.match(logs,/installation-missing/);
+});

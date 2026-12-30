@@ -39,6 +39,7 @@ export const connectorFiles = [
   'src/standalone-adapter.mjs',
   'src/updates.mjs',
   'src/version.mjs',
+  'src/windows-codex.mjs',
   'src/workspace-tools.mjs',
   'src/web/connector.html',
   'src/web/manager.html',

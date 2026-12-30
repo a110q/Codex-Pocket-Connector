@@ -780,6 +780,26 @@ class UiRedesignTest {
             store.save(saved)
         }
     }
+    @Test fun changedInstallationShowsRecoveryThenManualHelpAndKeepsTheDraft(){
+        chat()
+        compose.runOnUiThread{model.draft="恢复后继续编辑"}
+        peer.desktopEvent("desktop.disconnected","installation-changed")
+        until{model.connectionState==ConnectionState.DESKTOP_RELOCATING}
+        compose.onNodeWithText("电脑在线，正在重新连接 Codex").assertIsDisplayed()
+        compose.onNodeWithText("查看进度").performClick()
+        compose.onNodeWithText("恢复后会自动刷新原对话",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("知道了").performClick()
+        peer.desktopEvent("desktop.disconnected","installation-missing")
+        until{model.connectionState==ConnectionState.DESKTOP_MISSING}
+        compose.onNodeWithText("电脑在线，未找到更新后的 Codex").assertIsDisplayed()
+        compose.onNodeWithText("查看办法").performClick()
+        compose.onNodeWithText("保存并重新连接",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("知道了").performClick()
+        peer.desktopEvent("desktop.ready")
+        until{model.connected&&!model.loadingThread}
+        Assert.assertEquals("恢复后继续编辑",model.draft)
+        Assert.assertFalse(peer.calls.any{it.optString("action")=="message.send"})
+    }
     @Test fun incompatibleDesktopShowsUpdateHelpAndCanBeCheckedAgain(){
         chat();peer.desktopEvent("desktop.incompatible")
         until{model.connectionState==ConnectionState.INCOMPATIBLE}
@@ -1548,7 +1568,11 @@ class UiRedesignTest {
         @Volatile var accountChecks=0
         val accountUser=JSONObject().put("id","isolated-ui-user").put("username","隔离测试账号").put("role","user").put("accessState","active").put("expiresAt",1893456000000L)
         fun closeLatest(code:Int){sockets.last().close(code,"Isolated recovery test")}
-        fun desktopEvent(type:String){sockets.forEach{socket->channels[socket]?.let{channel->send(socket,JSONObject().put("type","event").put("channel",channel).put("event",JSONObject().put("type",type)))}}}
+        @Volatile private var desktopIssue:String?=null
+        fun desktopEvent(type:String,issue:String?=null){
+            desktopIssue=issue
+            sockets.forEach{socket->channels[socket]?.let{channel->send(socket,JSONObject().put("type","event").put("channel",channel).put("event",JSONObject().put("type",type).put("desktopIssue",issue)))}}
+        }
         fun offline(){sockets.last().send(JSONObject().put("type","status").put("peerOnline",false).toString())}
         private val tcp=ConcurrentHashMap<String,Socket>()
         private val workers=Executors.newCachedThreadPool()
@@ -1594,7 +1618,7 @@ class UiRedesignTest {
                 override fun onMessage(webSocket:WebSocket,text:String){
                     val payload=codec.decode(text);val channel=payload.getString("channel")
                     channels[webSocket]=channel
-                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("connectorVersion",BuildConfig.VERSION_NAME).put("connectorBuild",BuildConfig.VERSION_CODE).put("desktopReady",!clockSkew).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL).apply{if(receipts)put("capabilities",JSONObject().put("command.status",true))});return}
+                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("connectorVersion",BuildConfig.VERSION_NAME).put("connectorBuild",BuildConfig.VERSION_CODE).put("desktopReady",!clockSkew&&desktopIssue==null).put("desktopIssue",desktopIssue).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL).apply{if(receipts)put("capabilities",JSONObject().put("command.status",true))});return}
                     calls.add(payload)
                     if(ignoreMessages&&payload.optString("action")=="message.send")return
                     workers.execute{
