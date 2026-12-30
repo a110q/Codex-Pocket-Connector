@@ -289,6 +289,37 @@ private enum class WorkspaceFilter(val label:String){
     }
 }
 
+@Composable
+private fun ThreadSourceLabel(source: ThreadSource) {
+    val colors = PocketWorkspaceColors
+    val kind = source.key.kind
+    val (ink, face) = when (kind) {
+        SourceKind.INDEPENDENT -> colors.independent to colors.independentFace
+        SourceKind.PROJECT -> colors.accent to colors.accentFace
+        SourceKind.DIRECTORY, SourceKind.UNKNOWN_PROJECT -> colors.muted to PocketPalette.subtle
+    }
+    Row(
+        Modifier.testTag("source-label-${kind.name}")
+            .background(face, RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        SourceGlyph(source, ink)
+        Text(source.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+    }
+}
+
+@Composable
+private fun SourceGlyph(source: ThreadSource, ink: Color) {
+    if (source.key.kind == SourceKind.PROJECT) {
+        WorkspaceFolder(0, tint = ink, modifier = Modifier.size(15.dp).semantics { contentDescription = "所属项目" })
+    } else {
+        CompositionLocalProvider(LocalContentColor provides ink) { PocketIcon(source.icon, Modifier.size(16.dp)) }
+    }
+}
+
 @Composable private fun CompletionHeader(
     options: List<Pair<ThreadSource, Int>>, current: ThreadSource?, choose: (SourceKey?) -> Unit,
 ) {
@@ -311,7 +342,17 @@ private enum class WorkspaceFilter(val label:String){
                         val tint = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         DropdownMenuItem(
                             text={Text(source?.label ?: all,color=tint,maxLines=2,overflow=TextOverflow.Ellipsis)},
-                            leadingIcon={CompositionLocalProvider(LocalContentColor provides tint){PocketIcon(if(chosen)"检查" else source?.icon ?: "工作台",Modifier.size(18.dp))}},
+                            leadingIcon={
+                                if (chosen || source == null) {
+                                    CompositionLocalProvider(LocalContentColor provides tint) {
+                                        PocketIcon(if (chosen) "检查" else "工作台", Modifier.size(18.dp))
+                                    }
+                                } else SourceGlyph(source, when (source.key.kind) {
+                                    SourceKind.PROJECT -> PocketWorkspaceColors.accent
+                                    SourceKind.INDEPENDENT -> PocketWorkspaceColors.independent
+                                    else -> PocketWorkspaceColors.muted
+                                })
+                            },
                             trailingIcon={Text("$count",color=tint)},modifier=Modifier.semantics{selected=chosen},
                             onClick={expanded=false;choose(source?.key)},
                         )
@@ -459,11 +500,7 @@ private enum class WorkspaceFilter(val label:String){
                     }
                     if(stackBadge)ActivityBadge(activity,model.connected)
                     if(!nested && (completedAt!=null || source.key.kind!=SourceKind.INDEPENDENT)){
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                            CompositionLocalProvider(LocalContentColor provides colors.muted){PocketIcon(source.icon,Modifier.size(15.dp))}
-                            Text(source.label,style=MaterialTheme.typography.labelMedium,color=colors.muted,
-                                maxLines=1,overflow=TextOverflow.MiddleEllipsis)
-                        }
+                        ThreadSourceLabel(source)
                     }
                     if(managementLabel!=null)Text(managementLabel,style=MaterialTheme.typography.labelMedium,color=colors.muted)
                     if(managementLabel==null && model.connected)model.progressFor(thread)?.let{progress->

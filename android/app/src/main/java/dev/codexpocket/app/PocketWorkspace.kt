@@ -12,6 +12,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +54,8 @@ internal object PocketWorkspaceColors {
     val waiting: Color @Composable get() = if (dark) Color(0xffffcb80) else Color(0xff995000)
     val waitingFace: Color @Composable get() = if (dark) Color(0xff49351e) else Color(0xfffff0d7)
     val accentFace: Color @Composable get() = if (dark) Color(0xff203c5c) else Color(0xffe6f1ff)
+    val independent: Color @Composable get() = if (dark) Color(0xffd9bdff) else Color(0xff6b32aa)
+    val independentFace: Color @Composable get() = if (dark) Color(0xff392750) else Color(0xfff0e5ff)
     val top: Color @Composable get() = if (dark) Color(0xff162d49) else Color(0xffd5e8ff)
     val bottom: Color @Composable get() = if (dark) Color(0xff18273c) else Color(0xffeaf4ff)
 }
@@ -91,17 +97,21 @@ internal fun WorkspaceAction(icon: String, description: String, round: Boolean =
 }
 
 @Composable
-internal fun DirectoryTopBar(model: PocketModel, onComputers: () -> Unit, onMenu: () -> Unit) {
+internal fun DirectoryTopBar(model: PocketModel, onComputers: () -> Unit, onMenu: () -> Unit, onTasks: () -> Unit) {
+    val paired = model.profile != null
+    var petOpen by rememberSaveable { mutableStateOf(false) }
+    val showPet = paired && !model.pairing && petSetting(PetOptions.IN_APP)
     Row(
-        Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 68.dp).padding(start = 20.dp, end = 14.dp),
+        Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 68.dp).padding(start = if (showPet) 10.dp else 20.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(painterResource(R.drawable.codex_mark), contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)))
-        Spacer(Modifier.width(11.dp))
-        val paired = model.profile != null
         val largeText = LocalDensity.current.fontScale > 1.2f
-        Text("Codex Pocket", Modifier.weight(1f), color = PocketWorkspaceColors.ink, fontSize = if (largeText) 15.sp else 18.sp,
-            letterSpacing = (-.45).sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (showPet) PetHeader(model) { petOpen = true } else {
+            Image(painterResource(R.drawable.codex_mark), contentDescription = null, modifier = Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)))
+            Spacer(Modifier.width(11.dp))
+            Text("Codex Pocket", Modifier.weight(1f), color = PocketWorkspaceColors.ink, fontSize = if (largeText) 15.sp else 18.sp,
+                letterSpacing = (-.45).sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         if (paired) {
             Box(Modifier.widthIn(max = if (largeText) 112.dp else 132.dp)) {
                 ConnectionBadge(model, compact = true, directoryStyle = true, onClick = onComputers)
@@ -109,6 +119,8 @@ internal fun DirectoryTopBar(model: PocketModel, onComputers: () -> Unit, onMenu
             if (!model.pairing) WorkspaceAction("更多", "工作空间选项", round = false, onClick = onMenu)
         }
     }
+    // Keep the settings open when the user hides the header cat.
+    if (paired && !model.pairing && petOpen) PetSheet(model,onTasks) { petOpen = false }
 }
 
 @Composable

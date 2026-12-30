@@ -100,13 +100,13 @@ internal fun WorkspaceHeading(
     }
 }
 
-@Composable internal fun WorkspaceFolder(index: Int, tint: Color? = null) {
+@Composable internal fun WorkspaceFolder(index: Int, tint: Color? = null, modifier: Modifier = Modifier) {
     val color = tint ?: when (index % 3) {
         0 -> Color(0xFF3986EB)
         1 -> Color(0xFF34A398)
         else -> Color(0xFF9388DF)
     }
-    Canvas(Modifier.size(20.dp)) {
+    Canvas(modifier.size(20.dp)) {
         val w = size.width
         val h = size.height
         drawPath(Path().apply {

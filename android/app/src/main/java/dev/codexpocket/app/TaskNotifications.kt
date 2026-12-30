@@ -9,9 +9,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.coroutines.resume
@@ -23,7 +26,7 @@ object TaskNotifications {
     fun allowed(context:Context)=Build.VERSION.SDK_INT<33||context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
     fun setEnabled(context:Context,value:Boolean) {
         context.getSharedPreferences("task-alerts",Context.MODE_PRIVATE).edit().putBoolean("enabled",value).apply()
-        if(value)ContextCompat.startForegroundService(context,Intent(context,TaskMonitorService::class.java))
+        if(value || PetOptions.active(context))ContextCompat.startForegroundService(context,Intent(context,TaskMonitorService::class.java))
         else context.stopService(Intent(context,TaskMonitorService::class.java))
     }
     fun namespace(profile:JSONObject)=profile.optString("relay").trimEnd('/')+"|"+profile.optString("pin")+"|"+profile.optString("hostId")
@@ -66,14 +69,56 @@ class TaskMonitorService:Service() {
     private val handler=Handler(Looper.getMainLooper())
     private val watchers=linkedMapOf<String,Watcher>()
     private var job:Job?=null
+    private var overlay: PocketPetOverlay? = null
+    private var petHost: String? = null
+    private var watchingPermission = false
+    private val permissionChanged = AppOpsManager.OnOpChangedListener { op, pkg ->
+        if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) handler.post {
+            if (instance === this && PetOptions.clearIfRevoked(this)) {
+                refresh()
+                if (alerts(this)) ensure(this)
+            }
+        }
+    }
+    private fun watchPermission(enabled: Boolean) {
+        if (watchingPermission == enabled) return
+        val ops = getSystemService(AppOpsManager::class.java)
+        try {
+            if (enabled) ops.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,packageName,permissionChanged)
+            else ops.stopWatchingMode(permissionChanged)
+            watchingPermission = enabled
+        } catch (_: SecurityException) {
+            // Some devices restrict app-op callbacks. Also verify on every foreground and poll.
+        }
+    }
+    private fun syncPet() {
+        val host = if (!uiVisible && PetOptions.active(this)) selectedHost(this) else null
+        if (host == null) {
+            overlay?.close(); overlay = null
+        } else if (host != petHost || overlay == null) {
+            overlay = (overlay ?: PocketPetOverlay(this)).also { it.show(PetReport(uncertain=true)) }
+        }
+        petHost = host
+    }
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlay?.reposition()
+    }
     companion object {
         private var instance:TaskMonitorService?=null
         private var uiVisible=false
         private var foregroundSelection:String?=null
         private val uiOwners=java.util.IdentityHashMap<Any,String>()
         private fun reserved()=uiOwners.values.toSet()+listOfNotNull(foregroundSelection.takeIf{uiVisible})
+        private fun alerts(context: Context) = TaskNotifications.enabled(context) && TaskNotifications.allowed(context)
+        private fun needed(context: Context) = alerts(context) || PetOptions.active(context)
+        fun petChanged(context: Context) {
+            if (!PetOptions.active(context)) { instance?.overlay?.close();instance?.overlay=null }
+            val intent = Intent(context,TaskMonitorService::class.java)
+            if (needed(context)) ContextCompat.startForegroundService(context,intent) else context.stopService(intent)
+        }
         private fun ensure(context:Context) {
-            if(TaskNotifications.enabled(context)&&TaskNotifications.allowed(context))try{ContextCompat.startForegroundService(context,Intent(context,TaskMonitorService::class.java))}catch(_:Exception){}
+            if(needed(context))try{ContextCompat.startForegroundService(context,Intent(context,TaskMonitorService::class.java))}catch(_:Exception){}
         }
         fun claimUi(context:Context,owner:Any,profile:JSONObject) {
             val id=TaskNotifications.namespace(profile)
@@ -89,32 +134,45 @@ class TaskMonitorService:Service() {
             instance?.refresh()
         }
         fun configurationChanged(context:Context){instance?.refresh();ensure(context)}
+        private fun selectedHost(context: Context): String? = try {
+                val local=context.getSharedPreferences("connection-mode",MODE_PRIVATE).getBoolean("lan",false)
+                SecureStore(context,if(local)"pocket-lan-state.enc"else AccountApi.workspaceFile(context)).load().optJSONObject("profile")?.takeIf{it.optBoolean("approved")}?.let{TaskNotifications.namespace(it)}
+            }catch(_:Exception){null}
         fun foreground(context:Context) {
             uiVisible=true
-            foregroundSelection=try{
-                val local=context.getSharedPreferences("connection-mode",MODE_PRIVATE).getBoolean("lan",false)
-                SecureStore(context,if(local)"pocket-lan-state.enc"else AccountApi.workspaceFile(context)).load().optJSONObject("profile")?.let{TaskNotifications.namespace(it)}
-            }catch(_:Exception){null}
+            PetOptions.clearIfRevoked(context)
+            foregroundSelection=selectedHost(context)
             instance?.removeReserved();instance?.refresh();ensure(context)
         }
         fun background(context:Context) {uiVisible=false;foregroundSelection=null;instance?.refresh()}
     }
     override fun onCreate(){super.onCreate();instance=this}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
-        if(intent?.action=="stop") {TaskNotifications.setEnabled(this,false);return START_NOT_STICKY}
-        if(!TaskNotifications.enabled(this)||!TaskNotifications.allowed(this)){stopSelf();return START_NOT_STICKY}
+        if(intent?.action=="stop") TaskNotifications.setEnabled(this,false)
+        if(intent?.action=="stop-pet") PetOptions.prefs(this).edit().putBoolean(PetOptions.DESKTOP,false).apply()
+        if(!needed(this)){stopSelf();return START_NOT_STICKY}
         val manager=getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("task_connection","多电脑任务连接",NotificationManager.IMPORTANCE_LOW))
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stop=PendingIntent.getService(this,1,Intent(this,TaskMonitorService::class.java).setAction("stop"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        startForeground(7101,NotificationCompat.Builder(this,"task_connection").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Codex Pocket 多电脑提醒已开启").setContentText("切换电脑或锁屏后，继续接收任务与审批提醒").setContentIntent(open).setOngoing(true).addAction(0,"关闭提醒",stop).build())
-        monitor()
+        val pet = PetOptions.active(this)
+        watchPermission(pet)
+        val notice = NotificationCompat.Builder(this,"task_connection").setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(if(pet) "Codex Pocket · 口袋猫" else "Codex Pocket 多电脑提醒已开启")
+            .setContentText(if(pet) "正在同步任务状态，轻点返回应用" else "切换电脑或锁屏后，继续接收任务与审批提醒")
+            .setContentIntent(open).setOngoing(true)
+        if(alerts(this)) notice.addAction(0,"关闭提醒",stop)
+        if(pet) notice.addAction(0,"关闭悬浮猫",PendingIntent.getService(this,2,
+            Intent(this,TaskMonitorService::class.java).setAction("stop-pet"),PendingIntent.FLAG_IMMUTABLE))
+        startForeground(7101,notice.build())
+        refresh()
         return START_STICKY
     }
     private fun removeReserved(){val keys=reserved();watchers.keys.filter{it in keys}.forEach{watchers.remove(it)?.close()}}
-    private fun refresh(){job?.cancel();job=null;removeReserved();monitor()}
+    private fun refresh(){job?.cancel();job=null;removeReserved();syncPet();monitor()}
     private suspend fun profiles():List<JSONObject> {
         val lan=SecureStore(this,"pocket-lan-state.enc").load().let{saved->saved.optJSONArray("computers").objects().ifEmpty{listOfNotNull(saved.optJSONObject("profile"))}}.filter{it.optBoolean("approved")&&PocketConnection.isLanPairing(it)}
+        if (!alerts(this) && lan.any { TaskNotifications.namespace(it) == petHost }) return lan
         val current=AccountApi.defaults(this)
         val saved=SecureStore(this,AccountApi.workspaceFile(this,current)).load()
         val values=saved.optJSONArray("computers").objects().ifEmpty{listOfNotNull(saved.optJSONObject("profile"))}.filter{it.optBoolean("approved")&&!PocketConnection.isLanPairing(it)}
@@ -139,29 +197,66 @@ class TaskMonitorService:Service() {
         return lan+values.filter{AccountApi.same(it,api.defaults)&&it.optString("hostId") in hosts}.map{JSONObject(it.toString()).put("accountToken",token)}
     }
     private fun reconcile(profiles:List<JSONObject>) {
-        val allowed=profiles.distinctBy{TaskNotifications.namespace(it)}.filter{TaskNotifications.namespace(it) !in reserved()}.associateBy{TaskNotifications.namespace(it)}
+        val candidates = if (alerts(this)) profiles else profiles.filter { TaskNotifications.namespace(it)==petHost }
+        val allowed=candidates.distinctBy{TaskNotifications.namespace(it)}.filter{TaskNotifications.namespace(it) !in reserved()}.associateBy{TaskNotifications.namespace(it)}
         watchers.keys.filter{it !in allowed||!watchers.getValue(it).matches(allowed.getValue(it))}.forEach{watchers.remove(it)?.close()}
+        if (petHost != null && petHost !in allowed) overlay?.show(PetReport(offline=true))
         allowed.forEach{(id,profile)->if(id !in watchers)watchers[id]=Watcher(profile)else watchers.getValue(id).updateName(profile)}
     }
     private fun monitor() {
-        if(job?.isActive==true||!TaskNotifications.enabled(this))return
+        if (job?.isActive == true) return
+        if (!needed(this)) { stopSelf(); return }
+        if (!alerts(this) && petHost==null) {
+            reconcile(emptyList())
+            if (!uiVisible) stopSelf()
+            return
+        }
         job=scope.launch {
             while(isActive) {
                 try {
                     reconcile(profiles())
                     repeat(4) {
                         if(!isActive)return@launch
+                        if (overlay != null) PetOptions.clearIfRevoked(this@TaskMonitorService)
+                        if(!needed(this@TaskMonitorService)) { stopSelf();return@launch }
+                        if (overlay!=null && !PetOptions.active(this@TaskMonitorService)) syncPet()
                         removeReserved()
                         coroutineScope{watchers.values.toList().map{watcher->async{watcher.poll()}}.awaitAll()}
                         delay(15000)
                     }
-                }catch(e:CancellationException){throw e}catch(_:Exception){delay(15000)}
+                }catch(e:CancellationException){throw e}catch(_:Exception){overlay?.show(PetReport(uncertain=true));delay(15000)}
             }
         }
     }
     private inner class Watcher(val profile:JSONObject) {
         fun updateName(next:JSONObject){profile.put("name",next.optString("name"));if(next.has("alias"))profile.put("alias",next.get("alias"))else profile.remove("alias")}
         private var connection:PocketConnection?=null
+        private val key = TaskNotifications.namespace(profile)
+        private val petReader = PetTaskReader()
+        private var petJob: Job? = null
+        private fun following() = allowed() && key == petHost && overlay != null
+        private fun petUpdate(value: PetReport) { if (following()) overlay?.show(value) }
+        // Share list reads with the normal notification poll. Keep one trailing refresh
+        // for events that arrive while a request is in flight, including the final turn.
+        private val listLock = Mutex()
+        private var dirty = false
+        private var nextListAt = 0L
+        private fun requestPetUpdate() {
+            if (!following()) return
+            dirty = true
+            if (petJob?.isActive == true) return
+            petJob = scope.launch {
+                while (dirty && following() && connection?.ready == true) {
+                    delay(maxOf(450L, nextListAt - SystemClock.elapsedRealtime()))
+                    try {
+                        listLock.withLock {
+                            if (dirty && following() && connection?.ready == true) readList(JSONObject())
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { petUpdate(PetReport(uncertain=true)) }
+                }
+            }
+        }
         private var retry=false
         private var valid=true
         private val poller=TaskComputerPoller(this@TaskMonitorService,profile)
@@ -170,14 +265,39 @@ class TaskMonitorService:Service() {
         private fun allowed()=valid&&TaskNotifications.namespace(profile) !in reserved()
         private fun connect() {
             if(!allowed())return
+            petJob?.cancel()
+            nextListAt = 0L
             connection?.close();retry=false
             lateinit var candidate:PocketConnection
-            candidate=PocketConnection(profile,{state->handler.post{if(connection===candidate)retry=state.retry}},{event->handler.post{
+            candidate=PocketConnection(profile,{state->handler.post{
+                if (connection===candidate && allowed()) {
+                    retry=state.retry
+                    if (state.ready) requestPetUpdate()
+                    else petUpdate(if(state.waitingForCodex || state in listOf(ConnectionState.CONNECTING,ConnectionState.RELAY_CONNECTED,ConnectionState.CONNECTING_DESKTOP)) PetReport(uncertain=true) else PetReport(offline=true))
+                }
+            }},{event->handler.post{
+                if (connection===candidate && following()) when(event.optJSONObject("event")?.optString("type")) {
+                    "runtime.unavailable" -> petUpdate(PetReport(uncertain=true))
+                    "threads.status","thread.updated","thread.managed" -> requestPetUpdate()
+                }
                 if(allowed()&&connection===candidate&&event.optString("type")=="event")event.optJSONObject("event")?.takeIf{it.optString("type")=="thread.updated"}?.optJSONObject("data")?.let{snapshot->try{TaskNotifications.observe(this@TaskMonitorService,profile,snapshot,true)}catch(_:Exception){}}
             }})
             connection=candidate;candidate.connect()
         }
-        private suspend fun read(action:String,args:JSONObject):JSONObject=suspendCancellableCoroutine{continuation->
+        private suspend fun read(action:String,args:JSONObject):JSONObject {
+            if (action != "threads.list") return request(action,args)
+            return listLock.withLock { readList(args) }
+        }
+        private suspend fun readList(args: JSONObject): JSONObject {
+            val channelBefore = connection
+            dirty = false
+            nextListAt = SystemClock.elapsedRealtime() + 2500L
+            val result = request("threads.list",args)
+            if(following() && connection===channelBefore && channelBefore?.ready==true)
+                petUpdate(petReader.read(result,System.currentTimeMillis()))
+            return result
+        }
+        private suspend fun request(action:String,args:JSONObject):JSONObject=suspendCancellableCoroutine{continuation->
             val channel=connection
             if(channel==null){continuation.resumeWithException(IllegalStateException("离线"));return@suspendCancellableCoroutine}
             channel.request(action,args){result,error->if(continuation.isActive){if(error!=null)continuation.resumeWithException(IllegalStateException(error))else continuation.resume(result?:JSONObject())}}
@@ -186,11 +306,26 @@ class TaskMonitorService:Service() {
             if(!allowed())return
             if(retry){connect();return}
             if(connection?.ready!=true)return
-            try{poller.poll(::read,canRead={allowed()})}catch(e:CancellationException){throw e}catch(_:Exception){}
+            try {
+                if(alerts(this@TaskMonitorService)) poller.poll(::read,canRead={allowed() && alerts(this@TaskMonitorService)})
+                else if (following()) listLock.withLock {
+                    if (following() && SystemClock.elapsedRealtime() >= nextListAt) readList(JSONObject())
+                }
+            } catch(e:CancellationException){throw e}catch(_:Exception){petUpdate(PetReport(uncertain=true))}
         }
-        fun close(){valid=false;connection?.close();connection=null}
+        fun close(){valid=false;petJob?.cancel();connection?.close();connection=null}
     }
-    override fun onDestroy(){job?.cancel();watchers.values.forEach{it.close()};watchers.clear();scope.cancel();if(instance===this)instance=null;super.onDestroy()}
+    override fun onDestroy() {
+        watchPermission(false)
+        overlay?.close()
+        overlay=null
+        job?.cancel()
+        watchers.values.forEach { it.close() }
+        watchers.clear()
+        scope.cancel()
+        if (instance===this) instance=null
+        super.onDestroy()
+    }
     override fun onBind(intent:Intent?):IBinder?=null
 }
 

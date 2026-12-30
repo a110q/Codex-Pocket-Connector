@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
         topBar={if(model.selected==null && tab in 3..5){
             SettingsTopBar(if(tab==3)"设置"else"账号管理",if(returnToSettings)"返回设置"else"返回工作空间",::goBack)
         }else if(model.selected==null && tab==0){
-            DirectoryTopBar(model,onComputers={tab=2},onMenu={directoryMenu=true})
+            DirectoryTopBar(model,onComputers={tab=2},onMenu={directoryMenu=true},onTasks={tab=1})
         }else if(model.selected==null){
             Column(Modifier.statusBarsPadding()){
                 Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){

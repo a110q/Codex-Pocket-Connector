@@ -174,6 +174,8 @@ private val LocalSettingsList=staticCompositionLocalOf{false}
             SettingsRow("任务动态","查看运行中、等待操作和出错的对话","时钟",onClick=onTasks)
             SettingsDivider()
             TaskNotificationSettings()
+            SettingsDivider()
+            PetSettingsRow(model,onTasks)
         }
         SettingsHeading("外观")
         val options=remember{listOf("system" to "跟随系统","light" to "浅色","dark" to "深色")}

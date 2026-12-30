@@ -313,6 +313,168 @@ class UiRedesignTest {
         tab.performClick().assertIsSelected()
         compose.onNodeWithText("修复自动重连").assertIsDisplayed()
     }
+    @Test fun petTracksWorkApprovalAndRealCompletionWithoutSendingAnything() {
+        val prefs = PetOptions.prefs(context)
+        val previousMotion = prefs.getBoolean(PetOptions.MOTION,true)
+        val previousShown = prefs.getBoolean(PetOptions.IN_APP,true)
+        prefs.edit().putBoolean(PetOptions.IN_APP,true).putBoolean(PetOptions.MOTION,true).commit()
+        val header=compose.onNodeWithTag("pet-header")
+        fun expect(label:String){
+            compose.waitUntil(8000){compose.onAllNodesWithContentDescription("口袋猫，$label").fetchSemanticsNodes().isNotEmpty()}
+        }
+        fun set(i:Int,value:String){
+            val row=peer.threads.getJSONObject(i)
+            row.put("status",value)
+            if(value=="idle") row.put("lastTurnStatus","cancelled") else row.remove("lastTurnStatus")
+        }
+        try {
+            expect("正在工作")
+            header.performClick()
+            compose.onNodeWithTag("pet-portrait").assertIsDisplayed()
+            shot("pet-work")
+            set(0,"idle")
+            compose.runOnUiThread{model.refresh()}
+            expect("休息中");shot("pet-sleep")
+            set(0,"running");set(1,"running");set(5,"running")
+            compose.runOnUiThread{model.refresh()}
+            expect("3 个任务进行中");shot("pet-busy")
+            set(1,"waitingForApproval")
+            compose.runOnUiThread{model.refresh()}
+            expect("1 个等待处理")
+            compose.onNodeWithText("2 个运行中 · 1 个等待处理").assertIsDisplayed()
+            shot("pet-wait")
+            set(0,"idle");set(1,"systemError");set(5,"idle")
+            compose.runOnUiThread{model.refresh()}
+            expect("1 个任务出错");shot("pet-error")
+            set(1,"running")
+            compose.runOnUiThread{model.refresh()}
+            expect("正在工作")
+            peer.threads.getJSONObject(1).put("status","idle").put("lastTurnStatus","completed")
+                .put("lastTurnId","pet-success").put("lastTurnCompletedAt",System.currentTimeMillis()+2000)
+            compose.runOnUiThread{model.refresh()}
+            expect("任务完成啦");shot("pet-done")
+            compose.onNodeWithText("查看刚完成的对话").performClick()
+            until{model.selected?.optString("id")=="ui-1" && !model.loadingThread}
+            compose.onNodeWithContentDescription("返回项目").performClick()
+            set(0,"running");set(5,"running")
+            compose.runOnUiThread{model.refresh()}
+            expect("2 个任务进行中");shot("pet-header")
+            header.performClick()
+            compose.onNodeWithText("查看任务动态").performClick()
+            compose.onNodeWithText("任务动态").assertIsDisplayed()
+            compose.onNodeWithContentDescription("返回工作空间").performClick()
+            header.performClick()
+            compose.onNodeWithText("桌面悬浮").performScrollTo().performClick()
+            compose.onNodeWithText("开启桌面悬浮？").assertIsDisplayed()
+            compose.onNodeWithText("取消").performClick()
+            Assert.assertFalse(PetOptions.active(context))
+            compose.onNodeWithText("播放动作").performScrollTo().performClick()
+            compose.onNodeWithText("播放动作").assertIsOff()
+            compose.onNodeWithText("在工作空间显示").performScrollTo().performClick()
+            header.assertDoesNotExist()
+            Assert.assertFalse(prefs.getBoolean(PetOptions.IN_APP,true))
+            compose.onNodeWithText("播放动作").assertIsOff()
+            compose.onNodeWithText("完成").performClick()
+            compose.onNodeWithContentDescription("打开设置").performClick()
+            compose.onNodeWithText("口袋猫").performScrollTo().performClick()
+            compose.onNodeWithText("在工作空间显示").performScrollTo().performClick()
+            compose.onNodeWithText("完成").performClick()
+            compose.onNodeWithContentDescription("返回工作空间").performClick()
+            header.assertIsDisplayed()
+            Assert.assertFalse(peer.calls.any{it.optString("action") in setOf("message.send","approval.respond")})
+        } finally {
+            prefs.edit().putBoolean(PetOptions.IN_APP,previousShown).putBoolean(PetOptions.MOTION,previousMotion).commit()
+        }
+    }
+
+    @Test fun petOnlyCountsVerifiedCurrentWork() {
+        val now=System.currentTimeMillis()
+        val reader=PetTaskReader()
+        fun row(id:String,status:String)=JSONObject().put("id",id).put("status",status)
+        fun report(vararg records:JSONObject, partial:Boolean=false): PetReport {
+            val reply=JSONObject().put("threads",JSONArray(records.toList()))
+                .put("pinnedThreads",JSONArray(records.take(1)))
+            if(partial) reply.put("runtimeStatus",JSONObject().put("availability","partial"))
+            return reader.read(reply,now)
+        }
+        Assert.assertEquals(PetMood.SLEEP,report(row("1","idle")).mood(now))
+        Assert.assertEquals(PetMood.SYNC,report(row("1","idle"),partial=true).mood(now))
+        Assert.assertEquals(PetMood.WORK,report(row("1","running"),row("2","running").put("archived",true)).mood(now))
+        Assert.assertEquals(PetMood.BUSY,report(row("1","running"),row("2","active")).mood(now))
+        Assert.assertEquals(PetMood.WAIT,report(row("1","waitingForUserInput"),row("2","active")).mood(now))
+        Assert.assertEquals(PetMood.SLEEP,report(row("2","idle").put("lastTurnStatus","interrupted")).mood(now))
+        for (stop in listOf("cancelled","stopped","interrupted")) {
+            report(row("1","running"))
+            Assert.assertEquals(PetMood.SLEEP,report(row("1",stop)).mood(now))
+        }
+        Assert.assertEquals(PetMood.ERROR,report(row("1","failed")).mood(now))
+        Assert.assertEquals(PetMood.SYNC,report(row("1","unknown")).mood(now))
+        val done=report(row("1","idle").put("lastTurnCompletedAt",now).put("lastTurnStatus","completed"))
+        Assert.assertEquals(PetMood.DONE,done.mood(now))
+        Assert.assertEquals(PetMood.SLEEP,done.mood(now+PET_CELEBRATION_MS))
+        Assert.assertEquals(PetMood.OFFLINE,done.copy(offline=true).mood(now))
+        Assert.assertEquals(PetMood.SYNC,reader.read(JSONObject(),now).mood(now))
+    }
+
+    @Test fun petUsesLocalTimeForSmallClockDifferences() {
+        val now = 1_798_630_000_000L
+        fun response(end: Long, outcome: String = "completed") = JSONObject().put("threads",
+            JSONArray().put(JSONObject().put("id","clock").put("status","idle")
+                .put("lastTurnStatus",outcome).put("lastTurnId","completed-turn").put("lastTurnCompletedAt",end)))
+        val sample = listOf(-1000L, 0L, 1L, 1000L, 5000L)
+        val actual = sample.map { PetTaskReader().read(response(now+it),now).mood(now) }
+        Assert.assertEquals(sample.map { PetMood.DONE },actual)
+        val reader = PetTaskReader()
+        val early = response(now + 1000)
+        val task = early.getJSONArray("threads").getJSONObject(0)
+        task.put("pocketCompletion",observedCompletion(null,task,now))
+        Assert.assertEquals(now+1000,task.recentCompletionAt(now))
+        Assert.assertEquals(now,task.petCompletionAt(now))
+        reader.read(early,now)
+        Assert.assertEquals(PetMood.DONE,reader.read(early,now+29_999).mood(now+29_999))
+        Assert.assertEquals(PetMood.SLEEP,reader.read(early,now+30_000).mood(now+30_000))
+        Assert.assertEquals(PetMood.SLEEP,reader.read(response(now-31_000),now).mood(now))
+        Assert.assertEquals(PetMood.SLEEP,reader.read(response(now+60_000),now).mood(now))
+        Assert.assertEquals(PetMood.SLEEP,reader.read(response(now+500,"cancelled"),now).mood(now))
+    }
+
+    @Test fun sourceLabelsInCompletedListFollowThemeAndTextSize() {
+        val now = System.currentTimeMillis()
+        val longName = "warehouse_operations_mobile_release_qa_android"
+        peer.projects.getJSONObject(2).put("title", longName)
+        fun finish(index: Int, title: String, project: Any, cwd: String? = null) {
+            peer.threads.getJSONObject(index).put("title", title).put("projectId", project).put("cwd", cwd)
+                .put("status", "idle").put("lastTurnStatus", "completed").put("lastTurnId", "source-$index")
+                .put("lastTurnCompletedAt", now - (1 + index * 11) * 60_000L)
+        }
+        finish(0, "整理本周的产品反馈", JSONObject.NULL)
+        finish(1, "设计手机端 UI 改版方案供选择", "p1")
+        finish(2, "审查全站 UI 并提出改进建议", "p2")
+        finish(3, "核对投标承诺与需求规格功能差缺口", JSONObject.NULL)
+        finish(4, "优化页面配色与布局", "p3")
+        finish(5, "导出上月销售数据", JSONObject.NULL, "/workspace/报表/十二月")
+        finish(6, "检查归档记录", "missing-project")
+        compose.runOnUiThread { model.refresh() }
+        until { model.threads.count { it.recentCompletionAt(System.currentTimeMillis()) != null } == 7 &&
+            model.projects.any { it.label() == longName } }
+        compose.onNodeWithContentDescription("筛选刚完成对话").performClick().assertIsSelected()
+        fun checkSources() {
+            compose.onNode(hasText("整理本周的产品反馈") and hasText("独立对话")).assertIsDisplayed()
+            compose.onNode(hasText("设计手机端 UI 改版方案供选择") and hasText("codex_android")).assertIsDisplayed()
+        }
+        checkSources()
+        shot("sources-light")
+        compose.runOnUiThread { model.updateAppearance("dark") }
+        checkSources()
+        shot("sources-dark")
+        compose.runOnUiThread { testFontScale = 1.5f; model.updateAppearance("light") }
+        checkSources()
+        shot("sources-large")
+        compose.onNodeWithTag("workspace-list-COMPLETED").performScrollToIndex(5)
+        compose.onNode(hasText("检查归档记录") and hasText("项目名未知")).assertIsDisplayed()
+        shot("sources-details")
+    }
+
     @Test fun completionSourcesSeparateProjectsDirectoriesAndIndependentChats(){
         val now=System.currentTimeMillis()
         fun finish(i:Int,title:String,id:Any,cwd:String?=null){

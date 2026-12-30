@@ -60,6 +60,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     var snapshot by mutableStateOf(saved.optJSONObject("snapshot")); private set
     var selected by mutableStateOf<JSONObject?>(null); private set
     private var listVerified by mutableStateOf(false)
+    internal val petAvailability get() = if (listVerified && !showArchived) runtimeAvailability else "pending"
     private var snapshotFresh by mutableStateOf(false)
     // Legacy live snapshots can confirm a transition out of history, not a
     // standing guarantee that the next send will be accepted.
@@ -109,7 +110,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private fun observeCompletion(previous:JSONObject?,next:JSONObject):JSONObject{
         if(previous===next)return next
         // Always derive this local field here, never accept it from a remote row.
-        val record=completionRecord(previous,next,System.currentTimeMillis())
+        val record=observedCompletion(previous,next,System.currentTimeMillis())
         next.put("pocketCompletion",record)
         val key=threadIdentity(next);val activity=threadActivity(next)
         val viewing=foreground&&selected?.let(::threadIdentity)==key
