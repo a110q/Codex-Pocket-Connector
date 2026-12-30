@@ -49,17 +49,17 @@
 
 ## 下载安装
 
-**0.9.36.1（构建号 97）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.36.1) 发布。** 请同时升级 Android 应用和电脑连接器。消息待确认时可以调整模型和推理强度。遇到「上次未发送」，可在手机上刷新原对话，草稿会保留。已安装的用户可在两端分别点「检测更新」。[发布与验证记录](docs/release-0.9.36.1.md)。
+**0.9.36.2（构建号 98）已通过应用内更新和 [GitHub](https://github.com/a110q/Codex-Pocket-Connector/releases/tag/v0.9.36.2) 发布。** 请在电脑连接器和 Android 应用上分别点「检测更新」。微软商店更新 Codex 后，连接器确认是同一应用就会在空闲时自动重连。手机会保留草稿，核对发送结果，避免重复发送。[发布与验证记录](docs/release-0.9.36.2.md)。
 
 清除应用数据、重装或换手机后，在「公网连接」中输入原账号和密码。若出现绑定冲突，点「恢复手机绑定」，在原手机验证过的电脑上确认；普通账号也可以申请管理员审批。[查看换绑步骤](docs/USER_GUIDE.md#清除应用数据重装或换手机后如何登录)
 
-电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.36.1.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.1/SHA256SUMS.txt)
+电脑升级时只需退出旧版连接器，再打开新版，**不用退出 Codex**。[查看校验值](docs/release-0.9.36.2.md#安装包校验值) · [下载校验文件](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.2/SHA256SUMS.txt)
 
 | 平台 | 下载 | 使用方式 |
 | --- | --- | --- |
-| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.1/Codex-Pocket-0.9.36.1.apk) | 安装或升级；管理员和普通用户使用同一个包 |
-| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.1/Codex-Pocket-Connector-0.9.36.1-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.1/Codex-Pocket-Connector-0.9.36.1-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
-| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.1/Codex-Pocket-Connector-0.9.36.1-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
+| Android 10+ | [APK](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.2/Codex-Pocket-0.9.36.2.apk) | 安装或升级；管理员和普通用户使用同一个包 |
+| Windows 11 x64 | [EXE](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.2/Codex-Pocket-Connector-0.9.36.2-Windows.exe) · [ZIP](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.2/Codex-Pocket-Connector-0.9.36.2-Windows.zip) | 直接运行 EXE；需要 WebView2 Runtime |
+| macOS 13+ | [Mac APP 压缩包](https://github.com/a110q/Codex-Pocket-Connector/releases/download/v0.9.36.2/Codex-Pocket-Connector-0.9.36.2-macOS.zip) | 解压得到 `.app`；支持 Apple Silicon / Intel。已打开的 Codex 可以保持运行 |
 
 Mac 包尚未 Apple 公证，Windows EXE 尚未代码签名。请核对下载来源；如系统拦截，可使用系统提供的「仍要打开」或「更多信息」入口。Windows 版本仍需更多实机反馈。
 
