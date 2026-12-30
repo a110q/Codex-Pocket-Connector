@@ -24,25 +24,34 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
     private val pending = ConcurrentHashMap<String, Pending>()
     private var socket: WebSocket? = null
     private val crypto = CryptoChannel(profile.getString("key"), profile.getString("hostId"))
-    private val channel = UUID.randomUUID().toString()
+    private var channel = UUID.randomUUID().toString()
     private val client = httpClient(profile.getString("pin"))
     private val timeouts = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy=true }
     private val ended = AtomicBoolean(false)
     private var handshake: ScheduledFuture<*>? = null
     private var helloRetry:ScheduledFuture<*>?=null
+    private var helloId:String?=null
+    private var peerOnline:Boolean?=null
+    private var welcomeSession:String?=null
     private var helloAttempts=0
     private val startedAt=System.nanoTime()
     private var probe:ScheduledFuture<*>?=null
+    private val waitingProbeInterval=minOf(probeIntervalMillis,2500L)
+    private var probeGeneration=0L
+    private var verifyOnRetry=false
     private var probeDeadline:ScheduledFuture<*>?=null
     private var probeRetry:ScheduledFuture<*>?=null
     private var probeId:String?=null
+    private var networkCheck:ScheduledFuture<*>?=null
     private var welcome:JSONObject?=null
     private var waitingState:ConnectionState?=null
     private var waitingError=""
     private var supportsProbe=false
     @Volatile var ready = false; private set
+    @Volatile internal var endedState:ConnectionState? = null; private set
 
-    fun connect() {
+    @Synchronized fun connect() {
+        if(ended.get()||socket!=null)return
         note("socket.connect mode=${if(isLanPairing(profile))"lan"else"cloud"}")
         onStatus(ConnectionState.CONNECTING)
         val url = profile.getString("relay").replaceFirst("https://", "wss://").trimEnd('/') + "/relay"
@@ -50,41 +59,33 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
             .header("X-Pocket-Host", profile.getString("hostId")).header("X-Pocket-Role", "mobile")
             .apply { profile.optString("accountToken").takeIf { it.isNotBlank() }?.let { header("X-Pocket-Session",it) } }.build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { synchronized(this@PocketConnection){if(ended.get()){webSocket.cancel();return};note("socket.open");onStatus(ConnectionState.RELAY_CONNECTED);armHandshake();beginHello(webSocket)} }
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                synchronized(this@PocketConnection){
+                    if(ended.get()){webSocket.cancel();return}
+                    note("socket.open");onStatus(ConnectionState.RELAY_CONNECTED)
+                    // Older relays may never send an initial peer status.
+                    beginHello()
+                }
+            }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 synchronized(this@PocketConnection){
                 if (ended.get()) return
                 try {
                     val frame = JSONObject(text)
-                    if (frame.optString("type") == "status") {
-                        waitingState=null;waitingError=""
-                        if (frame.optBoolean("peerOnline")) {
-                            note("peer.online")
-                            // The initial hello is already in flight. A relay
-                            // status must not restart its deadline or duplicate it.
-                            if(welcome==null&&helloAttempts>0){onStatus(ConnectionState.CONNECTING_DESKTOP);return}
-                            cancelProbe();welcome=null;supportsProbe=false
-                            ready = false
-                            onStatus(ConnectionState.CONNECTING_DESKTOP);armHandshake()
-                            beginHello(webSocket)
-                        } else { note("peer.offline");cancelHandshake();cancelHelloRetry();helloAttempts=0;cancelProbe();welcome=null;ready = false; onStatus(ConnectionState.COMPUTER_OFFLINE);failPending("电脑已离线；操作结果待确认，请恢复连接后检查") }
+                    if (!frame.has("v") && frame.optString("type") == "status") {
+                        peerStatus(frame.getBoolean("peerOnline"))
                         return
                     }
                     val payload = crypto.decrypt(frame)
-                    if (payload.optString("channel") != channel) return
+                    if (peerOnline==false || payload.optString("channel") != channel) return
                     when (payload.optString("type")) {
-                        "hello" -> {
-                            note("hello.received ready=${payload.optBoolean("desktopReady")} attempts=$helloAttempts")
-                            cancelHandshake();cancelHelloRetry();welcome=payload;supportsProbe=payload.optJSONObject("capabilities")?.optBoolean("connection.ping")==true
-                            if(payload.optString("connectionError")=="clock-skew"){onEvent(payload);finish(ConnectionState.CLOCK_SKEW);return}
-                            waitingState=null;waitingError=""
-                            if(payload.optBoolean("desktopReady")){ready=true;onStatus(ConnectionState.READY)}
-                            else markWaiting(payload)
-                            onEvent(payload);scheduleProbe()
-                        }
+                        "hello" -> acceptHello(payload,frame.getString("sid"))
                         "pong" -> acceptProbe(payload)
                         "response" -> complete(payload.optString("id"),(payload.optJSONObject("result") ?: JSONObject()).put("_confirmed", true).put("_uncertain", payload.optBoolean("uncertain")), payload.optString("error").takeIf { it.isNotBlank() })
                         "event" -> {
+                            // A delayed ready event is not a greeting. In particular
+                            // it must not cancel a fresh foreground handshake.
+                            if(welcome==null)return
                             val eventType = payload.optJSONObject("event")?.optString("type")
                             if (eventType == "file.upload.limit") {
                                 // markReady replays this greeting when Codex recovers in place.
@@ -93,7 +94,7 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
                                     .put("maxFileMB",limit.opt("maxFileMB"))
                                     .put("uploadRevision",limit.opt("uploadRevision")) }
                             }
-                            if (eventType == "desktop.ready") { cancelHandshake();markReady();scheduleProbe() }
+                            if (eventType == "desktop.ready") { if(!ready)markReady();scheduleProbe() }
                             if (eventType == "desktop.disconnected") { markWaiting(payload.getJSONObject("event"),disconnected=true);scheduleProbe() }
                             if (eventType == "desktop.incompatible") finish(ConnectionState.INCOMPATIBLE)
                             onEvent(payload)
@@ -102,58 +103,185 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
                 } catch (e: Exception) { note("frame.invalid ${e.javaClass.simpleName}");finish(ConnectionState.INVALID_DATA) }
                 }
             }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { note("socket.failure ${t.javaClass.simpleName} http=${response?.code}");finish(when(response?.code){401->ConnectionState.AUTH_FAILED;403->ConnectionState.ACCESS_DENIED;else->ConnectionState.RECONNECTING}) }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { note("socket.closed code=$code");finish(when(code){4000->ConnectionState.REPLACED;4001->ConnectionState.REVOKED;4003->ConnectionState.ACCESS_DENIED;else->ConnectionState.CLOSED}) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { finish(when(response?.code){401->ConnectionState.AUTH_FAILED;403->ConnectionState.ACCESS_DENIED;else->ConnectionState.RECONNECTING},"socket.failure ${t.javaClass.simpleName} http=${response?.code}") }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { finish(when(code){4000->ConnectionState.REPLACED;4001->ConnectionState.REVOKED;4003->ConnectionState.ACCESS_DENIED;else->ConnectionState.CLOSED},"socket.closed code=$code") }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, reason) }
         })
     }
-    @Synchronized private fun armHandshake() {
-        if(ended.get())return
-        handshake?.cancel(false)
-        handshake=timeouts.schedule({note("hello.timeout attempts=$helloAttempts");finish(ConnectionState.HANDSHAKE_TIMEOUT)},handshakeTimeoutMillis,TimeUnit.MILLISECONDS)
+    // Socket callbacks, timers and public lifecycle calls all hold this
+    // connection's monitor. A cancelled task may already be waiting to enter it.
+    private fun peerStatus(online:Boolean){
+        val previous=peerOnline
+        peerOnline=online
+        if(!online){
+            if(previous==false)return
+            note("peer.offline")
+            cancelHandshake();cancelProbe()
+            waitingState=null;waitingError="";welcome=null;welcomeSession=null;supportsProbe=false
+            ready=false
+            onStatus(ConnectionState.COMPUTER_OFFLINE)
+            failPending("电脑已离线，操作结果待确认，请恢复连接后检查。")
+            return
+        }
+        if(previous!=true)note("peer.online")
+        if(helloId!=null){
+            if(previous==null&&welcome==null)onStatus(ConnectionState.CONNECTING_DESKTOP)
+            return
+        }
+        if(welcome==null){
+            // A returning computer gets a fresh channel. Even old connectors
+            // without helloId cannot complete it with a pre-disconnect reply.
+            channel=UUID.randomUUID().toString()
+            onStatus(ConnectionState.CONNECTING_DESKTOP)
+            beginHello()
+        }else if(supportsProbe){
+            // Online -> online can also mean a replacement desktop. A healthy
+            // peer will pong. A replacement needs a hello before it accepts ping.
+            verifyOnRetry=true
+            probeNow()
+        }else{
+            // A legacy peer has no ping. Check it without clearing the visible
+            // conversation or treating the same peer's reply as a fresh login.
+            beginHello()
+        }
     }
-    @Synchronized private fun cancelHandshake(){handshake?.cancel(false);handshake=null}
-    @Synchronized private fun sendPayload(payload:JSONObject,target:WebSocket?=socket):Boolean = !ended.get()&&target?.send(crypto.encrypt(payload.put("channel",channel)))==true
-    private fun note(event:String){try{onDiagnostic("${java.time.Instant.now()} +${(System.nanoTime()-startedAt)/1000000}ms $event")}catch(_:Exception){}}
-    @Synchronized private fun cancelHelloRetry(){helloRetry?.cancel(false);helloRetry=null}
-    @Synchronized private fun beginHello(target:WebSocket?=socket){
-        cancelHelloRetry();helloAttempts=0;sendHello(target)
+
+    /** Reconfirm a retained foreground session without resubmitting any operation. */
+    @Synchronized fun resumeReadySession():Boolean{
+        if(ended.get()||!ready||peerOnline==false||helloId!=null||welcome==null)return false
+        ready=false;welcome=null;welcomeSession=null
+        onStatus(ConnectionState.CONNECTING_DESKTOP)
+        beginHello()
+        return !ended.get()
+    }
+
+    private fun beginHello(){
+        if(ended.get()||helloId!=null||peerOnline==false)return
+        cancelScheduledProbe()
+        val id=UUID.randomUUID().toString()
+        helloId=id;helloAttempts=0
+        handshake=timeouts.schedule({
+            synchronized(this){
+                if(helloId==id)finish(ConnectionState.HANDSHAKE_TIMEOUT,"hello.timeout attempts=$helloAttempts")
+            }
+        },handshakeTimeoutMillis,TimeUnit.MILLISECONDS)
+        sendHello(id)
         if(ended.get())return
         val interval=(handshakeTimeoutMillis/4).coerceIn(100,3000)
-        helloRetry=timeouts.scheduleWithFixedDelay({synchronized(this){if(!ended.get()&&welcome==null)sendHello()}},interval,interval,TimeUnit.MILLISECONDS)
+        // A hello sent before the route is installed may have gone nowhere.
+        // Retry it promptly once, then keep the bounded cadence and deadline.
+        helloRetry=timeouts.scheduleWithFixedDelay({
+            synchronized(this){if(helloId==id)sendHello(id)}
+        },minOf(750L,interval),interval,TimeUnit.MILLISECONDS)
     }
-    private fun sendHello(target:WebSocket?=socket){helloAttempts++;note("hello.send attempt=$helloAttempts");if(!sendPayload(JSONObject().put("type","hello").put("sentAt",System.currentTimeMillis()),target))finish(ConnectionState.RECONNECTING)}
-    @Synchronized private fun cancelProbe(){probe?.cancel(false);probe=null;probeDeadline?.cancel(false);probeDeadline=null;probeRetry?.cancel(false);probeRetry=null;probeId=null}
-    @Synchronized private fun scheduleProbe(){
-        if(ended.get())return
-        // An outstanding end-to-end deadline must survive unrelated events.
-        if(probeId!=null)return
+    private fun sendHello(id:String){
+        helloAttempts++;note("hello.send attempt=$helloAttempts")
+        if(!sendPayload(JSONObject().put("type","hello").put("helloId",id).put("sentAt",System.currentTimeMillis())))finish(ConnectionState.RECONNECTING)
+    }
+    private fun cancelHandshake(){
+        helloId=null
+        handshake?.cancel(false);handshake=null
+        helloRetry?.cancel(false);helloRetry=null
+    }
+    private fun acceptHello(payload:JSONObject,session:String){
+        val id=helloId?:return
+        if(payload.has("helloId")&&payload.optString("helloId")!=id)return
+        note("hello.received ready=${payload.optBoolean("desktopReady")} attempts=$helloAttempts")
+        cancelHandshake()
+        if(payload.optString("connectionError")=="clock-skew"){onEvent(payload);finish(ConnectionState.CLOCK_SKEW);return}
+        val previous=welcome
+        val samePeer=previous!=null&&welcomeSession==session
+        welcome=payload;welcomeSession=session
+        supportsProbe=payload.optJSONObject("capabilities")?.optBoolean("connection.ping")==true
+        val wasReady=ready
+        if(payload.optBoolean("desktopReady")){
+            waitingState=null;waitingError="";ready=true
+            if(!samePeer||!wasReady)onStatus(ConnectionState.READY)
+        }else markWaiting(payload)
+        if(!samePeer||!wasReady||!ready||listOf("capabilities","connectorVersion","connectorBuild","maxFileMB","uploadRevision")
+                .any{previous?.opt(it)?.toString()!=payload.opt(it)?.toString()}){
+            onEvent(payload)
+        }
+        scheduleProbe()
+    }
+    private fun sendPayload(payload:JSONObject):Boolean = !ended.get()&&socket?.send(crypto.encrypt(payload.put("channel",channel)))==true
+    private fun note(event:String){try{onDiagnostic("${java.time.Instant.now()} +${(System.nanoTime()-startedAt)/1000000}ms $event")}catch(_:Exception){}}
+
+    private fun cancelScheduledProbe(){
+        probeGeneration++
         probe?.cancel(false);probe=null
-        if(!supportsProbe&&ready)return
+    }
+    private fun cancelProbe(){
+        cancelScheduledProbe()
+        probeDeadline?.cancel(false);probeDeadline=null
+        probeRetry?.cancel(false);probeRetry=null
+        probeId=null;verifyOnRetry=false
+    }
+    private fun scheduleProbe(){
+        // Repeated desktop events must never postpone a scheduled check.
+        if(ended.get()||welcome==null||helloId!=null||probeId!=null||probe!=null||(!supportsProbe&&ready))return
+        val generation=++probeGeneration
+        val delay=if(!supportsProbe)3000L else if(!ready)waitingProbeInterval else probeIntervalMillis
         probe=timeouts.schedule({
-            synchronized(this){
-                if(ended.get())return@synchronized
-                if(supportsProbe){
-                    val id=UUID.randomUUID().toString();probeId=id
-                    note("ping.send")
-                    probeDeadline=timeouts.schedule({note("pong.timeout");finish(ConnectionState.HEARTBEAT_TIMEOUT)},probeTimeoutMillis,TimeUnit.MILLISECONDS)
-                    if(!sendPayload(JSONObject().put("type","ping").put("id",id)))finish(ConnectionState.RECONNECTING)
-                    if(!ended.get()){
-                        val interval=(probeTimeoutMillis/3).coerceIn(100,3000)
-                        probeRetry=timeouts.scheduleWithFixedDelay({synchronized(this){if(!ended.get()&&probeId==id){note("ping.retry");if(!sendPayload(JSONObject().put("type","ping").put("id",id)))finish(ConnectionState.RECONNECTING)}}},interval,interval,TimeUnit.MILLISECONDS)
-                    }
-                }else{
-                    // Older connectors do not announce recovery reliably.
-                    welcome=null;armHandshake();beginHello()
+            synchronized(this){if(generation==probeGeneration)probeNow()}
+        },delay,TimeUnit.MILLISECONDS)
+    }
+    /** Android may change the default network while the existing route is still good. */
+    @Synchronized fun verifyNetwork() {
+        if (ended.get() || peerOnline==false || welcome==null || networkCheck?.isDone==false) return
+        if (supportsProbe) probeNow() else beginHello()
+        if (ended.get()) return
+        val ping=probeId
+        val greeting=helloId
+        if (ping==null && greeting==null) return
+        note("network.check")
+        networkCheck=timeouts.schedule({
+            synchronized(this) {
+                networkCheck=null
+                if ((ping!=null && probeId==ping) || (greeting!=null && helloId==greeting)) {
+                    finish(ConnectionState.RECONNECTING,"network.unresponsive")
                 }
             }
-        },if(supportsProbe)probeIntervalMillis else 5000,TimeUnit.MILLISECONDS)
+        },2500,TimeUnit.MILLISECONDS)
+    }
+    /** A foreground network hint can bring a check forward, never extend one. */
+    @Synchronized fun probeNow(){
+        if(ended.get()||peerOnline==false||welcome==null||helloId!=null||probeId!=null)return
+        cancelScheduledProbe()
+        if(!supportsProbe){
+            if(!ready)beginHello()
+            return
+        }
+        val id=UUID.randomUUID().toString()
+        probeId=id
+        note("ping.send")
+        probeDeadline=timeouts.schedule({
+            synchronized(this){
+                if(probeId==id)finish(ConnectionState.HEARTBEAT_TIMEOUT,"pong.timeout")
+            }
+        },probeTimeoutMillis,TimeUnit.MILLISECONDS)
+        sendProbe(id)
+        if(ended.get())return
+        val interval=(probeTimeoutMillis/3).coerceIn(100,3000)
+        probeRetry=timeouts.scheduleWithFixedDelay({
+            synchronized(this){
+                if(probeId!=id)return@synchronized
+                if(verifyOnRetry){
+                    verifyOnRetry=false
+                    beginHello()
+                }
+                note("ping.retry");sendProbe(id)
+            }
+        },minOf(interval,1000L),interval,TimeUnit.MILLISECONDS)
+    }
+    private fun sendProbe(id:String){
+        if(!sendPayload(JSONObject().put("type","ping").put("id",id)))finish(ConnectionState.RECONNECTING)
     }
     @Synchronized private fun acceptProbe(payload:JSONObject){
         if(probeId==null||payload.optString("id")!=probeId)return
         note("pong.received ready=${payload.optBoolean("desktopReady")}")
-        probeRetry?.cancel(false);probeRetry=null
-        probeDeadline?.cancel(false);probeDeadline=null;probeId=null
+        cancelProbe()
+        if(welcome==null)return
         if(payload.optBoolean("desktopReady")){if(!ready)markReady()}
         else if(markWaiting(payload)){
             // A new installation problem can appear after an earlier failed
@@ -167,13 +295,18 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
         val state=desktopWaitingState(payload.opt("desktopIssue") as? String ?: "",error,disconnected)
         val wasReady=ready
         ready=false
+        // Only shorten an idle timer. A ping already in flight keeps its
+        // deadline, and repeated disconnect events cannot move that deadline.
+        if(wasReady&&supportsProbe&&(probe?.getDelay(TimeUnit.MILLISECONDS)?:0L)>waitingProbeInterval){
+            cancelScheduledProbe()
+        }
         val changed=waitingState!=state||waitingError!=error
         if(waitingState!=state){
             note("desktop.waiting state=${state.name}")
             onStatus(state)
         }
         waitingState=state;waitingError=error
-        if(wasReady)failPending("电脑上的 Codex 已断开，操作结果待确认。请勿重复发送。")
+        if(wasReady||pending.isNotEmpty())failPending("电脑上的 Codex 已断开，操作结果待确认。请勿重复发送。")
         return changed
     }
     private fun markReady(){
@@ -184,9 +317,11 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
     private fun failPending(message:String) {
         pending.keys.toList().forEach { id -> complete(id,null,message) }
     }
-    @Synchronized private fun finish(state:ConnectionState) {
+    @Synchronized private fun finish(state:ConnectionState,diagnostic:String?=null) {
         if(!ended.compareAndSet(false,true))return
-        note("connection.end state=${state.name}");ready=false;cancelHandshake();cancelHelloRetry();cancelProbe();socket?.cancel();timeouts.shutdownNow()
+        endedState=state
+        diagnostic?.let(::note)
+        note("connection.end state=${state.name}");ready=false;cancelHandshake();cancelProbe();socket?.cancel();timeouts.shutdownNow()
         client.dispatcher.cancelAll();client.connectionPool.evictAll()
         onStatus(state)
         failPending("连接中断；操作结果待确认，请刷新会话后检查")
@@ -203,7 +338,7 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
     }
     @Synchronized fun close() {
         if(!ended.compareAndSet(false,true))return
-        note("connection.pause");cancelHandshake();cancelHelloRetry();cancelProbe();socket?.cancel(); socket = null; ready = false
+        note("connection.pause");cancelHandshake();cancelProbe();socket?.cancel(); socket = null; ready = false
         failPending("连接已暂停；操作结果待确认，返回 App 后请刷新检查")
         client.dispatcher.cancelAll();client.connectionPool.evictAll();timeouts.shutdownNow()
     }

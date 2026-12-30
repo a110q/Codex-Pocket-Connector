@@ -170,6 +170,136 @@ class ConnectionRecoveryTest {
             Assert.assertFalse(states.contains(ConnectionState.HEARTBEAT_TIMEOUT));Assert.assertTrue(logs.any{it.contains("ping.retry")})
         }finally{connection.close()}
     }
+    @Test fun lateHelloAndRepeatedOnlineDoNotReloadOrDowngradeAHealthyPeer(){
+        peer.dropFirstHello=true;peer.echoHelloId=true;peer.capabilities.put("connection.ping",true)
+        val states=CopyOnWriteArrayList<ConnectionState>();val events=CopyOnWriteArrayList<JSONObject>()
+        val logs=CopyOnWriteArrayList<String>()
+        val connection=PocketConnection(peer.profile,{states.add(it)},{events.add(it)},3000,60000,2000,{logs.add(it)})
+        try{
+            connection.connect();until{connection.ready&&peer.greetings.size>=2}
+            val attempts=peer.hellos.get()
+            Assert.assertEquals(1,peer.greetings.map{it.getString("helloId")}.distinct().size)
+            peer.replyHello(0,false)
+            repeat(3){peer.desktopEvent("desktop.ready")}
+            repeat(3){peer.status(true)}
+            until{logs.any{it.contains("pong.received")}}
+            Assert.assertTrue(connection.ready)
+            Assert.assertEquals(1,states.count{it==ConnectionState.READY})
+            Assert.assertFalse(states.any{it.waitingForCodex})
+            Assert.assertEquals(1,events.count{it.optString("type")=="hello"})
+            Assert.assertEquals(attempts,peer.hellos.get())
+            Assert.assertTrue(peer.actions.isEmpty())
+        }finally{connection.close()}
+    }
+    @Test fun realDisconnectAdvancesOnlyTheIdleProbeOnTheExistingRelay(){
+        peer.capabilities.put("connection.ping",true)
+        val states=CopyOnWriteArrayList<ConnectionState>()
+        val connection=PocketConnection(peer.profile,{states.add(it)},{},3000,60000,2000)
+        try{
+            connection.connect();until{connection.ready}
+            peer.desktopReady=false;peer.desktopEvent("desktop.disconnected")
+            until{states.lastOrNull()==ConnectionState.DESKTOP_DISCONNECTED}
+            // No desktop.ready event. The 60-second idle timer must yield to
+            // the first recovery probe without reconnecting the relay.
+            peer.desktopReady=true
+            until(5000){connection.ready&&states.count{it==ConnectionState.READY}==2}
+            Assert.assertEquals(1,peer.probes.get())
+            Assert.assertEquals(1,peer.opens.get());Assert.assertEquals(1,peer.hellos.get())
+            Assert.assertTrue(peer.actions.isEmpty())
+        }finally{connection.close()}
+    }
+    @Test fun resumeChecksANewGreetingAndKeepsThePendingReceiptWithoutResending(){
+        peer.echoHelloId=true;peer.ignoreMessages=true
+        val events=CopyOnWriteArrayList<JSONObject>();val replies=CopyOnWriteArrayList<Boolean>()
+        val connection=PocketConnection(peer.profile,{},{events.add(it)},3000)
+        try{
+            Assert.assertFalse(connection.resumeReadySession())
+            connection.connect();until{connection.ready}
+            val operation=UUID.randomUUID().toString()
+            connection.request("message.send",JSONObject().put("text","一次"),operation){response,error->
+                replies.add(response?.optBoolean("_confirmed")==true&&error==null)
+            }
+            until{peer.messages.size==1}
+            peer.ignoreHellos=true
+            Assert.assertTrue(connection.resumeReadySession())
+            Assert.assertFalse(connection.resumeReadySession())
+            until{peer.greetings.size>=2}
+            val first=peer.greetings[0];val resumed=peer.greetings[1]
+            Assert.assertEquals(first.getString("channel"),resumed.getString("channel"))
+            Assert.assertNotEquals(first.getString("helloId"),resumed.getString("helloId"))
+            peer.replyHello(0,true);peer.desktopEvent("desktop.ready")
+            peer.confirm(operation);until{replies.isNotEmpty()}
+            Assert.assertEquals(listOf(true),replies.toList())
+            Assert.assertFalse(connection.ready)
+            peer.replyHello(1,true)
+            until{connection.ready&&events.count{it.optString("type")=="hello"}==2}
+            Assert.assertEquals(1,peer.opens.get());Assert.assertEquals(1,peer.messages.size)
+        }finally{connection.close()}
+        Assert.assertFalse(connection.resumeReadySession())
+    }
+    @Test fun offlineWaitRetiresThePreviousChannelAndAcceptsALegacyGreeting(){
+        peer.ignoreHellos=true
+        val states=CopyOnWriteArrayList<ConnectionState>();val events=CopyOnWriteArrayList<JSONObject>()
+        val connection=PocketConnection(peer.profile,{states.add(it)},{events.add(it)},1200)
+        try{
+            connection.connect();until{peer.greetings.isNotEmpty()}
+            peer.status(false);peer.status(false)
+            until{states.lastOrNull()==ConnectionState.COMPUTER_OFFLINE}
+            val attempts=peer.greetings.size
+            connection.probeNow();peer.replyHello(0,true);peer.desktopEvent("desktop.ready")
+            Thread.sleep(1400)
+            Assert.assertFalse(connection.ready);Assert.assertFalse(connection.resumeReadySession())
+            Assert.assertEquals(1,states.count{it==ConnectionState.COMPUTER_OFFLINE})
+            Assert.assertEquals(attempts,peer.greetings.size)
+            Assert.assertFalse(states.contains(ConnectionState.HANDSHAKE_TIMEOUT))
+            peer.status(true);until{peer.greetings.size>attempts}
+            Assert.assertNotEquals(peer.greetings[0].getString("channel"),peer.greetings[attempts].getString("channel"))
+            peer.replyHello(0,false);peer.replyHello(attempts,true)
+            until{connection.ready}
+            Assert.assertFalse(states.any{it.waitingForCodex})
+            Assert.assertEquals(1,peer.opens.get())
+        }finally{connection.close()}
+    }
+    @Test fun probeHintsCannotRestartTheDeadlineAndLocalPauseDoesNotLogASocketFailure(){
+        peer.capabilities.put("connection.ping",true);peer.ignoreProbes=true
+        val states=CopyOnWriteArrayList<ConnectionState>();val logs=CopyOnWriteArrayList<String>()
+        val connection=PocketConnection(peer.profile,{states.add(it)},{},2500,60000,900,{logs.add(it)})
+        try{
+            connection.connect();until{connection.ready}
+            peer.ignoreHellos=true
+            connection.probeNow();until{peer.probes.get()>0}
+            repeat(6){connection.probeNow();peer.desktopEvent("desktop.ready");peer.status(true);Thread.sleep(70)}
+            until(2000){states.contains(ConnectionState.HEARTBEAT_TIMEOUT)}
+            Assert.assertEquals(1,logs.count{it.endsWith("ping.send")})
+            Assert.assertEquals(1,logs.count{it.endsWith("pong.timeout")})
+            Assert.assertEquals(1,states.count{it==ConnectionState.HEARTBEAT_TIMEOUT})
+        }finally{connection.close()}
+        peer.ignoreHellos=false
+        val paused=PocketConnection(peer.profile,{},{},2000,60000,500,{logs.add(it)})
+        try{
+            paused.connect();until{paused.ready}
+            val probes=peer.probes.get();paused.probeNow();until{peer.probes.get()>probes}
+        }finally{paused.close()}
+        Thread.sleep(650)
+        Assert.assertTrue(logs.none{it.contains("socket.failure")})
+        Assert.assertTrue(logs.last().endsWith("connection.pause"))
+        Assert.assertTrue(peer.messages.isEmpty())
+    }
+    @Test fun legacyOnlineRecheckDoesNotReloadButForegroundResumeDoes(){
+        val events=CopyOnWriteArrayList<JSONObject>()
+        val connection=PocketConnection(peer.profile,{},{events.add(it)})
+        try{
+            connection.connect();until{connection.ready}
+            peer.status(true);until{peer.greetings.size>=2}
+            peer.desktopEvent("catalog.updated")
+            until{events.any{it.optJSONObject("event")?.optString("type")=="catalog.updated"}}
+            Assert.assertEquals(1,events.count{it.optString("type")=="hello"})
+            Assert.assertTrue(connection.resumeReadySession())
+            until{connection.ready&&events.count{it.optString("type")=="hello"}==2}
+            Assert.assertEquals(1,peer.opens.get())
+            Assert.assertEquals(0,peer.probes.get())
+        }finally{connection.close()}
+    }
     @Test fun desktopReturnsOnTheSameRelayAndUncertainMessageIsNeverResent(){
         start();until{model!!.connected&&model!!.projects.isNotEmpty()}
         instrumentation.runOnMainSync{model!!.openThread(JSONObject().put("id","local-network-test").put("hostId","local").put("title","本地断网验证"))}
@@ -363,7 +493,10 @@ class ConnectionRecoveryTest {
         private val channels=java.util.concurrent.ConcurrentHashMap<WebSocket,String>()
         val imageBytes=java.io.ByteArrayOutputStream()
         var dropFirstHello=false;var ignoreMessages=false;var rejectAuthorization=false;var authorizationStatus=401
-        var sendStatus=true;var ignoreHellos=false;var dropFirstProbe=false
+        var sendStatus=true;var dropFirstProbe=false
+        @Volatile var ignoreHellos=false
+        var echoHelloId=false
+        val greetings=CopyOnWriteArrayList<JSONObject>()
         @Volatile var holdPairStatus=false
         val pairStatusRequests=AtomicInteger()
         val releasePairStatus=CountDownLatch(1)
@@ -398,11 +531,9 @@ class ConnectionRecoveryTest {
                     override fun onMessage(webSocket:WebSocket,text:String){
                         val payload=codec.decode(text);val channel=payload.getString("channel")
                         if(payload.optString("type")=="hello"){
-                            channels[webSocket]=channel;val n=hellos.incrementAndGet();if(ignoreHellos||(dropFirstHello&&n==1))return
-                            webSocket.send(codec.encode(JSONObject().put("type","hello").put("channel",channel).put("desktopReady",desktopReady)
-                                .put("desktopIssue",desktopIssue).put("error",desktopError)
-                                .put("connectorVersion",connectorVersion).put("connectorBuild",connectorBuild)
-                                .put("capabilities",capabilities).put("threadStatuses",threadStatuses)));return
+                            channels[webSocket]=channel;val n=hellos.incrementAndGet();greetings.add(payload)
+                            if(ignoreHellos||(dropFirstHello&&n==1))return
+                            sendGreeting(webSocket,payload,desktopReady);return
                         }
                         if(payload.optString("type")=="ping"){
                             val n=probes.incrementAndGet()
@@ -440,6 +571,19 @@ class ConnectionRecoveryTest {
         }
         fun snapshot(value:JSONObject){channels.forEach{(socket,channel)->socket.send(codec.encode(JSONObject().put("type","event").put("channel",channel).put("event",JSONObject().put("type","thread.updated").put("threadId",value.getJSONObject("thread").getString("id")).put("data",value))))}}
         fun event(value:JSONObject){channels.forEach{(socket,channel)->socket.send(codec.encode(JSONObject().put("type","event").put("channel",channel).put("event",value)))}}
+        private fun sendGreeting(socket:WebSocket,request:JSONObject,ready:Boolean){
+            val greeting=JSONObject().put("type","hello").put("channel",request.getString("channel")).put("desktopReady",ready)
+                .put("desktopIssue",desktopIssue).put("error",desktopError)
+                .put("connectorVersion",connectorVersion).put("connectorBuild",connectorBuild)
+                .put("capabilities",capabilities).put("threadStatuses",threadStatuses)
+            if(echoHelloId)greeting.put("helloId",request.getString("helloId"))
+            socket.send(codec.encode(greeting))
+        }
+        fun replyHello(index:Int,ready:Boolean){sendGreeting(sockets.last(),greetings[index],ready)}
+        fun confirm(id:String){
+            val socket=sockets.last()
+            socket.send(codec.encode(JSONObject().put("type","response").put("channel",channels.getValue(socket)).put("id",id).put("result",JSONObject().put("submitted",true))))
+        }
         fun status(online:Boolean){sockets.last().send(JSONObject().put("type","status").put("peerOnline",online).toString())}
         fun desktopEvent(type:String){channels.forEach{(socket,channel)->socket.send(codec.encode(JSONObject().put("type","event").put("channel",channel).put("event",JSONObject().put("type",type))))}}
         fun closeLatest(code:Int,reason:String){sockets.last().close(code,reason)}

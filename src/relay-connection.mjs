@@ -3,7 +3,7 @@ import WebSocket from 'ws';
 // TCP can remain ESTABLISHED after Wi-Fi loss or sleep. Bound both the
 // upgrade handshake and each ping/pong exchange instead of waiting for close.
 export class RelayConnection {
-  constructor(url, options, { onMessage = () => {}, onOpen = () => {}, onDisconnect = () => {}, onConnect = () => {}, pingIntervalMs = 15000, pongTimeoutMs = 10000, handshakeTimeoutMs = 12000, retryMinMs = 1000, retryMaxMs = 15000 } = {}) {
+  constructor(url, options, { onMessage = () => {}, onOpen = () => {}, onDisconnect = () => {}, onConnect = () => {}, pingIntervalMs = 6000, pongTimeoutMs = 6000, handshakeTimeoutMs = 12000, retryMinMs = 1000, retryMaxMs = 15000 } = {}) {
     this.url = url; this.options = options; this.callbacks = { onMessage, onOpen, onDisconnect, onConnect };
     this.timing = { pingIntervalMs, pongTimeoutMs, handshakeTimeoutMs, retryMinMs, retryMaxMs };
     this.socket = null; this.stopped = true; this.retry = null; this.heartbeat = null; this.pongDeadline = null;
@@ -12,6 +12,18 @@ export class RelayConnection {
   get online() { return this.state === 'online' && this.socket?.readyState === WebSocket.OPEN; }
   isCurrent(socket) { return !this.stopped && this.socket === socket; }
   start() { if (!this.stopped) return; this.stopped = false; this.connect(); }
+  reconnect() {
+    if (this.stopped) return this.start();
+    if (this.online) return this.probe(this.socket);
+    if (this.retry) this.connect();
+  }
+  probe(socket) {
+    if (!this.isCurrent(socket) || !this.online || this.pongDeadline) return;
+    this.pongDeadline = setTimeout(() => {
+      if (this.isCurrent(socket)) this.disconnect(socket, 'heartbeat-timeout');
+    }, this.timing.pongTimeoutMs);
+    socket.ping();
+  }
   clearHeartbeat() { clearInterval(this.heartbeat); clearTimeout(this.pongDeadline); this.heartbeat = null; this.pongDeadline = null; }
   connect() {
     if (this.stopped) return;
@@ -22,14 +34,7 @@ export class RelayConnection {
     socket.on('open', () => {
       if (!this.isCurrent(socket)) return socket.terminate();
       this.state = 'online'; this.failures = 0;
-      this.heartbeat = setInterval(() => {
-        if (!this.isCurrent(socket) || this.pongDeadline) return;
-        this.pongDeadline = setTimeout(() => {
-          if (!this.isCurrent(socket)) return;
-          this.disconnect(socket, 'heartbeat-timeout');
-        }, this.timing.pongTimeoutMs);
-        socket.ping();
-      }, this.timing.pingIntervalMs);
+      this.heartbeat = setInterval(() => this.probe(socket), this.timing.pingIntervalMs);
       this.callbacks.onOpen();
     });
     socket.on('pong', () => { if (this.isCurrent(socket)) { clearTimeout(this.pongDeadline); this.pongDeadline = null; } });

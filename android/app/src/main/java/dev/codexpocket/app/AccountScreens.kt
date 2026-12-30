@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -18,12 +19,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
@@ -40,8 +44,9 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
 }
 
 @Composable fun AccountGate(account:AccountModel,onBack:(()->Unit)?=null){
-    var register by rememberSaveable{mutableStateOf(false)}
-    var username by rememberSaveable{mutableStateOf("")};var password by remember{mutableStateOf("")}
+    var register by rememberSaveable(account.loggedIn){mutableStateOf(false)}
+    var username by remember(account.loggedIn,account.lastUsername){mutableStateOf(account.lastUsername)}
+    var password by remember(account.loggedIn){mutableStateOf("")}
     var displayName by rememberSaveable{mutableStateOf("")};var reason by rememberSaveable{mutableStateOf("")}
     var submitted by remember{mutableStateOf(false)}
     val passwordError=if(password.isNotEmpty()||register&&submitted)accountPasswordError(password)else null
@@ -65,8 +70,12 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
             TextButton(onClick=account::logout,enabled=!account.busy){Text("退出账号")}
         }else{
             Text(if(register)"申请使用"else"登录 Codex Pocket",style=MaterialTheme.typography.titleLarge)
-            OutlinedTextField(username,{username=it.take(32);account.clearRecovery()},enabled=!account.busy,label={Text("登录账号")},isError=username.isNotEmpty()&&username.length<3,supportingText=if(register||username.isNotEmpty()&&username.length<3){{Text("3–32 位字母、数字、点、短横线或下划线，以字母或数字开头")}}else null,singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(password,{password=it;account.clearRecovery()},enabled=!account.busy,label={Text("密码")},isError=passwordError!=null,supportingText=if(register||passwordError!=null){{Text(passwordError?:"密码需要 10–128 个字符，无需强制组合大小写、数字或符号",modifier=Modifier.testTag("account-password-hint"))}}else null,visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
+            if(account.needsLogin&&!register){
+                Text("登录已失效，请重新输入密码。使用原账号登录后，可以继续使用本机保留的配对和草稿。",
+                    style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedTextField(username,{username=it.take(32);account.clearRecovery()},enabled=!account.busy,label={Text("登录账号")},isError=username.isNotEmpty()&&username.length<3,supportingText=if(register||username.isNotEmpty()&&username.length<3){{Text("3–32 位字母、数字、点、短横线或下划线，以字母或数字开头")}}else null,singleLine=true,modifier=Modifier.fillMaxWidth().semantics{contentType=if(register)ContentType.NewUsername else ContentType.Username})
+            OutlinedTextField(password,{password=it;account.clearRecovery()},enabled=!account.busy,label={Text("密码")},isError=passwordError!=null,supportingText=if(register||passwordError!=null){{Text(passwordError?:"密码需要 10–128 个字符，无需强制组合大小写、数字或符号",modifier=Modifier.testTag("account-password-hint"))}}else null,visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth().semantics{contentType=if(register)ContentType.NewPassword else ContentType.Password})
             if(register){
                 OutlinedTextField(displayName,{displayName=it.take(60)},label={Text("你的称呼")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(reason,{reason=it.take(500)},label={Text("申请说明")},placeholder={Text("告诉管理员你希望如何使用")},minLines=3,modifier=Modifier.fillMaxWidth())
@@ -76,7 +85,11 @@ fun accountDate(value:Long)=SimpleDateFormat("yyyy-MM-dd",Locale.getDefault()).f
             val recovery=account.phoneRecovery?.takeIf{!register&&username.isNotBlank()&&password.isNotEmpty()}
             if(recovery!=null)PhoneRecoveryOptions(recovery,account.busy,{account.requestRecovery(username,password,it)},account::cancelRecovery)
             PocketPrimaryButton(onClick={if(register){submitted=true;account.register(username,password,displayName,reason)}else account.login(username,password)},enabled=!account.busy&&(register||(username.length>=3&&password.length in 10..128)),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(account.busy)"正在处理…"else if(register)"提交申请" else if(recovery?.has("request")==true)"确认后登录" else if(recovery!=null)"重新登录" else "登录")}
-            TextButton(onClick={register=!register;submitted=false;account.clearRecovery()},enabled=!account.busy,modifier=Modifier.fillMaxWidth()){Text(if(register)"已有账号，前往登录"else"没有账号，申请使用")}
+            TextButton(onClick={
+                if(!register){username="";password=""}
+                else if(!submitted||account.notice==null){username=account.lastUsername;password=""}
+                register=!register;submitted=false;account.clearRecovery()
+            },enabled=!account.busy,modifier=Modifier.fillMaxWidth()){Text(if(register)"已有账号，前往登录"else"没有账号，申请使用")}
             if(register)Text("首次申请由当前服务的管理员批准。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ContactEntry(account)
@@ -239,7 +252,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
                     AdminListItem(index == 0 && recoveries.isEmpty(), index == users.lastIndex) {
                         if(showingDeleted)DeletedAccountRow(user,manageable&&account.deletedUsersVerified){account.error=null;target=user;action="restore"}
                         else AdminUserRow(user,account.usersVerified,manageable,account.user?.optString("id"),
-                            onAction={next->target=user;action=next},onRemove={computer->removing=user to computer})
+                            onAction={next->account.error=null;account.notice=null;target=user;action=next},onRemove={computer->removing=user to computer})
                     }
                 }
             }else{
@@ -267,6 +280,7 @@ internal fun filterAdminUsers(users:List<JSONObject>,query:String,state:String="
     }
     target?.let{user->
         if(action=="phoneRecovery")PhoneRecoveryReview(user,account){account.error=null;target=null}
+        else if(action=="extend")ExtendAccountDialog(user,account){target=null}
         else if(action=="quota")ComputerQuotaDialog(user,{target=null}){account.computerLimit(user.getString("id"),it);target=null}
         else if(action=="delete")DeleteAccountDialog(user,account.busy,{target=null},account.recoverySupported){account.deleteAccount(user.getString("id"),user.getString("username"));target=null}
         else if(action=="restore")RestoreAccountDialog(user,account.busy,account.error,{target=null}){password,days->account.restoreAccount(user.getString("id"),password,days){target=null}}
@@ -401,12 +415,18 @@ private fun AccountStateBadge(state: String, admin: Boolean) {
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if(!admin && state in listOf("active","expired") && user.optLong("expiresAt")>0){
+                    FilledTonalButton(
+                        onClick={onAction("extend")},enabled=enabled,
+                        modifier=Modifier.testTag("extend-account-$id"),contentPadding=PaddingValues(horizontal=16.dp)
+                    ){Text("账号延期")}
+                }
                 TextButton(onClick = { onAction("quota") }, enabled = enabled) { Text("调整电脑额度") }
                 if (!admin) {
                     TextButton(onClick = { onAction("password") }, enabled = enabled) { Text("重置密码") }
-                    if (state != "pending") TextButton(
+                    if (state != "pending" && state != "expired") TextButton(
                         onClick = { onAction(if (state == "active") "disable" else "enable") }, enabled = enabled
-                    ) { Text(if (state == "active") "停用账号" else "启用 / 续期") }
+                    ) { Text(if (state == "active") "停用账号" else "启用账号") }
                     TextButton(
                         onClick = { onAction("delete") }, enabled = enabled,
                         colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
@@ -532,4 +552,54 @@ private fun AccountStateBadge(state: String, admin: Boolean) {
         OutlinedTextField(password,{password=it.take(128)},label={Text("初始密码，至少 10 个字符")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
         OutlinedTextField(days,{days=it.filter(Char::isDigit).take(4)},label={Text("有效天数")},singleLine=true)
     }},confirmButton={TextButton(onClick={submit(username,password,name,days.toInt())},enabled=username.length>=3&&name.isNotBlank()&&password.length>=10&&(days.toIntOrNull()?:0) in 1..3650){Text("创建并批准")}},dismissButton={TextButton(onClick=onDismiss){Text("取消")}})
+}
+
+@Composable private fun ExtendAccountDialog(user:JSONObject,account:AccountModel,dismiss:()->Unit) {
+    var input by remember(user.getString("id")){mutableStateOf("30")}
+    val days=input.toIntOrNull()?.takeIf{it in 1..3650}
+    val previous=user.getLong("expiresAt")
+    val now=account.serverNow
+    val expired=previous<=now
+    val colors=MaterialTheme.colorScheme
+    val busy=account.busy
+    val cancel={if(!busy){account.error=null;dismiss()}}
+    AlertDialog(
+        onDismissRequest=cancel,
+        title={Text("账号延期")},
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text(user.getString("username"),style=MaterialTheme.typography.titleMedium)
+                Column(Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(alpha=.5f),RoundedCornerShape(14.dp)).padding(14.dp),
+                    verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text("原到期日  ${accountDate(previous)}",color=colors.onSurfaceVariant)
+                    Text("预计到期  "+(days?.let{accountDate(maxOf(previous,now)+it*86_400_000L)}?:"—"),
+                        style=MaterialTheme.typography.titleMedium,color=colors.primary,modifier=Modifier.testTag("extension-preview"))
+                }
+                Text(if(expired)"账号已到期，从今天起算。" else "从原到期日顺延，保留剩余天数。",
+                    style=MaterialTheme.typography.bodyMedium)
+                Column {
+                    for(pair in listOf(7,30,90,365).chunked(2)){
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            for(preset in pair){
+                                FilterChip(selected=days==preset,enabled=!busy,onClick={input=preset.toString()},
+                                    label={Text("$preset 天",Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center)},
+                                    modifier=Modifier.weight(1f).testTag("extend-$preset"))
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(input,{input=it.take(12)},enabled=!busy,label={Text("延期天数")},isError=days==null,
+                    singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
+                    supportingText={Text("请输入 1–3650 的整数")},
+                    modifier=Modifier.fillMaxWidth().testTag("extend-days"))
+                account.error?.let{Text(it,color=colors.error,modifier=Modifier.testTag("extend-error"))}
+            }
+        },
+        confirmButton={
+            TextButton(onClick={days?.let{account.extendAccount(user,it,dismiss)}},
+                enabled=days!=null&&account.isAdmin&&account.usersVerified&&!busy,
+                modifier=Modifier.testTag("confirm-extend")){Text(if(busy)"处理中…" else "确认延期")}
+        },
+        dismissButton={TextButton(onClick=cancel,enabled=!busy){Text("取消")}}
+    )
 }

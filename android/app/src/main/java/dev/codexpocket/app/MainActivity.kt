@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private val updates by lazy{AppUpdateModel(applicationContext)}
     private lateinit var model: PocketModel
     private lateinit var account: AccountModel
+    private var ready=false
     private var serviceRevision by mutableIntStateOf(0)
     private var pendingService by mutableStateOf<String?>(null)
     private var scanError by mutableStateOf<String?>(null)
@@ -140,9 +141,8 @@ class MainActivity : ComponentActivity() {
             activeModel.scannedPair(text)
         }catch(e:Exception){scanError=e.message?:"配对码无效"}
     }
-    private fun loadCloud(){
+    private fun loadCloud(current:JSONObject=AccountApi.defaults(applicationContext)){
         val bundled=AccountApi.bundled(applicationContext)
-        val current=AccountApi.defaults(applicationContext)
         selfHostedRelay=current.takeUnless{AccountApi.same(it,bundled)}
         model=PocketModel(applicationContext,AccountApi.workspaceFile(applicationContext,current),selfHostedService=selfHostedRelay)
         account=AccountModel(applicationContext,AccountApi(bundled)){authorization->
@@ -153,21 +153,48 @@ class MainActivity : ComponentActivity() {
     }
     private fun changeService(server:JSONObject,pair:String?=null){
         activeModel.stop();account.close();AccountNotifications.cancel(applicationContext)
-        AccountApi.select(applicationContext,server);lanMode=false;getSharedPreferences("connection-mode",MODE_PRIVATE).edit().putBoolean("lan",false).apply()
+        ready=false
+        try{
+            loadCloud(server)
+            AccountApi.select(applicationContext,server)
+        }catch(_:Exception){showRecovery();return}
+        ready=true
+        lanMode=false;getSharedPreferences("connection-mode",MODE_PRIVATE).edit().putBoolean("lan",false).apply()
         TaskMonitorService.configurationChanged(applicationContext)
-        loadCloud();connectionPage=if(usesPublicAccount)"account"else null;pair?.let{model.scannedPair(it)};serviceRevision++;startActive()
+        connectionPage=if(usesPublicAccount)"account"else null;pair?.let{model.scannedPair(it)};serviceRevision++;startActive()
     }
-    private val scanner = registerForActivityResult(ScanContract()) { result -> result.contents?.let(::receivePair) }
+    private fun showRecovery(){
+        setContent { PocketTheme {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement=Arrangement.spacedBy(16.dp,Alignment.CenterVertically)){
+                    Text("暂时无法读取本机数据",style=MaterialTheme.typography.headlineSmall)
+                    Text("已暂停写入，保护这台手机上的账号、电脑配对和草稿。",style=MaterialTheme.typography.bodyLarge)
+                    Text("请先解锁手机，再试一次。如果仍然打不开，请重启手机后重试。请勿卸载应用或清除应用数据。",
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    PocketPrimaryButton(onClick={recreate()},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){
+                        Text("重新读取")
+                    }
+                }
+            }
+        } }
+    }
+    private val scanner = registerForActivityResult(ScanContract()) { result -> if(ready)result.contents?.let(::receivePair) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
-        lanModel=PocketModel(applicationContext,"pocket-lan-state.enc",true);lanMode=getSharedPreferences("connection-mode",MODE_PRIVATE).getBoolean("lan",false)
-        loadCloud()
+        try{
+            lanModel=PocketModel(applicationContext,"pocket-lan-state.enc",true)
+            lanMode=getSharedPreferences("connection-mode",MODE_PRIVATE).getBoolean("lan",false)
+            loadCloud()
+        }catch(_:LocalStateUnavailable){showRecovery();return}
+        ready=true
         connectionPage=savedInstanceState?.getString("connectionPage")
         filePickKey=savedInstanceState?.getString("filePickKey");filePickLan=savedInstanceState?.getBoolean("filePickLan")?:false
         imagePickKey=savedInstanceState?.getString("imagePickKey");imagePickLan=savedInstanceState?.getBoolean("imagePickLan")?:false
         incoming = activeModel.consumePairingIntent(intent?.dataString)
         openAdmin = intent?.getBooleanExtra("openAdmin",false)==true
         if(openAdmin)selectPublic()
+        if(!ready)return
         receiveTaskIntent(intent)
         intent?.data = null
         setContent { PocketTheme(activeModel.appearance) {
@@ -183,7 +210,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(incoming){incoming?.let{receivePair(it);incoming=null}}
                 LaunchedEffect(account.canUse,connectionPage){if(account.canUse&&connectionPage=="account")connectionPage=null}
                 val hasWorkspace=if(usesPublicAccount)account.canUse else activeModel.profile!=null
-                val page=connectionPage?.takeUnless{it=="account"&&!usesPublicAccount}?:if(hasWorkspace)"workspace"else if(usesPublicAccount&&account.loggedIn)"account"else if(!lanMode&&selfHostedRelay!=null)"selfhost"else"choose"
+                val page=connectionPage?.takeUnless{it=="account"&&!usesPublicAccount}?:if(hasWorkspace)"workspace"else if(usesPublicAccount&&(account.loggedIn||account.needsLogin))"account"else if(!lanMode&&selfHostedRelay!=null)"selfhost"else"choose"
                 BackHandler(page!="workspace"&&(page!="choose"||hasWorkspace)){connectionPage=if(page=="choose")null else"choose"}
                 when(page){
                     "choose"->ConnectionChooser(onCloud=::selectPublic,onLan={connectionPage="lan"},onSelfHost={connectionPage="selfhost"},onBack=if(hasWorkspace){{connectionPage=null}}else null)
@@ -207,10 +234,22 @@ class MainActivity : ComponentActivity() {
         } } }
     }
     override fun onSaveInstanceState(outState:Bundle){super.onSaveInstanceState(outState);outState.putString("filePickKey",filePickKey);outState.putBoolean("filePickLan",filePickLan);outState.putString("imagePickKey",imagePickKey);outState.putBoolean("imagePickLan",imagePickLan);outState.putString("connectionPage",connectionPage)}
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent);receiveTaskIntent(intent); incoming = activeModel.consumePairingIntent(intent.dataString);openAdmin=intent.getBooleanExtra("openAdmin",false);if(openAdmin)selectPublic(); intent.data = null; setIntent(intent) }
-    override fun onStart() { super.onStart();updates.startAutomaticChecks();TaskMonitorService.foreground(this); if (::account.isInitialized)startActive() }
-    override fun onStop() { updates.stopAutomaticChecks();if (::account.isInitialized) account.stop();if (::model.isInitialized) model.stop();if(::lanModel.isInitialized)lanModel.stop();TaskMonitorService.background(this); super.onStop() }
-    override fun onDestroy(){updates.close();super.onDestroy()}
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent);setIntent(intent);if(!ready)return;receiveTaskIntent(intent); incoming = activeModel.consumePairingIntent(intent.dataString);openAdmin=intent.getBooleanExtra("openAdmin",false);if(openAdmin)selectPublic(); intent.data = null }
+    override fun onStart() { super.onStart();if(!ready)return;updates.startAutomaticChecks();TaskMonitorService.foreground(this);startActive() }
+    override fun onStop() {
+        if(ready){
+            updates.stopAutomaticChecks()
+            if (isFinishing || isChangingConfigurations) activeModel.stop()
+            else activeModel.pauseForBackground(imagePickKey != null || filePickKey != null)
+            account.stop()
+            TaskMonitorService.background(this)
+        }
+        super.onStop()
+    }
+    override fun onDestroy(){
+        if (ready) { model.discardPausedConnection();lanModel.discardPausedConnection() }
+        updates.close();super.onDestroy()
+    }
 }
 
 @Composable private fun SettingsTopBar(title:String,backLabel:String,onBack:()->Unit) {
@@ -826,7 +865,12 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             if(model.referencesFor().isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState())){model.referencesFor().forEach{path->InputChip(true,{model.removeReference(path)},label={Text("@$path ×",fontSize=12.sp)})}}
             model.imageStatus?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)}
             Column(Modifier.padding(horizontal=14.dp).padding(top=2.dp,bottom=if(keyboardOpen)4.dp else 18.dp)){
-                if(!keyboardOpen)ComposerSettings(settings,model.canEditSettings){section->focus.clearFocus();settingsSection=section;showSettings=true}
+                if(!keyboardOpen)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.weight(1f)){
+                        ComposerSettings(settings,model.canEditSettings){section->focus.clearFocus();settingsSection=section;showSettings=true}
+                    }
+                    if(petSetting(PetOptions.IN_APP))ConversationPet(model,activity,hasLater)
+                }
                 if(model.currentSettings?.active == true && !showSettings)
                     Text("正在核对本对话的设置，完成后可发送",Modifier.padding(start=10.dp,bottom=4.dp),
                         fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)

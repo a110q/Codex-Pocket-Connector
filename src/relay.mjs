@@ -365,6 +365,9 @@ export function createRelay({ adminToken, dbPath = ':memory:', cert, key, allowI
         ws.alive = true; ws.on('pong', () => ws.alive = true);
         ws.on('error', error => connectionLog('relay.socket.error', diagnosticError(error)));
         ws.on('message', (data, isBinary) => {
+          // Closing the old socket is asynchronous. Once replaced it must not
+          // deliver a late greeting or update into the new phone session.
+          if (route[role] !== ws || ws.readyState !== WebSocket.OPEN) return;
           try { authenticate(req, role, id); } catch { ws.diagnosticReason = 'authorization-failed'; ws.close(4003, 'Account no longer authorized'); return; }
           const rejectFrame = (reason, code, message) => { ws.diagnosticReason = reason; connectionLog('relay.frame.rejected', { reason }); ws.close(code, message); };
           if (isBinary) return rejectFrame('binary-frame', 1003, 'Text required');

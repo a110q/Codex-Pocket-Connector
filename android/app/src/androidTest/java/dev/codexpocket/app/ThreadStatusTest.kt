@@ -762,6 +762,21 @@ class ThreadStatusTest {
         Assert.assertNull(model.error)
     }
 
+    @Test fun defaultNetworkSwitchPreservesPendingApprovalWhenTheExistingRouteStillAnswers() {
+        start()
+        catalog = catalog.map { JSONObject(it.toString()).put("status","notLoaded") }
+        peer.snapshot(data("run","active",12,requests=JSONArray().put(JSONObject()
+            .put("method","item/commandExecution/requestApproval"))))
+        until { activity("run")==ThreadActivity.APPROVAL }
+        val polls=peer.actions.count { it=="threads.list" }
+        compose.runOnUiThread { model.networkRestored() }
+        until(12000) { peer.hellos.get() >= 2 && peer.actions.count { it=="threads.list" } > polls }
+        compose.waitForIdle()
+        Assert.assertEquals(1,peer.opens.get())
+        Assert.assertEquals(ThreadActivity.APPROVAL,activity("run"))
+        Assert.assertTrue(model.connected)
+    }
+
     @Test fun unknownSummariesNeverEraseRunningWaitingOrCompletedRuntime() {
         start(); show()
         peer.snapshot(data("run", "active", 10).also {

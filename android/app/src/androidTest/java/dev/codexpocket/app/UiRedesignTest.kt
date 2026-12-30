@@ -387,6 +387,75 @@ class UiRedesignTest {
         }
     }
 
+    @Test fun chatPetRespondsLocallyAndProtectsDraft() {
+        val prefs=PetOptions.prefs(context)
+        val motion=prefs.getBoolean(PetOptions.MOTION,true)
+        val shown=prefs.getBoolean(PetOptions.IN_APP,true)
+        try {
+            prefs.edit().putBoolean(PetOptions.IN_APP,true).putBoolean(PetOptions.MOTION,false).commit()
+            peer.active=true
+            peer.directWriter=true
+            peer.threads.getJSONObject(0).put("status","running")
+            chat()
+            val cat=compose.onNodeWithTag("chat-pet")
+            cat.assertIsDisplayed().assertHasClickAction()
+            compose.onNodeWithTag("pet-header").assertDoesNotExist()
+            shot("chat-pet-work")
+            val draft="保留这条草稿"
+            compose.runOnUiThread{model.draft=draft}
+            cat.performClick()
+            compose.onNodeWithTag("chat-pet-portrait").assertIsDisplayed().performClick()
+            compose.onNodeWithText("呼噜呼噜，再摸一下好不好？").assertIsDisplayed()
+            compose.onNodeWithText("喂小鱼").performScrollTo().performClick()
+            compose.onNodeWithText("啊呜！小鱼干真香。").assertIsDisplayed()
+            shot("chat-pet-fish")
+            compose.onNodeWithText("击个掌").performScrollTo().performClick()
+            compose.onNodeWithText("啪！我们真有默契。").assertIsDisplayed()
+            compose.onNodeWithTag("chat-pet-close").performClick()
+            cat.assertIsDisplayed()
+            compose.onNodeWithContentDescription("聊天输入框").performClick()
+            compose.waitUntil(5000){compose.onAllNodesWithTag("chat-pet").fetchSemanticsNodes().isEmpty()}
+            shot("chat-pet-keyboard")
+            androidx.test.espresso.Espresso.closeSoftKeyboard()
+            compose.waitUntil(5000){compose.onAllNodesWithTag("chat-pet").fetchSemanticsNodes().isNotEmpty()}
+            cat.assertIsDisplayed()
+            prefs.edit().putBoolean(PetOptions.IN_APP,false).commit()
+            compose.waitUntil(5000){compose.onAllNodesWithTag("chat-pet").fetchSemanticsNodes().isEmpty()}
+            compose.onNodeWithContentDescription("打开模型与权限设置面板").assertIsDisplayed()
+            prefs.edit().putBoolean(PetOptions.IN_APP,true).commit()
+            compose.waitUntil(5000){compose.onAllNodesWithTag("chat-pet").fetchSemanticsNodes().isNotEmpty()}
+            compose.runOnUiThread{Assert.assertEquals(draft,model.draft)}
+            Assert.assertFalse(peer.calls.any{it.optString("action") in setOf("message.send","approval.respond","thread.settings.update")})
+        } finally {
+            prefs.edit().putBoolean(PetOptions.IN_APP,shown).putBoolean(PetOptions.MOTION,motion).commit()
+        }
+    }
+
+    @Test fun chatPetUsesOnlyTheOpenConversationForActionAndCompletion() {
+        val now=System.currentTimeMillis()
+        fun row(id:String,status:String)=JSONObject().put("id",id).put("status",status)
+        val current=row("opened","idle")
+        val other=row("other","running")
+        val done=row("other-done","idle").put("lastTurnStatus","completed").put("pocketCompletion",JSONObject().put("at",now))
+        val catalog=listOf(current,other,done,row("pending","waitingForApproval"))
+        fun mood(activity:ThreadActivity,availability:String="available")=
+            conversationPetReport(current,activity,catalog,availability,now).mood(now)
+        Assert.assertEquals(PetMood.SLEEP,mood(ThreadActivity.IDLE))
+        Assert.assertEquals(PetMood.WAIT,mood(ThreadActivity.INPUT))
+        Assert.assertEquals(PetMood.WAIT,mood(ThreadActivity.APPROVAL))
+        Assert.assertEquals(PetMood.ERROR,mood(ThreadActivity.ERROR))
+        Assert.assertEquals(PetMood.BUSY,mood(ThreadActivity.RUNNING))
+        Assert.assertEquals(PetMood.WORK,mood(ThreadActivity.RUNNING,"pending"))
+        other.put("archived",true)
+        Assert.assertEquals(PetMood.WORK,mood(ThreadActivity.RUNNING))
+        current.put("lastTurnStatus","completed").put("pocketCompletion",JSONObject().put("at",now))
+        Assert.assertEquals(PetMood.DONE,mood(ThreadActivity.IDLE))
+        current.put("lastTurnStatus","interrupted")
+        Assert.assertEquals(PetMood.SLEEP,mood(ThreadActivity.IDLE))
+        current.put("runtimeInvalidated",true)
+        Assert.assertEquals(PetMood.SYNC,mood(ThreadActivity.RUNNING))
+    }
+
     @Test fun petOnlyCountsVerifiedCurrentWork() {
         val now=System.currentTimeMillis()
         val reader=PetTaskReader()

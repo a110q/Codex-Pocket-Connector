@@ -40,7 +40,13 @@ class AccountApi(val defaults:JSONObject) {
     }
     companion object {
         fun bundled(context:Context)=JSONObject(context.assets.open("server.json").bufferedReader().use{it.readText()})
-        fun defaults(context:Context)=try{SecureStore(context,"pocket-service.enc").load().optJSONObject("selected")?:bundled(context)}catch(_:Exception){bundled(context)}
+        fun defaults(context:Context):JSONObject {
+            val state=SecureStore(context,"pocket-service.enc").load()
+            if(!state.has("selected"))return bundled(context)
+            return state.optJSONObject("selected")?.takeIf{
+                it.optString("relay").isNotBlank() && it.optString("pin").isNotBlank()
+            } ?: throw LocalStateUnavailable(IllegalStateException())
+        }
         fun same(a:JSONObject,b:JSONObject)=a.getString("relay").trimEnd('/')==b.getString("relay").trimEnd('/')&&a.getString("pin")==b.getString("pin")
         fun suffix(context:Context,defaults:JSONObject=defaults(context))=if(same(defaults,bundled(context)))"" else "-"+MessageDigest.getInstance("SHA-256").digest((defaults.getString("relay").trimEnd('/')+"|"+defaults.getString("pin")).toByteArray()).joinToString(""){"%02x".format(it)}.take(24)
         fun workspaceFile(context:Context,server:JSONObject=defaults(context)):String {
@@ -54,7 +60,7 @@ class AccountApi(val defaults:JSONObject) {
 class AccountModel(private val context:Context,val api:AccountApi=AccountApi(AccountApi.defaults(context)),private val onAccess:(AccountAuthorization?)->Unit={}) {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
     private val store=SecureStore(context,"pocket-account${AccountApi.suffix(context,api.defaults)}.enc")
-    private var saved=try{store.load()}catch(_:Exception){JSONObject()}
+    private var saved=store.load()
     private var generation=0
     private var polling:Job?=null
     private val refreshLock=Mutex()
@@ -65,8 +71,17 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     private var integrityFingerprint:String?=null
     private var integrityReportedAt=0L
     private var token by mutableStateOf((saved.opt("token") as? String)?.takeIf{it.isNotBlank()})
-    private val deviceId=saved.optString("deviceId").takeIf{it.isNotBlank()}?:Encoding.secret().also{saved.put("deviceId",it);store.save(saved)}
+    // Opening the app must not create or overwrite an account file.
+    private val deviceId by lazy {
+        (saved.opt("deviceId") as? String)?.takeIf{it.isNotBlank()} ?: Encoding.secret().also{
+            try { store.save(JSONObject(saved.toString()).put("deviceId",it)) }
+            catch(_:Exception){error("无法保存手机标识，请检查手机存储空间后重试。")}
+            saved.put("deviceId",it)
+        }
+    }
     var user by mutableStateOf(saved.optJSONObject("user"));private set
+    var needsLogin by mutableStateOf(token==null&&saved.optBoolean("needsLogin"));private set
+    var lastUsername by mutableStateOf((user?.opt("username") as? String) ?: (saved.opt("lastUsername") as? String).orEmpty());private set
     var verified by mutableStateOf(false);private set
     var busy by mutableStateOf(false);private set
     var error by mutableStateOf<String?>(null)
@@ -133,30 +148,61 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
         val current=token?:throw IllegalStateException("请先登录")
         return withContext(Dispatchers.IO){api.post("/api/admin/contacts",body,current).getJSONObject("contacts")}
     }
-    private fun persist(){saved.put("token",token?:JSONObject.NULL).put("user",user?:JSONObject.NULL);store.save(saved)}
+    private fun persist(){
+        (user?.opt("username") as? String)?.takeIf{it.isNotBlank()}?.let{lastUsername=it}
+        val state=JSONObject(saved.toString()).put("token",token?:JSONObject.NULL).put("user",user?:JSONObject.NULL)
+            .put("needsLogin",needsLogin).put("lastUsername",lastUsername.ifBlank{null})
+        if(state.toString()==saved.toString())return
+        try{
+            store.save(state)
+            saved=state
+        }catch(_:Exception){error="账号状态保存失败，请检查手机存储空间后重试。"}
+    }
     private fun grant(){
         val next=if(canUse)AccountAuthorization(user!!.getString("id"),token!!,hostId,api.defaults.getString("relay"),api.defaults.getString("pin"),
             hosts.map{it.getString("id")}.toSet(),uploadSettings?.maxFileMB,uploadSettings?.revision)else null
         if(next!=granted){granted=next;onAccess(next)}
     }
     fun close(){generation++;stop();scope.cancel()}
-    fun start(){foreground=true;usersVerified=false;polling?.cancel();polling=scope.launch{while(isActive&&foreground){if(!busy&&token!=null)refreshNow();delay(if(loggedIn&&!canUse)5000 else 15000)}}}
+    fun start(){
+        foreground=true
+        usersVerified=false
+        scheduleChecks(checkNow=true)
+    }
+    private fun scheduleChecks(checkNow:Boolean){
+        polling?.cancel()
+        polling=null
+        if(!foreground || !loggedIn)return
+        polling=scope.launch{
+            if(checkNow && !busy)refreshNow()
+            while(isActive && foreground && loggedIn){
+                delay(if(canUse)15000L else 5000L)
+                if(!busy && foreground && loggedIn)refreshNow()
+            }
+        }
+    }
     fun stop(){foreground=false;polling?.cancel();polling=null;verified=false;usersVerified=false;deletedUsersVerified=false;grant()}
     fun refresh(){if(!busy)scope.launch{busy=true;try{refreshNow()}finally{busy=false}}}
     fun viewDeleted(show:Boolean){viewingDeleted=show;if(show){deletedUsersVerified=false;refresh()}}
-    private data class UserList(val users:List<JSONObject>,val limited:Boolean,val recovery:Boolean)
+    private var listClock:Long?=null
+    internal val serverNow get()=listClock?.let{it+android.os.SystemClock.elapsedRealtime()}?:System.currentTimeMillis()
+    private data class UserList(val users:List<JSONObject>,val limited:Boolean,val recovery:Boolean,val clock:Long?)
     private fun loadUsers(current:String,path:String="/api/admin/users"):UserList {
         val users=linkedMapOf<String,JSONObject>()
         var offset=0
         var recovery=false
+        var clock:Long?=null
         while(true){
             val page=api.post(path,JSONObject().put("offset",offset).put("limit",100),current)
-            if(offset==0)recovery=page.optString("accountRecovery")=="recycle-v1"
+            if(offset==0){
+                recovery=page.optString("accountRecovery")=="recycle-v1"
+                clock=page.optLong("serverTime").takeIf{it>0}?.minus(android.os.SystemClock.elapsedRealtime())
+            }
             check(page.has("users")){"服务未返回账号列表，请刷新重试"}
             val items=page.optJSONArray("users").objects()
             items.forEach{users[it.getString("id")]=it}
-            if(!page.has("nextOffset"))return UserList(users.values.toList(),items.size>=500,recovery)
-            if(page.isNull("nextOffset"))return UserList(users.values.toList(),false,recovery)
+            if(!page.has("nextOffset"))return UserList(users.values.toList(),items.size>=500,recovery,clock)
+            if(page.isNull("nextOffset"))return UserList(users.values.toList(),false,recovery,clock)
             val next=page.getInt("nextOffset")
             check(items.isNotEmpty()&&next>offset){"账号列表未加载完整，请刷新重试"}
             offset=next
@@ -164,15 +210,32 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     }
     private suspend fun refreshNow()=refreshLock.withLock {
         val current=token?:return@withLock;val epoch=generation
-        try {
-            val result=withContext(Dispatchers.IO){api.post("/api/account/me",token=current)}
+        val result=try {
+            val response=withContext(Dispatchers.IO){api.post("/api/account/me",token=current)}
+            val identity=response.getJSONObject("user")
+            val id=identity.getString("id")
+            check(id.isNotBlank()&&identity.getString("accessState").isNotBlank())
+            check(user?.optString("id").isNullOrBlank()||user?.optString("id")==id)
+            response
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){
             if(epoch!=generation)return@withLock
-            if(user?.optString("id")!=result.getJSONObject("user").optString("id"))uploadSettings=null
+            if(e is AccountException && e.status==401)clearSession(expired=true)
+            else {
+                verified=false;usersVerified=false;deletedUsersVerified=false
+                error=if(e is AccountException)e.message else "暂时无法验证账号，已保留登录信息。请检查网络后重试。"
+                grant()
+            }
+            return@withLock
+        }
+        try {
+            if(epoch!=generation)return@withLock
             UploadSettings.parse(result,"uploadRevision")?.let(::acceptUploadSettings)
             user=result.getJSONObject("user");hostId=result.optJSONObject("host")?.optString("id");hosts=if(result.has("hosts"))result.optJSONArray("hosts").objects()else listOfNotNull(result.optJSONObject("host"));verified=true;error=null;persist();grant()
             if(isAdmin){
                 val lists=withContext(Dispatchers.IO){loadUsers(current) to api.post("/api/admin/events",token=current)}
                 if(epoch!=generation)return@withLock
+                listClock=lists.first.clock
                 users=lists.first.users;usersLimited=lists.first.limited;recoverySupported=lists.first.recovery;usersVerified=true;events=lists.second.optJSONArray("events").objects();pending=lists.second.optInt("pending");alerts=lists.second.optInt("alerts")
                 recoveryInbox=lists.second.optJSONArray("phoneRecoveries").objects()
                 pending+=recoveryInbox.size
@@ -195,9 +258,8 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
         } catch(e:CancellationException){throw e}
         catch(e:Exception){
             if(epoch!=generation)return@withLock
-            verified=false;usersVerified=false;deletedUsersVerified=false;error=e.message?:"无法验证账号状态"
-            if(e is AccountException&&e.status==401){token=null;user=null;uploadSettings=null;persist();AccountNotifications.cancel(context)}
-            grant()
+            usersVerified=false;deletedUsersVerified=false
+            error=if(isAdmin)"管理数据加载失败，请刷新重试。" else "账号信息不完整，请刷新重试。"
         }
     }
     fun clearRecovery(){phoneRecovery=null;notice=null;error=null}
@@ -212,7 +274,11 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
             val result=withContext(Dispatchers.IO){api.post(path,body)}
             if(epoch!=generation)return@launch
             if(method!=null){phoneRecovery=result.getJSONObject("phoneRecovery");return@launch}
-            phoneRecovery=null;uploadSettings=null;token=result.getString("token");user=result.getJSONObject("user");integrityFingerprint=null;persist();refreshNow()
+            val loggedUser=result.getJSONObject("user")
+            phoneRecovery=null;uploadSettings=null;token=result.getString("token");user=loggedUser;needsLogin=false;integrityFingerprint=null;persist();refreshNow()
+            // The activity can start while logged out. Use the newly verified
+            // account's interval without making a second immediate request.
+            if(epoch==generation)scheduleChecks(checkNow=false)
         }catch(e:Exception){
             if(epoch!=generation)return@launch
             if(e is AccountException && e.status==409 && e.phoneRecovery!=null){
@@ -265,6 +331,40 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
         scope.launch{try{withContext(Dispatchers.IO){api.post(path,body,current)};if(epoch==generation){done();refreshNow()}}catch(e:Exception){if(epoch==generation)error=e.message?:"操作失败"}finally{if(epoch==generation)busy=false}}
     }
     fun apply(reason:String)=operation("/api/account/apply",JSONObject().put("reason",reason))
+    fun extendAccount(target:JSONObject,days:Int,onSaved:()->Unit){
+        val current=token?:return
+        if(!isAdmin||!usersVerified||busy||days !in 1..3650)return
+        val id=target.getString("id")
+        val previous=target.optLong("expiresAt")
+        val row=users.firstOrNull{it.optString("id")==id}
+        if(previous<=0||row?.optString("role")!="user"||row.optLong("expiresAt")!=previous||
+            row.optString("accessState") !in listOf("active","expired")){
+            error="账号状态或有效期已变动，请返回列表重新核对。";return
+        }
+        val epoch=generation
+        val body=JSONObject().put("userId",id).put("days",days).put("expectedExpiresAt",previous)
+        busy=true;error=null;notice=null
+        scope.launch{
+            try{
+                val updated=withContext(Dispatchers.IO){api.post("/api/admin/users/extend",body,current).getJSONObject("user")}
+                if(epoch!=generation)return@launch
+                val expires=updated.getLong("expiresAt")
+                check(updated.getString("id")==id && expires>previous && updated.getString("accessState")=="active")
+                users=users.map{if(it.optString("id")==id)JSONObject(it.toString()).put("expiresAt",expires).put("accessState","active")else it}
+                notice="已延期 ${days} 天，有效期至 ${accountDate(expires)}"
+                onSaved()
+                refreshNow()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                if(epoch!=generation)return@launch
+                error=when{
+                    e is AccountException && e.status==404 && e.message=="管理接口不存在" -> "当前中继尚不支持账号延期，请更新中继服务。"
+                    e is AccountException -> e.message
+                    else -> "暂时无法确认延期结果，请返回列表刷新后核对。"
+                }
+            }finally{if(epoch==generation)busy=false}
+        }
+    }
     fun decision(id:String,action:String,days:Int=30,note:String="")=operation("/api/admin/users/decision",JSONObject().put("userId",id).put("action",action).put("days",days).put("note",note))
     fun create(username:String,password:String,displayName:String,days:Int)=operation("/api/admin/users/create",JSONObject().put("username",username).put("password",password).put("displayName",displayName).put("days",days))
     fun removePhone(id:String)=operation("/api/admin/devices/remove",JSONObject().put("userId",id).put("device","phone")){notice="已解除手机绑定，用户可以在新手机重新登录"}
@@ -282,12 +382,16 @@ class AccountModel(private val context:Context,val api:AccountApi=AccountApi(Acc
     fun resetPassword(id:String,password:String,onSaved:()->Unit={})=operation("/api/admin/password/reset",JSONObject().put("userId",id).put("password",password),onSaved)
     fun acknowledge(id:String)=operation("/api/admin/events/ack",JSONObject().put("id",id))
     fun changePassword(old:String,next:String,onSaved:()->Unit={})=operation("/api/account/password",JSONObject().put("currentPassword",old).put("password",next)){notice="登录密码已修改，其他设备需要重新登录";onSaved()}
-    fun logout(){
+    private fun clearSession(expired:Boolean){
+        needsLogin=expired
+        if(!expired)lastUsername=""
         uploadSettings=null
         phoneRecovery=null;recoveryInbox=emptyList()
-        val current=token;generation++;token=null;user=null;verified=false;usersVerified=false;deletedUsersVerified=false;recoverySupported=false;viewingDeleted=false;deletedUsers=emptyList();deletedError=null;busy=false;error=null;notice=null;users=emptyList();events=emptyList();pending=0;alerts=0;hostId=null;hosts=emptyList();persist();grant();AccountNotifications.cancel(context)
-        if(current!=null)scope.launch{try{withContext(Dispatchers.IO){api.post("/api/account/logout",token=current)}}catch(_:Exception){}}
+        val current=token;generation++;token=null;user=null;verified=false;usersVerified=false;deletedUsersVerified=false;recoverySupported=false;viewingDeleted=false;deletedUsers=emptyList();deletedError=null;error=null;notice=null;users=emptyList();events=emptyList();pending=0;alerts=0;hostId=null;hosts=emptyList();listClock=null
+        persist();grant();AccountNotifications.cancel(context);busy=false
+        if(!expired&&current!=null)scope.launch{try{withContext(Dispatchers.IO){api.post("/api/account/logout",token=current)}}catch(_:Exception){}}
     }
+    fun logout()=clearSession(expired=false)
 }
 
 object AppIntegrity {

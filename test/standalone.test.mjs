@@ -5,12 +5,42 @@ import { EventEmitter, once } from 'node:events';
 import { AppServerClient, findCodexCLI } from '../src/app-server-client.mjs';
 import { StandaloneAdapter } from '../src/standalone-adapter.mjs';
 import { DesktopAdapter } from '../src/desktop-adapter.mjs';
+import { DesktopOwnerBridge, desktopConversation } from '../src/desktop-owner-bridge.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 
 // Unit fixtures must never discover or subscribe to the user's real desktop.
 const fixtureAdapter = options => new StandaloneAdapter({ ipcPath: '/codex-pocket-tests/no-ipc.sock', runtimeCatalog: false, sharedDesktop: false, ...options });
+
+test('the displayed model and explicit default effort round-trip through owner settings and still fence concurrent edits', async () => {
+  const model = 'gpt-6.3-astra', id = 'fixture';
+  for (const fields of [{ model }, { latestModel: model }, { model, latestThreadSettings: { effort: null }, latestReasoningEffort: 'high' },
+    { model, latestReasoningEffort: null, reasoningEffort: 'high' }]) {
+    const state = { ...fields, id, turns: [] };
+    let writes = 0;
+    const server = { async request(method) {
+      if (method === 'thread/settings/update') writes++;
+      else assert.equal(method, 'thread/resume');
+      return {};
+    } };
+    const bridge = new DesktopOwnerBridge({ ready: true, ownedThreads: new Set([id]), storedState: async () => state,
+      serverFor: () => server, withThread: (_, work) => work(), rememberSettings() {}, scheduleRelease() {} });
+    const call = async (method, args = {}) => JSON.parse(JSON.stringify(await bridge.request({
+      method, params: JSON.parse(JSON.stringify({ conversationId: id, ...args })),
+    })));
+    const shown = desktopConversation(state);
+    const { settings } = await call('thread-follower-read-model-settings');
+    assert.equal(settings.model, model); assert.equal(settings.model, shown.latestModel);
+    assert.equal(settings.reasoningEffort, null); assert.equal(shown.latestReasoningEffort, null);
+    const change = { condition: { ifModelEquals: settings.model, ifEffortEquals: settings.reasoningEffort },
+      threadSettings: { approvalPolicy: 'never' } };
+    assert.equal((await call('thread-follower-update-thread-settings', change)).applied, true);
+    state.latestThreadSettings = { model, effort: 'high' };
+    assert.equal((await call('thread-follower-update-thread-settings', change)).applied, false);
+    assert.equal(writes, 1);
+  }
+});
 
 test('desktop visible projects override canonical rows, support empty results and retain aliases', async t => {
   const server = new Server();

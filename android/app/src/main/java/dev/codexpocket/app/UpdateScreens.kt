@@ -60,7 +60,7 @@ val LocalAppUpdateModel=staticCompositionLocalOf<AppUpdateModel?>{null}
                     model.installMessage?.let{Text(it,fontSize=12.sp,lineHeight=21.sp,color=colors.onSurfaceVariant)}
                 }
             }
-            Text("安装新版本会保留原账号和电脑配对信息。",fontSize=12.sp,color=colors.onSurfaceVariant)
+            Text("请选择系统的「更新」，保留本机账号、电脑配对和草稿。请勿先卸载或清除应用数据。登录已失效时，请使用原账号重新登录。",fontSize=12.sp,color=colors.onSurfaceVariant)
         }
     }}
 }

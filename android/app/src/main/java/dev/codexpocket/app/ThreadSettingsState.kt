@@ -45,6 +45,10 @@ internal data class ThreadSettingsState(
 }
 
 internal fun settingsFailure(reason: String?): String = when {
+    reason == "电脑正在使用这条对话，暂时无法同步设置。请等对话恢复后再保存。" -> reason
+    reason == "暂时无法读取电脑上的当前设置，请刷新对话后重试。" -> reason
+    reason?.startsWith("电脑尚未收到这次设置") == true || reason?.startsWith("电脑上的 Codex 正在自动连接") == true ->
+        "电脑暂未接收设置，请等连接恢复后再保存。"
     reason?.contains("思考强度") == true || reason?.contains("reasoning effort", ignoreCase = true) == true ||
         reason?.contains("推理强度") == true -> "当前模型不支持该推理强度，请重新选择。"
     reason == "模型不可用" || reason?.contains("不支持这个模型") == true || reason?.contains("model is not available", ignoreCase = true) == true ->

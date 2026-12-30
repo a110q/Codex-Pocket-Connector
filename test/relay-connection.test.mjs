@@ -11,6 +11,26 @@ async function until(condition, timeout = 5000) {
   while (!condition()) { if (Date.now() > end) throw new Error('Connection recovery timed out'); await new Promise(resolve => setTimeout(resolve, 10)); }
 }
 
+test('an explicit reconnect probes a live socket once and repairs a half-open socket before the next periodic check', async t => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0, autoPong: false });
+  await once(server, 'listening');
+  let opens = 0, pings = 0;
+  server.on('connection', socket => {
+    opens++;
+    socket.on('error', () => {});
+    socket.on('ping', data => { pings++; if (opens > 1) socket.pong(data); });
+  });
+  const link = new RelayConnection(`ws://127.0.0.1:${server.address().port}`, {},
+    { pingIntervalMs: 10000, pongTimeoutMs: 100, retryMinMs: 20 });
+  t.after(async () => { link.close(); for (const s of server.clients) s.terminate(); await new Promise(resolve => server.close(resolve)); });
+  link.start(); await until(() => link.online);
+  link.reconnect(); link.reconnect();
+  await until(() => opens === 2 && link.online, 2000);
+  assert.equal(pings, 1);
+  link.reconnect(); await until(() => pings === 2 && !link.pongDeadline);
+  assert.equal(opens, 2);
+});
+
 test('a superseded connector cannot repeatedly evict the newly opened connector', async t => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await once(server, 'listening');

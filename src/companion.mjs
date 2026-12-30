@@ -311,6 +311,26 @@ export class FileAccess {
   }
 }
 
+// Runtime projections are hints. Keep the authenticated greeting small even
+// when the desktop has many years of conversations. The regular catalog read
+// still carries the actual conversation summaries.
+function runtimePreview(snapshot, budget) {
+  if (!Array.isArray(snapshot?.threads)) return null;
+  const preview = { ...snapshot, threads: [] };
+  let bytes = Buffer.byteLength(JSON.stringify(preview)) + 64;
+  if (bytes > budget) return null;
+  for (const thread of snapshot.threads) {
+    const size = Buffer.byteLength(JSON.stringify(thread)) + 1;
+    if (bytes + size > budget) {
+      if (preview.availability !== 'unavailable') preview.availability = 'partial';
+      break;
+    }
+    bytes += size;
+    preview.threads.push(thread);
+  }
+  return preview;
+}
+
 export async function startCompanion(config, { adapter = new DesktopAdapter({ callerThreadId: config.contextThreadId }), port = 43785, statePath = resolve(ROOT, '.private/commands.sqlite'), configPath = CONFIG, desktopRetryMs = 3000 } = {}) {
   mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 });
   const logPath = resolve(dirname(statePath), 'connection-diagnostics.jsonl');
@@ -342,7 +362,34 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   let channel = null, crypto = new CipherChannel(config.key, config.hostId, 'desktop');
   let stopping = false, mobileOnline = false, pairRequest = null, lastError = '', relayError = '', desktopRetry, desktopConnecting, desktopReadyReported = false;
   const send = payload => { if (link.online && channel) link.send(JSON.stringify(crypto.encrypt({ ...payload, channel }))); };
-  let eventTimer; const latestEvents = new Map();
+  let eventTimer, statusTimer, pendingStatus; const latestEvents = new Map();
+  function clearUpdates() {
+    clearTimeout(eventTimer); eventTimer = null; latestEvents.clear();
+    clearTimeout(statusTimer); statusTimer = null; pendingStatus = null;
+  }
+  function scheduleStatus(event) {
+    if (!channel || !link.online) return;
+    pendingStatus = event;
+    if (statusTimer) return;
+    statusTimer = setTimeout(() => {
+      const status = pendingStatus;
+      statusTimer = null; pendingStatus = null;
+      if (!status || !channel || !link.online) return;
+      connectionLog('runtime.updated', { threads: status.threads.length, active: status.threads.filter(t => t.status === 'active').length });
+      const update = runtimePreview(status, 128 * 1024);
+      if (update) send({ type: 'event', event: update });
+    }, 120);
+  }
+  function flushUpdate() {
+    eventTimer = null;
+    if (!channel || !link.online || !latestEvents.size) return;
+    const [key, event] = latestEvents.entries().next().value;
+    latestEvents.delete(key);
+    try { send({ type: 'event', event: { ...event, data: history.put(files.decorate(event.data)) } }); }
+    catch (e) { lastError = e.message; }
+    // Let sockets, heartbeats and receipt lookups run between large histories.
+    if (latestEvents.size) eventTimer = setTimeout(flushUpdate, 0);
+  }
   adapter.on('event', event => {
     if (stopping) return;
     if (event.type === 'desktop.ready') desktopReady();
@@ -352,18 +399,12 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
       lastError = event.error || 'Codex 连接已断开，正在自动恢复';
       connectionLog('desktop.disconnected', { desktopReady: false, ...lastDesktopFailure, desktopIssue });
     }
-    if (event.type === 'runtime.unavailable') connectionLog('runtime.unavailable');
-    if (event.type === 'threads.status') connectionLog('runtime.updated', { threads: event.threads.length, active: event.threads.filter(thread => thread.status === 'active').length });
+    if (event.type === 'runtime.unavailable') { pendingStatus = null; connectionLog('runtime.unavailable'); }
+    if (event.type === 'threads.status') return scheduleStatus(event);
     if (event.type === 'thread.updated') {
+      if (!channel || !link.online) return;
       latestEvents.set(`${event.data.thread.hostId ?? 'local'}:${event.threadId}`, event);
-      if (!eventTimer) eventTimer = setTimeout(() => {
-        eventTimer = null;
-        for (const event of latestEvents.values()) {
-          try { send({ type: 'event', event: { ...event, data: history.put(files.decorate(event.data)) } }); }
-          catch (e) { lastError = e.message; }
-        }
-        latestEvents.clear();
-      }, 150);
+      if (!eventTimer) eventTimer = setTimeout(flushUpdate, 150);
     } else send({ type: 'event', event });
   });
   const adapterDiagnostic = diagnostic => {
@@ -412,7 +453,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     onDisconnect: (reason, details) => {
       connectionLog('relay.disconnected', { ...details, reason });
       diagnosticsSupported = false; relayConnectionId = undefined;
-      files.resetDocuments(); preview.close(); mobileOnline = false; channel = null;
+      clearUpdates(); files.resetDocuments(); preview.close(); mobileOnline = false; channel = null;
       relayError = reason === 'replaced' ? '另一连接器已接管这台电脑，请关闭重复实例；需要时重新点击连接 Codex。'
         : reason === 'authorization-failed' ? '连接授权已失效，请检查账号或重新连接并配对。'
         : reason === 'heartbeat-timeout' ? '中继心跳超时，正在自动重连' : '中继连接中断，正在自动重连';
@@ -434,7 +475,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           diagnosticsSupported = frame.capabilities?.['diagnostics.report'] === true; relayConnectionId = nextId;
           connectionLog('phone.status', { online: mobileOnline });
           if (diagnosticsSupported && firstStatus) reportDiagnostic('desktop.state', { desktopReady: adapter.ready, attempt: desktopAttempt, ...(!adapter.ready ? lastDesktopFailure : {}) });
-          if (!mobileOnline) { files.resetDocuments(); channel = null; preview.close(); } return;
+          if (!mobileOnline) { clearUpdates(); files.resetDocuments(); channel = null; preview.close(); } return;
         }
         if (frame.type === 'pair/cancelled') { if(pairRequest?.fingerprint===frame.fingerprint)pairRequest=null;return; }
         if (frame.type === 'pair/request') { pairRequest = { name: String(frame.name).slice(0, 80), fingerprint: frame.fingerprint }; return; }
@@ -442,19 +483,23 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
         if (payload.type === 'hello') {
           if (typeof payload.channel !== 'string' || !/^[a-f0-9-]{36}$/i.test(payload.channel) || !Number.isFinite(payload.sentAt)) { connectionLog('hello.invalid'); return; }
           const clockDifferenceMs = Date.now() - payload.sentAt;
+          const helloId = typeof payload.helloId === 'string' && /^[a-f0-9-]{36}$/i.test(payload.helloId) ? payload.helloId : undefined;
           connectionLog('hello.received', { clockDifferenceMs, desktopReady: adapter.ready });
           if (Math.abs(clockDifferenceMs) > 120000) {
             // Explain the rejection on the authenticated channel instead of
             // silently leaving the phone in an endless timeout/retry loop.
-            link.send(JSON.stringify(crypto.encrypt({ type: 'hello', channel: payload.channel, desktopReady: false, connectionError: 'clock-skew', error: '手机与电脑时间相差超过两分钟，请在两端开启自动校时后重新连接。' })));
+            link.send(JSON.stringify(crypto.encrypt({ type: 'hello', helloId, channel: payload.channel, desktopReady: false, connectionError: 'clock-skew', error: '手机与电脑时间相差超过两分钟，请在两端开启自动校时后重新连接。' })));
             return;
           }
-          if (payload.channel !== channel) files.resetDocuments();
-          preview.close(); channel = payload.channel;
+          if (payload.channel !== channel) { clearUpdates(); files.resetDocuments(); preview.close(); channel = payload.channel; }
+          const runtime = adapter.runtimeSnapshot?.();
+          const warm = runtimePreview(runtime, 16 * 1024);
+          const defer = runtime && (!warm || warm.threads.length !== runtime.threads.length);
           // Transport readiness must not wait for a slow or restarting Codex.
-          send({ type: 'hello', host: { id: config.hostId, name: config.name },
+          send({ type: 'hello', helloId, host: { id: config.hostId, name: config.name },
             connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER, ...uploadPolicy(),
-            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.directOpen': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, desktopIssue, error: lastError, threadStatuses: adapter.runtimeSnapshot?.() ?? null });
+            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.directOpen': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, desktopIssue, error: lastError, threadStatuses: defer ? null : warm });
+          if (defer) scheduleStatus(runtime);
           connectionLog('hello.sent', { desktopReady: adapter.ready });
           void connectDesktop(); return;
         }
@@ -591,9 +636,9 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   await new Promise((resolve, reject) => { manager.once('error', reject); manager.listen(port, '127.0.0.1', resolve); });
   connectionLog('connector.started', { mode: config.mode ?? 'cloud' });
   link.start(); void connectDesktop(); desktopRetry = setInterval(connectDesktop, desktopRetryMs);
-  return { manager, adapter, reconnect: () => { if (!stopping) { link.start(); void connectDesktop(); } }, status: () => ({ relayOnline: link.online, relayState: link.state, mobileOnline, desktopReady: adapter.ready }), close: async () => {
+  return { manager, adapter, reconnect: () => { if (!stopping) { link.reconnect(); void connectDesktop(); } }, status: () => ({ relayOnline: link.online, relayState: link.state, mobileOnline, desktopReady: adapter.ready }), close: async () => {
     connectionLog('connector.stopped');
-    stopping = true; adapter.off('diagnostic', adapterDiagnostic); scheduler.close(); preview.close(); clearTimeout(eventTimer); clearInterval(desktopRetry); link.close(); adapter.close();
+    stopping = true; adapter.off('diagnostic', adapterDiagnostic); scheduler.close(); preview.close(); clearUpdates(); clearInterval(desktopRetry); link.close(); adapter.close();
     await new Promise(resolve => manager.close(resolve)); ledger.close();
   } };
 }

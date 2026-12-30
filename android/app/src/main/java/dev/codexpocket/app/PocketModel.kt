@@ -3,6 +3,8 @@ package dev.codexpocket.app
 import android.app.Application
 import android.content.ContentValues
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -28,7 +30,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private val store = SecureStore(context,filename)
     private val connectionLog=ConnectionLog(File(context.filesDir,"connection-diagnostics.log"))
     val connectionDetails:String get()=connectionLog.recent()
-    private var saved = try { store.load() } catch (_: Exception) { JSONObject() }
+    private var saved = store.load()
     var profile by mutableStateOf(saved.optJSONObject("profile")); private set
     var computers by mutableStateOf(saved.optJSONArray("computers").objects().ifEmpty{listOfNotNull(profile)});private set
     private var computerStates=(saved.optJSONObject("computerStates")?:JSONObject()).also { states ->
@@ -352,10 +354,101 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         computers.forEach{it.put("accountToken",next.token)};profile?.put("accountToken",next.token);persist();TaskMonitorService.configurationChanged(context)
         pendingScannedPair?.let{text->pendingScannedPair=null;persist();pair(text)}
     }
-    fun clearAccountAccess() { stop();account=null;computers.forEach{it.remove("accountToken")};profile?.remove("accountToken");persist() }
+    fun clearAccountAccess() {
+        if (foreground || pausedLink == null) stop()
+        account=null;computers.forEach{it.remove("accountToken")};profile?.remove("accountToken");persist()
+    }
     private var pairingJob: Job? = null
     private var pairingRequest: Job? = null
     private var reconnect: Runnable? = null
+    private var failures = 0
+    private var networkWatch: ConnectivityManager.NetworkCallback? = null
+    private val connectivity get() = context.getSystemService(ConnectivityManager::class.java)
+    private fun watchNetwork() {
+        if (networkWatch != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var last: Network? = null
+            private var lost = false
+            override fun onLost(network: Network) {
+                if (last == network) lost = true
+            }
+            override fun onAvailable(network: Network) {
+                if (networkWatch !== this || !foreground) return
+                val changed = lost || (last != null && last != network)
+                lost = false
+                last = network
+                if (changed || connectionState?.retry == true) networkRestored()
+            }
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(callback, handler)
+            networkWatch = callback
+        } catch (_: RuntimeException) { /* Socket deadlines and normal retry still apply. */ }
+    }
+    internal fun networkRestored() {
+        val state = connectionState ?: return
+        if (!foreground || profile?.optBoolean("approved") != true) return
+        if (state.ready || state.waitingForCodex) {
+            connection?.verifyNetwork()
+        } else if (state.retry || (!requireLan && (
+                state == ConnectionState.COMPUTER_OFFLINE || state == ConnectionState.CONNECTING_DESKTOP ||
+                state == ConnectionState.RELAY_CONNECTED || state == ConnectionState.CONNECTING))) {
+            connectionLog.record("network.changed reconnect")
+            connect()
+        }
+    }
+    private class PausedLink(val socket:PocketConnection, val peer:JSONObject, val authorization:AccountAuthorization?, val until:Long)
+    private var pausedLink:PausedLink? = null
+    private val expireLink = Runnable { discardPausedConnection() }
+    internal fun discardPausedConnection() {
+        handler.removeCallbacks(expireLink)
+        pausedLink?.socket?.close()
+        pausedLink = null
+    }
+    internal fun pauseForBackground(pickingAttachment:Boolean) {
+        // The monitor owns its own socket. Hand off immediately when enabled.
+        val peer = profile
+        val socket = connection
+        val monitor = (TaskNotifications.enabled(context) && TaskNotifications.allowed(context)) || PetOptions.active(context)
+        if (monitor || !connected || socket?.ready != true || peer == null) {
+            stop()
+            return
+        }
+        val grace = if (pickingAttachment) 25000L else 8000L
+        val keep = PausedLink(socket, peer, account, android.os.SystemClock.elapsedRealtime() + grace)
+        // Detach before stop. No UI request or event can use an unverified session.
+        connection = null
+        stop()
+        pausedLink = keep
+        handler.postDelayed(expireLink, grace)
+        connectionLog.record("connection.park")
+    }
+    private fun resumeLink(peer:JSONObject):Boolean {
+        val keep = pausedLink ?: return false
+        pausedLink = null
+        handler.removeCallbacks(expireLink)
+        val previous = keep.authorization
+        val verified = if (previous == null) account == null else account?.let {
+            it.userId == previous.userId && it.token == previous.token && it.pin == previous.pin &&
+                it.relay == previous.relay && peer.optString("hostId") in it.hostIds
+        } == true
+        if (verified && peer === keep.peer && android.os.SystemClock.elapsedRealtime() < keep.until) {
+            connection = keep.socket
+            if (keep.socket.resumeReadySession()) {
+                connectionLog.record("connection.resume")
+                return true
+            }
+            connection = null
+            // A session replaced or revoked during an attachment picker is
+            // terminal. A foreground transition must not retake the socket.
+            keep.socket.endedState?.takeUnless { it.retry }?.let {
+                connectionState=it;status=it.label
+                return true
+            }
+        }
+        keep.socket.close()
+        return false
+    }
     private var cacheWrite: Runnable? = null
     private fun persist() {
         try {
@@ -414,6 +507,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         if (profile != null) {
             if (profile?.optBoolean("approved") == true) {
                 TaskMonitorService.claimUi(context,this,profile!!)
+                watchNetwork()
                 if(catalogPolling?.isActive!=true)catalogPolling=scope.launch{
                     // Only fetch summaries. Opening every chat would download its
                     // history and make the list increasingly expensive to refresh.
@@ -431,6 +525,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         }
     }
     fun stop() {
+        discardPausedConnection()
+        networkWatch?.let { try { connectivity.unregisterNetworkCallback(it) } catch (_: RuntimeException) {} }
+        networkWatch=null;failures=0
         closePreview();clearFileLinkCapabilities();resetHistoryRequest()
         chatSearch.cancel()
         connectionState=null;connectorRelease=null
@@ -451,10 +548,12 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         reconnect?.let(handler::removeCallbacks);reconnect=null
         resetSummaryConnection()
         connection?.close()
+        if (resumeLink(p)) return
         lateinit var candidate: PocketConnection
         candidate = PocketConnection(p, { state -> handler.post {
             if (connection !== candidate || !foreground) return@post
             connectionState=state;status = state.label; connected = state.ready
+            if (connected) failures=0
             if(!connected){
                 clearFileLinkCapabilities();interruptFileLink()
                 if(!state.waitingForCodex)connectorRelease=null
@@ -464,7 +563,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             }
             reconnect?.let(handler::removeCallbacks);reconnect=null
             if (state.retry) {
-                reconnect = Runnable { if (foreground && !connected) connect() }.also { handler.postDelayed(it, 4000) }
+                val delayMs = (650L shl failures.coerceAtMost(4))
+                failures = (failures+1).coerceAtMost(4)
+                reconnect = Runnable { if (foreground && !connected && connection===candidate) connect() }.also { handler.postDelayed(it, delayMs) }
             }
         } }, { event -> handler.post {
             if (connection !== candidate || !foreground) return@post
@@ -489,7 +590,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                         supportsReceipts=capabilities?.optBoolean("command.status")==true
                     }
                     previewRevision++; error = event.optString("error").takeIf { it.isNotBlank() }
-                    if(connected){refresh(); selected?.let { openThread(it) };watchPendingReceipt(0);resumeSettingsChecks()}
+                    if(connected){watchPendingReceipt(0);resumeSettingsChecks();selected?.let { openThread(it) };refresh()}
                 }
                 "event" -> {
                     val change = event.optJSONObject("event") ?: return@post
@@ -1144,12 +1245,17 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private fun deliver(op: JSONObject, onSuccess: (JSONObject) -> Unit = {}) {
         busy = true;pendingCompletion=op.getString("id") to onSuccess
         pendingStatus=if(op.isChatSend())"正在等待电脑接收…" else "正在等待电脑确认操作…"
-        if(op.isChatSend()){sendReceipt=null;ownerRefusal=null;connectionLog.record("chat.send.request")}
+        if(op.isChatSend()){
+            sendReceipt=null;ownerRefusal=null
+            sendStartedAt=op.getString("id") to android.os.SystemClock.elapsedRealtime()
+            connectionLog.record("chat.send.request")
+        }
         request(op.getString("action"), op.getJSONObject("args"), op.getString("id")) { result, problem ->
             completePending(op,result,problem)
         }
         watchPendingReceipt()
     }
+    private var sendStartedAt:Pair<String,Long>? = null
     private fun completePending(op:JSONObject,result:JSONObject?,problem:String?) {
             if(pendingOperation?.optString("id")!=op.optString("id"))return
             busy = false
@@ -1169,6 +1275,10 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 val queued=result.optBoolean("queued")
                 val serverId=result.turnIdOrNull(if(queued)"queuedSubmissionId" else "messageId")
                 sendReceipt=key to SendReceipt(op.getString("id"),serverId,queued,problem!=null)
+            }
+            if(message)sendStartedAt?.takeIf{it.first==op.getString("id")}?.let {
+                connectionLog.record("chat.send.elapsed durationMs=${android.os.SystemClock.elapsedRealtime()-it.second}")
+                sendStartedAt=null
             }
             if(message)connectionLog.record(when{
                 problem!=null->connectionLog.rejectedSend(result.optString("errorCode"),result.optString("sendReason"),result.optString("desktopPlatform"))
@@ -1700,7 +1810,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         pairingRequest?.cancel();pairingRequest=null
         computerGeneration++;resetChatSearch();supportsConversationSearch=false;supportsHtmlPreview=false;resetHistoryRequest();supportsReceipts=false;pendingCompletion=null;pendingStatus=""
         scope.cancel();scope=CoroutineScope(SupervisorJob()+Dispatchers.Main);busy=false
-        stop(); settingsByThread=emptyMap();threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject(); persist()
+        stop(); settingsByThread=emptyMap();threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();referenceDrafts=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject()
         computers=emptyList();computerStates=JSONObject();pendingScannedPair=null;persist()
     }
     suspend fun chunk(threadId: String, artifactId: String, offset: Long): JSONObject = suspendCancellableCoroutine { continuation ->

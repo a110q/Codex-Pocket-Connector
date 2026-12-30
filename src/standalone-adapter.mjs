@@ -31,6 +31,7 @@ const managementActions = new Set(['thread.archive', 'thread.unarchive', 'thread
 const missingThread = (error, id) => error.code === -32600 &&
   [`thread not loaded: ${id}`, `no rollout found for thread id ${id}`].includes(error.message);
 const notSubmitted = error => Object.assign(error, { notSubmitted: true, uncertain: false });
+const discoveryTimeout = error => error?.code === 'ETIMEDOUT' || /timed? ?out|timeout/i.test(error?.message ?? '');
 
 // Only typed, project-local queue photos may become preview candidates. Keep
 // clipboard paths, external URLs and private client metadata off the wire.
@@ -564,9 +565,9 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     return { projects, catalog: { localComplete: true, source: 'codex-app-server+desktop-membership' } };
   }
-  async owner(threadId, hostId = 'local') {
+  async owner(threadId, hostId = 'local', timeoutMs = this.options.ownerTimeoutMs ?? 6000) {
     await this.ensureDesktopIpc();
-    const response = await this.request('thread-owner-discovery', { conversationId: threadId, hostId }, { timeoutMs: this.options.ownerTimeoutMs ?? 6000 });
+    const response = await this.request('thread-owner-discovery', { conversationId: threadId, hostId }, { timeoutMs });
     if (!response.handledByClientId) throw new Error('no-client-found');
     this.ownerErrors.delete(`${hostId}:${threadId}`);
     this.owners.set(`${hostId}:${threadId}`, response.handledByClientId); return response.handledByClientId;
@@ -580,19 +581,28 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.ipc?.close();
     return true;
   }
-  async desktopOwner(threadId, hostId = 'local', { recover = false } = {}) {
+  async desktopOwner(threadId, hostId = 'local', { recover = false, interactive = false } = {}) {
     // Only discovery is retried. A timed-out send may already have reached the
     // owner and must go through the operation receipt path, never a resend.
-    for (let attempt = 0; attempt < (recover ? 3 : 1); attempt++) {
+    const key = `${hostId}:${threadId}`;
+    const stalled = recover && discoveryTimeout(this.ownerErrors.get(key));
+    // Once discovery has timed out, retry on a fresh router immediately.
+    // Leave delivery deadlines and pending requests on other chats untouched.
+    if (stalled) this.resetStalledIpc();
+    const timeout = interactive || recover ? (this.options.ownerTimeoutMs ?? 1800) : undefined;
+    for (let attempt = 0; attempt < (recover && !stalled ? 3 : 1); attempt++) {
       if (attempt) {
-        await new Promise(resolve => setTimeout(resolve, this.options.ownerRetryDelayMs ?? 300 * attempt));
+        await new Promise(resolve => setTimeout(resolve, this.options.ownerRetryDelayMs ?? 100 * attempt));
         // A writable socket can still belong to an unresponsive desktop
         // router. Reinitialize it instead of trusting ipcAvailable forever.
         this.resetStalledIpc();
       }
       if (!this.ready) return null;
-      try { return await this.owner(threadId, hostId); }
-      catch (error) { this.ownerErrors.set(`${hostId}:${threadId}`, error); }
+      try { return await this.owner(threadId, hostId, timeout); }
+      catch (error) {
+        this.ownerErrors.set(key, error);
+        if (discoveryTimeout(error) && attempt > 0) break;
+      }
     }
     return null;
   }
@@ -1016,7 +1026,15 @@ export class StandaloneAdapter extends DesktopAdapter {
     const activeWriter = conflict.desktopOwned === true && original.status?.type === 'active';
     const confirmedWriter = writerConflictId(conflict) === threadId || activeWriter;
     let verified = false;
-    try { verified = await this.desktopQueueProbe({ confirmedWriter }); } catch { /* No evidence of a running desktop. */ }
+    const probe = this.desktopQueueProbe;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) {
+        await new Promise(resolve => setTimeout(resolve, this.options.ownerRetryDelayMs ?? 250));
+        if (!available() || this.desktopQueueProbe !== probe) throw this.ownerUnavailable(threadId, 'thread-changed');
+      }
+      try { verified = await probe({ confirmedWriter }); } catch { verified = false; }
+      if (verified === true || !confirmedWriter || !available()) break;
+    }
     if (!available()) throw this.ownerUnavailable(threadId, 'thread-changed');
     let thread;
     try {
@@ -1101,7 +1119,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId);
     let sharedClient = shared ? this.sharedDesktop : null;
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
-    let owner = !this.ownedThreads.has(threadId) && !shared ? await this.desktopOwner(threadId) : null;
+    let owner = !this.ownedThreads.has(threadId) && !shared ? await this.desktopOwner(threadId, 'local', { interactive: true }) : null;
     if (!owner && !shared) {
       try { await this.resume(threadId, { forSend: !!this.options.verifyDesktopSocket }); }
       catch (error) {
@@ -1265,10 +1283,20 @@ export class StandaloneAdapter extends DesktopAdapter {
     const threadId = string(args.threadId, '对话 ID', 200);
     if (Object.keys(args).some(key => !['threadId','hostId','model','reasoningEffort','permissionMode'].includes(key))) throw new Error('不支持的设置字段');
     if (!this.ownedThreads.has(threadId) && !await this.attachSharedThread(threadId)) {
-      const owner = knownOwner ?? await this.desktopOwner(threadId, args.hostId);
+      const owner = knownOwner ?? await this.desktopOwner(threadId, args.hostId, { interactive: true });
       if (owner) return { owner };
     }
-    await this.resume(threadId);
+    try { await this.resume(threadId); }
+    catch (error) {
+      // Discovery and joining an existing writer are safe before the first
+      // settings write. Never retry the update itself or take over a live turn.
+      if (writerConflictId(error) !== threadId && !error.desktopOwned) throw error;
+      const owner = await this.desktopOwner(threadId, 'local', { recover: true });
+      if (owner) return { owner };
+      if (!await this.attachSharedThread(threadId, { recover: true, writerChanged: true })) {
+        throw new Error('对话控制连接不可用');
+      }
+    }
     const settings = {};
     if (Object.hasOwn(args, 'model')) { if (!this.models.some(m => m.id === args.model)) throw new Error('模型不可用'); settings.model = args.model; }
     if (Object.hasOwn(args, 'reasoningEffort')) {

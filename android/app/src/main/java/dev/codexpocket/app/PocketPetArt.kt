@@ -18,13 +18,22 @@ internal class PocketPetView(context: Context) : View(context) {
         }
     var moving = true
         set(value) { if (value != field) { field = value; invalidate() } }
+    var reaction: CatReaction? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            reactionStart = SystemClock.uptimeMillis()
+            invalidate()
+        }
+    private var reactionStart = 0L
     private val art = CatArt(context)
     private var start = SystemClock.uptimeMillis()
     override fun onDraw(canvas: Canvas) {
         val animate = moving && isShown && windowVisibility == VISIBLE && ValueAnimator.areAnimatorsEnabled()
         val seconds = if (animate) (SystemClock.uptimeMillis() - start) / 1000f else .38f
-        art.draw(canvas, width, height, mood, seconds)
-        if (animate) postInvalidateDelayed(if (mood == PetMood.SLEEP || mood == PetMood.OFFLINE) 95 else 50)
+        val phase = if (animate) ((SystemClock.uptimeMillis()-reactionStart)/1450f).coerceIn(0f,1f) else .5f
+        art.draw(canvas, width, height, mood, seconds, reaction?.gesture, phase)
+        if (animate) postInvalidateDelayed(if (reaction == null && (mood == PetMood.SLEEP || mood == PetMood.OFFLINE)) 95 else 50)
     }
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
@@ -178,7 +187,30 @@ internal class CatArt(context: Context) {
         drawLine(-54f,-24f,52f,-24f,pen(navy,19f))
         drawLine(-54f,22f,13f,22f,pen(0xff4363cd.toInt(),19f))
     }
-    fun draw(c: Canvas, width: Int, height: Int, mood: PetMood, t: Float) = with(c) {
+    private fun Canvas.heart(x: Float, y: Float, size: Float) = layer(x,y) {
+        scale(size,size)
+        path.reset()
+        path.moveTo(0f,75f)
+        path.cubicTo(-175f,-32f,-55f,-122f,0f,-55f)
+        path.cubicTo(55f,-122f,175f,-32f,0f,75f)
+        drawPath(path,pen(ink,30f))
+        drawPath(path,pen(0xffff94ad.toInt()))
+    }
+    private fun Canvas.fish(x: Float, y: Float, size: Float) = layer(x,y,-10f) {
+        scale(size,size)
+        path.reset()
+        path.moveTo(53f,0f)
+        path.lineTo(150f,-67f)
+        path.lineTo(150f,67f)
+        path.close()
+        drawPath(path,pen(ink,26f))
+        drawPath(path,pen(gold))
+        drawOval(-125f,-70f,95f,70f,pen(ink,26f))
+        drawOval(-125f,-70f,95f,70f,pen(gold))
+        drawCircle(-70f,-10f,16f,pen(ink))
+    }
+    fun draw(c: Canvas, width: Int, height: Int, mood: PetMood, t: Float,
+             gesture: CatGesture? = null, phase: Float = 0f) = with(c) {
         val s = min(width/1250f,height/1290f)
         val saved = save()
         translate((width-1250f*s)/2f,(height-1290f*s)/2f)
@@ -190,7 +222,10 @@ internal class CatArt(context: Context) {
         val done = mood==PetMood.DONE
         val wave = sin(t*if(busy) 7f else 3.4f)
         val breath = sin(t*2.3f)
-        val bounce = if (done) -abs(sin(t*4.1f))*73f else 0f
+        val response = sin(phase*PI.toFloat()).coerceAtLeast(0f)
+        val petting = if (gesture == CatGesture.STROKE) response else 0f
+        val highFive = if (gesture == CatGesture.HIGH_FIVE) response else 0f
+        val bounce = if (done) -abs(sin(t*4.1f))*73f else -highFive*64f
         val nod = when {
             sleep -> 37f + breath*18f
             busy -> abs(wave)*23f
@@ -208,10 +243,10 @@ internal class CatArt(context: Context) {
                 PetMood.SLEEP -> 4f
                 else -> wave
             }
-            layer(598f,462f+nod,tilt) {
+            layer(598f,462f+nod+petting*32f,tilt+petting*9f) {
                 translate(-598f,-462f)
                 sprite(art.face,90f,-48f)
-                if (sleep || mood==PetMood.OFFLINE || t%3.5f>3.34f) sprite(art.closedEye,638f,236f)
+                if (petting>.2f || sleep || mood==PetMood.OFFLINE || t%3.5f>3.34f) sprite(art.closedEye,638f,236f)
                 if (sleep || mood==PetMood.ERROR || mood==PetMood.OFFLINE || mood==PetMood.SYNC)
                     sprite(art.closedMouth,558f,432f)
                 if (typing) headset()
@@ -219,10 +254,10 @@ internal class CatArt(context: Context) {
             val tap = if (typing) sin(t*if (busy) 24f else 13f)*if (busy) 53f else 36f else 0f
             val lift = if (done) 52f+wave*33f else 0f
             val ask = mood == PetMood.WAIT
-            val paw = if (ask) 104f+wave*36f else lift
-            val reach = if (ask) 52f+wave*9f else 0f
+            val paw = max(highFive*190f,if (ask) 104f+wave*36f else lift)
+            val reach = max(highFive*104f,if (ask) 52f+wave*9f else 0f)
             // Forearms stay behind the cover as the paws lift off the keyboard.
-            if (ask || done) {
+            if (ask || done || highFive>0f) {
                 drawLine(854f,546f,879f+reach,539f-paw,pen(ink,110f))
                 drawLine(854f,546f,879f+reach,539f-paw,pen(0xffe8dce6.toInt(),98f))
                 if (done) drawLine(493f,648f,490f,631f-lift,pen(0xffe8dce6.toInt(),97f))
@@ -230,6 +265,16 @@ internal class CatArt(context: Context) {
             book(typing,wave)
             sprite(art.left,388f,552f+min(0f,tap)-lift)
             sprite(art.right,768f+reach,454f+min(0f,-tap)-paw)
+        }
+        when (gesture) {
+            CatGesture.STROKE -> heart(233f,258f-phase*205f,.55f+response*.56f)
+            CatGesture.FISH -> {
+                val approach=(phase*1.65f).coerceAtMost(1f)
+                if (phase<.67f) fish(954f-approach*340f,803f-approach*358f,1f-approach*.45f)
+                else heart(225f,142f,response+.35f)
+            }
+            CatGesture.HIGH_FIVE -> star(1095f,480f-highFive*178f,44f+highFive*50f)
+            null -> Unit
         }
         when(mood) {
             PetMood.SLEEP -> for (i in 0..1) {

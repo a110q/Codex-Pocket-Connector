@@ -83,6 +83,20 @@ class ThreadSettingsRecoveryTest {
         finally{try{peer.close()}finally{other?.close()}}
     }
 
+    @Test fun existingWriterRejectionExplainsWhatToWaitForAndPreservesTheSelection(){
+        val reason = "电脑正在使用这条对话，暂时无法同步设置。请等对话恢复后再保存。"
+        peer.responseOverride={action,_->if(action==update)JSONObject().put("error",reason) else null}
+        start()
+        openPanel()
+        choose("低")
+        save()
+        compose.waitUntil(10_000){compose.onAllNodesWithText(reason).fetchSemanticsNodes().isNotEmpty()}
+        option("低").assertIsSelected()
+        assertEquals(1,peer.callsFor(update).size)
+        assertEquals("high",peer.settings.getString("reasoningEffort"))
+        assertNull(model.pendingOperation)
+    }
+
     @Test fun rejectedChoiceStaysSelectedUntilAnotherChoiceIsSaved(){
         peer.responseOverride={action,_->if(action==update)JSONObject().put("error","电脑拒绝了这次设置") else null}
         start()

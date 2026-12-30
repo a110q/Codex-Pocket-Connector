@@ -13,10 +13,19 @@ const versions = Object.freeze({
 const plain = value => value && typeof value === 'object' && !Array.isArray(value);
 const ms = seconds => Number.isFinite(seconds) ? seconds * 1000 : null;
 
-export function desktopConversation(state) {
+function currentModelSettings(state) {
   const settings = state.latestThreadSettings ?? {};
   const model = settings.model ?? state.latestModel ?? state.model ?? '';
-  const effort = settings.effort ?? state.latestReasoningEffort ?? state.reasoningEffort ?? null;
+  // null is an explicit choice of the default effort. Never revive a value
+  // from an earlier turn in the read or optimistic concurrency check.
+  const effort = settings.effort !== undefined ? settings.effort :
+    state.latestReasoningEffort !== undefined ? state.latestReasoningEffort : state.reasoningEffort ?? null;
+  return { model, effort };
+}
+
+export function desktopConversation(state) {
+  const settings = state.latestThreadSettings ?? {};
+  const { model, effort } = currentModelSettings(state);
   const sandbox = settings.sandboxPolicy ?? { type: 'readOnly' };
   const permission = { approvalPolicy: settings.approvalPolicy ?? 'on-request', approvalsReviewer: settings.approvalsReviewer ?? 'user', sandboxPolicy: sandbox, activePermissionProfile: settings.activePermissionProfile ?? null, runtimeWorkspaceRoots: state.cwd ? [state.cwd] : [] };
   return {
@@ -92,8 +101,8 @@ export class DesktopOwnerBridge {
     if (method === 'thread-owner-discovery') return { supportsUntrustedAppInput: false };
     if (method === 'thread-follower-load-complete-history') return { revision: await this.publish(id) };
     if (method === 'thread-follower-read-model-settings') {
-      const state = await a.storedState(id), s = state.latestThreadSettings ?? {};
-      return { settings: { model: s.model ?? state.latestModel, reasoningEffort: s.effort ?? state.latestReasoningEffort, resumeState: 'resumed', mode: 'default', threadSource: state.threadSource ?? null, modelProvider: state.modelProvider ?? null, daybreakEnabled: null } };
+      const state = await a.storedState(id), { model, effort } = currentModelSettings(state);
+      return { settings: { model, reasoningEffort: effort, resumeState: 'resumed', mode: 'default', threadSource: state.threadSource ?? null, modelProvider: state.modelProvider ?? null, daybreakEnabled: null } };
     }
     return a.withThread(id, async () => {
       if (!this.owns(id)) throw Error('no-client-found: thread owner changed');
@@ -119,7 +128,7 @@ export class DesktopOwnerBridge {
         result = { ok: true, interruptedTurnId: turnId ?? null };
       } else if (method === 'thread-follower-update-thread-settings') {
         if (p.activeTurnId != null) throw Error('Pocket supports next-turn settings only');
-        const current = (await a.storedState(id)).latestThreadSettings ?? {};
+        const current = currentModelSettings(await a.storedState(id));
         if (p.condition && ((Object.hasOwn(p.condition, 'ifModelEquals') && p.condition.ifModelEquals !== current.model) || (Object.hasOwn(p.condition, 'ifEffortEquals') && p.condition.ifEffortEquals !== current.effort))) return { applied: false };
         const allowed = ['model','effort','approvalPolicy','approvalsReviewer','permissions','sandboxPolicy','runtimeWorkspaceRoots','serviceTier','collaborationMode'];
         if (!plain(p.threadSettings) || Object.keys(p.threadSettings).some(key => !allowed.includes(key))) throw Error('Unsupported desktop thread settings');

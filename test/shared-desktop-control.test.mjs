@@ -373,6 +373,46 @@ function privateWindows(t, check = async () => true) {
   return f;
 }
 
+test('a waking desktop gets a second read-only identity check, followed by a fresh thread check and just one photo submission', async t => {
+  for (const changed of [false, true]) {
+    let probes = 0;
+    const { adapter, args, main, writes, queue } = privateWindows(t, async () => {
+      if (++probes === 1) return false;
+      if (changed) main.readOverride = { cwd: '/elsewhere' };
+      return true;
+    });
+    const send = adapter.sendMessage({ ...args, imagePaths: ['/fixture/image.jpg'] });
+    if (changed) await assert.rejects(send, e => e.notSubmitted && e.sendReason === 'thread-changed');
+    else {
+      assert.equal((await send).queued, true);
+      assert.deepEqual(queue[0].input.map(p => p.type), ['text', 'localImage']);
+    }
+    assert.equal(probes, 2);
+    assert.equal(writes(), changed ? 0 : 1);
+  }
+});
+
+test('an unresponsive local owner gets one fresh connection, not four full discovery timeouts before queue verification', async t => {
+  const { adapter, args, writes } = privateWindows(t);
+  const waits = [];
+  let opens = 0;
+  adapter.ipc = { pending: new Map(), write() {}, close() {} };
+  adapter.ensureDesktopIpc = async () => {
+    if (!adapter.ipcAvailable) opens++;
+    adapter.ipcAvailable = true;
+  };
+  adapter.request = async (method, params, options) => {
+    assert.equal(method, 'thread-owner-discovery');
+    waits.push(options.timeoutMs);
+    throw Error('Desktop request timed out; delivery is unconfirmed');
+  };
+  assert.equal((await adapter.sendMessage(args)).queued, true);
+  assert.equal(opens, 2);
+  assert.equal(waits.length, 2);
+  assert(waits.reduce((total, ms) => total + ms, 0) <= 4000);
+  assert.equal(writes(), 1);
+});
+
 test('a thread snapshot distinguishes a live writer from read-only input on the same connection',async t=>{
   const {adapter,backend}=fixture(t);
   const read=()=>adapter.readThread({threadId:'desktop-chat',refreshLive:true});
@@ -544,6 +584,22 @@ test('settings status reads only live data from the matching owned or shared thr
     assert.equal(await adapter.confirmSettings({...args, hostId:'other'}), null);
     assert.equal(main.calls.length, 0);
     assert(backend.calls.every(({method,params}) => method === 'thread/read' && params.includeTurns === false));
+  }
+});
+
+test('settings recover the original shared writer only before submission, never take over or replay a write', async t => {
+  for (const returns of [true, false]) {
+    const { adapter, backend, main, args } = privateMac(t);
+    const request = main.request;
+    main.request = async (method, params) => {
+      if (returns && method === 'thread/resume') backend.loaded = [args.threadId];
+      return request(method, params);
+    };
+    const write = adapter.updateSettings({ threadId: args.threadId, model: 'next-model', reasoningEffort: 'low' });
+    if (returns) assert.equal((await write).verified, true);
+    else await assert.rejects(write, e => e.notSubmitted && !e.uncertain && e.message === '对话控制连接不可用');
+    assert.equal(backend.calls.filter(c => c.method === 'thread/settings/update').length, returns ? 1 : 0);
+    assert(!main.calls.some(c => c.method === 'thread/settings/update' || c.method.startsWith('turn/')));
   }
 });
 

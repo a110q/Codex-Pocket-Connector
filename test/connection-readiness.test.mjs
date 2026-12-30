@@ -42,6 +42,36 @@ async function phone(f, config, helloTime = () => Date.now()) {
   return { messages, send, channel };
 }
 
+test('large runtime snapshots do not block the encrypted greeting or a ping, rapid updates coalesce', async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const { config, paths } = await f.enroll('large-runtime');
+  const { adapter } = await f.companion(config, paths);
+  const runtime = { type: 'threads.status', streamId: 'fixture', revision: 1, availability: 'available',
+    threads: Array.from({ length: 12000 }, (_, i) => ({
+      id: String(i), hostId: 'local', status: 'active', activeTurnId: 't'.repeat(150),
+    })) };
+  assert(Buffer.byteLength(JSON.stringify(runtime)) > 2 * 1024 * 1024);
+  adapter.runtimeSnapshot = () => runtime;
+  const p = await phone(f, config);
+  await until(() => p.messages.some(m => m.type === 'hello'));
+  const hello = p.messages.find(m => m.type === 'hello');
+  assert.equal(hello.threadStatuses, null);
+  assert(Buffer.byteLength(JSON.stringify(hello)) < 2048);
+  const helloId = randomUUID();
+  p.send({ type: 'hello', helloId, sentAt: Date.now() });
+  await until(() => p.messages.some(m => m.helloId === helloId));
+  const statusEvents = () => p.messages.map(m => m.event).filter(e => e?.type === 'threads.status');
+  await until(() => statusEvents().length > 0);
+  assert.equal(statusEvents()[0].availability, 'partial');
+  assert(Buffer.byteLength(JSON.stringify(statusEvents()[0])) <= 128 * 1024);
+  const count = statusEvents().length;
+  for (let revision = 2; revision <= 501; revision++) adapter.emit('event', { ...runtime, revision });
+  p.send({ type: 'ping', id: 'live-peer' });
+  await until(() => p.messages.some(m => m.type === 'pong' && m.id === 'live-peer'));
+  await until(() => statusEvents().at(-1)?.revision === 501);
+  assert.equal(statusEvents().length - count, 1);
+});
+
 test('encrypted first hello carries warm statuses and paging survives eight background conversation updates', async t => {
   const f=await fixture();t.after(()=>f.close());
   const {config,paths}=await f.enroll('history-runtime-recovery'),{adapter}=await f.companion(config,paths);

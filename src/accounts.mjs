@@ -327,7 +327,7 @@ export class Accounts {
         const phone=this.db.prepare('SELECT name FROM account_phones WHERE user_id=?').get(row.id);
         return { ...this.public(row), phone:phone?.name??null, phoneBound:!!phone, computer:computers[0] ?? null, computers };
       });
-      return { users, total, nextOffset:offset + users.length < total ? offset + users.length : null, accountRecovery:'recycle-v1' };
+      return { users, total, nextOffset:offset + users.length < total ? offset + users.length : null, accountRecovery:'recycle-v1', serverTime:this.clock() };
     }
     if (path === '/api/admin/users/deleted') {
       const offset=body.offset??0,limit=body.limit??100;
@@ -405,6 +405,30 @@ export class Accounts {
       } catch (e) { this.db.exec('ROLLBACK'); throw e; }
       this.changed(target.id, hostIds);
       return { ok: true, recoverable:true, recoveryId };
+    }
+    if (path === '/api/admin/users/extend') {
+      if (adminSession.client !== 'android') throw fail(403, '请在管理员已绑定的手机上延期');
+      const { userId, days, expectedExpiresAt } = body;
+      if (typeof userId !== 'string' || !userId || !Number.isInteger(days) ||
+          !Number.isSafeInteger(expectedExpiresAt) || expectedExpiresAt <= 0) throw fail(400, '请核对账号、原到期日和延期天数');
+      const duration = this.days(days);
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const target = this.row(userId);
+        if (!target) throw fail(404, '账号不存在，请刷新后重试');
+        if (target.role !== 'user') throw fail(403, '不能给管理员账号延期');
+        if (target.status !== 'active' || !target.expires_at) throw fail(409, '仅可为正常使用或已到期的账号延期，请刷新后核对');
+        if (target.expires_at !== expectedExpiresAt) throw fail(409, '有效期已变动，请刷新后重新核对');
+        const now = this.clock();
+        const expiresAt = Math.max(now, target.expires_at) + duration;
+        if (!Number.isSafeInteger(expiresAt) || expiresAt > 8640000000000000) throw fail(400, '新到期日超出范围');
+        this.db.prepare('UPDATE accounts SET expires_at=?,updated_at=? WHERE id=?').run(expiresAt, now, userId);
+        this.event(userId, actor.id, 'account.extend', 'info', `管理员将账号有效期延长了 ${days} 天`,
+          { days, previousExpiresAt:target.expires_at, expiresAt });
+        const user = this.public(this.row(userId));
+        this.db.exec('COMMIT');
+        return { user };
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     }
     if (path === '/api/admin/users/decision') {
       const target = this.row(body.userId); if (!target) throw fail(404, '账号不存在');

@@ -54,6 +54,11 @@ private fun petState(model: PocketModel): Pair<PetReport,PetMood> {
             else -> PetReport(offline=true)
         }
     }
+    return data to petMood(data)
+}
+
+@Composable
+internal fun petMood(data: PetReport): PetMood {
     var mood by remember(data) { mutableStateOf(data.mood(System.currentTimeMillis())) }
     LaunchedEffect(data) {
         if (mood == PetMood.DONE) {
@@ -61,13 +66,13 @@ private fun petState(model: PocketModel): Pair<PetReport,PetMood> {
             mood = data.mood(System.currentTimeMillis())
         }
     }
-    return data to mood
+    return mood
 }
 
 @Composable
-private fun Cat(mood: PetMood, modifier: Modifier) {
+internal fun Cat(mood: PetMood, modifier: Modifier, reaction: CatReaction? = null) {
     val moving=petSetting(PetOptions.MOTION)
-    AndroidView(factory={PocketPetView(it)},modifier=modifier,update={it.mood=mood;it.moving=moving})
+    AndroidView(factory={PocketPetView(it)},modifier=modifier,update={it.mood=mood;it.moving=moving;it.reaction=reaction})
 }
 
 @Composable
@@ -197,6 +202,8 @@ internal fun PetSheet(model: PocketModel, onTasks: () -> Unit, dismiss: () -> Un
             }
             Column(Modifier.fillMaxWidth().background(colors.surfaceContainerLow,RoundedCornerShape(16.dp))) {
                 PetToggle("在工作空间显示",petSetting(PetOptions.IN_APP)) { prefs.edit().putBoolean(PetOptions.IN_APP,it).apply() }
+                Text("同时控制对话输入框上方的小猫。",Modifier.padding(horizontal=14.dp),
+                    style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 PetToggle("播放动作",petSetting(PetOptions.MOTION)) { prefs.edit().putBoolean(PetOptions.MOTION,it).apply() }
                 PetToggle("桌面悬浮",desktop) { on ->
                     issue=null

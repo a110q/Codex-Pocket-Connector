@@ -46,7 +46,7 @@ class AccountFlowTest {
         }}
     }
     @After fun cleanup(){try{compose.runOnUiThread{account.stop();pocket.stop();lanPocket.stop()}}finally{SecureStore(context,"pocket-account${AccountApi.suffix(context,api.defaults)}.enc").save(backup);SecureStore(context).save(pocketBackup)}}
-    private fun until(condition:()->Boolean){compose.waitUntil(15000){var value=false;compose.runOnUiThread{value=condition()};value}}
+    private fun until(timeout:Long=15000,condition:()->Boolean){compose.waitUntil(timeout){var value=false;compose.runOnUiThread{value=condition()};value}}
     private fun shot(name:String){compose.waitForIdle();val values=ContentValues().apply{put(MediaStore.Images.Media.DISPLAY_NAME,"account-$name-${System.currentTimeMillis()}.png");put(MediaStore.Images.Media.MIME_TYPE,"image/png");put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/CodexPocket-${BuildConfig.VERSION_NAME}");put(MediaStore.Images.Media.IS_PENDING,1)};val uri=context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values)!!;context.contentResolver.openOutputStream(uri)!!.use{instrument.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG,100,it)};context.contentResolver.update(uri,ContentValues().apply{put(MediaStore.Images.Media.IS_PENDING,0)},null,null)}
     @Test fun connectionChoicesAndWorkspaceSettingsKeepSelfHostingReachable(){
         compose.onNodeWithContentDescription("返回选择连接方式").performClick()
@@ -115,7 +115,9 @@ class AccountFlowTest {
         Assert.assertTrue(pocket.error!!.contains("登录已批准"))
         val admin=api.post("/api/account/login",JSONObject().put("username","owner").put("password",password).put("client","desktop").put("deviceId",Encoding.secret())).getString("token")
         api.post("/api/admin/users/decision",JSONObject().put("userId",registered.getJSONObject("user").getString("id")).put("action","approve").put("days",7),admin)
-        until{account.canUse&&!account.busy}
+        // A pending login should use its five-second check, even if the
+        // foreground activity started before that login. Do not refresh by hand.
+        until(10000){account.canUse&&!account.busy}
         Assert.assertNull(account.hostId)
         // Opening the scanner stops MainActivity and temporarily revokes its
         // in-memory grant. The result can arrive before /me finishes on resume.
@@ -136,6 +138,43 @@ class AccountFlowTest {
         shot("07-phone-claims-computer")
         val token=SecureStore(context,"pocket-account${AccountApi.suffix(context,api.defaults)}.enc").load().getString("token")
         val current=api.post("/api/account/me",token=token);Assert.assertEquals(account.hostId,current.getJSONObject("host").getString("id"))
+    }
+    @Test fun extendFromAccountDetailsKeepsRemainingDaysAndChecksTheServerResult(){
+        val name="extension_demo"
+        compose.runOnUiThread{account.login("owner",password)};until{account.isAdmin&&account.usersVerified&&!account.busy}
+        compose.runOnUiThread{account.create(name,password,"延期验收",11)}
+        until{!account.busy&&account.usersVerified&&account.users.any{it.optString("username")==name}}
+        val row=account.users.single{it.optString("username")==name}
+        val id=row.getString("id")
+        val original=row.getLong("expiresAt")
+        compose.onNodeWithContentDescription("打开设置").performClick()
+        compose.onNodeWithText("用户中心").performScrollTo().performClick()
+        val list=compose.onNodeWithTag("admin-list")
+        list.performScrollToNode(hasTestTag("manage-account-$id"))
+        compose.onNodeWithTag("manage-account-$id").performClick()
+        list.performScrollToNode(hasTestTag("extend-account-$id"))
+        compose.onNodeWithTag("extend-account-$id").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("extend-90").performClick()
+        compose.onNodeWithTag("extension-preview").assertTextContains(accountDate(original+90L*86400000),substring=true)
+        shot("extension-preview")
+        for(bad in listOf("0","3651","1.5")){
+            compose.onNodeWithTag("extend-days").performTextReplacement(bad)
+            compose.onNodeWithTag("confirm-extend").assertIsNotEnabled()
+        }
+        compose.onNodeWithTag("extend-days").performTextReplacement("17")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        val expected=original+17L*86400000
+        compose.onNodeWithTag("extension-preview").assertTextContains(accountDate(expected),substring=true)
+        compose.onNodeWithTag("confirm-extend").performClick()
+        until{!account.busy&&account.usersVerified&&account.users.any{it.optString("id")==id&&it.optLong("expiresAt")==expected}}
+        compose.onNodeWithTag("confirm-extend").assertDoesNotExist()
+        compose.onNodeWithText("刷新",substring=false).performClick()
+        until{!account.busy&&account.usersVerified}
+        val server=account.users.single{it.getString("id")==id}
+        Assert.assertEquals(expected,server.getLong("expiresAt"))
+        Assert.assertEquals(row.getInt("maxComputers"),server.getInt("maxComputers"))
+        list.performScrollToNode(hasTestTag("extend-account-$id"))
+        shot("extension-saved")
     }
     @Test fun selectedComputerRemovalWorksForUsersAndTheAdminWithoutRemovingOtherBindings(){
         val admin=api.post("/api/account/login",JSONObject().put("username","owner").put("password",password).put("client","desktop").put("deviceId",Encoding.secret()))
