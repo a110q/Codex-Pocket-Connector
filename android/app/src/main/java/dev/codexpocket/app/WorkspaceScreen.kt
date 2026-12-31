@@ -206,7 +206,7 @@ private enum class WorkspaceFilter(val label:String){
         WorkspaceFilters(filters.map{it.label},counts,pager.currentPage,{pager.currentPage+pager.currentPageOffsetFraction}){index->
             pagerScope.launch{pager.animateScrollToPage(index,animationSpec=androidx.compose.animation.core.tween(200))}
         }
-        model.runtimeStatusNotice?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp).testTag("runtime-status-notice"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+        if(!model.showArchived || !model.connected)model.runtimeStatusNotice?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp).testTag("runtime-status-notice"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         if(model.connected)model.projectListIssue?.let{Text(it,Modifier.padding(horizontal=20.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         if(!searching&&!activeOnly)Spacer(Modifier.height(12.dp))
         HorizontalPager(pager,modifier=Modifier.weight(1f).fillMaxWidth().testTag("workspace-pages"),verticalAlignment=Alignment.Top,key={filters[it].name}){page->
@@ -217,7 +217,7 @@ private enum class WorkspaceFilter(val label:String){
             val shown=threads.filter(::matches)
             val groups=if(flat)emptyMap() else shown.groupBy{sourceByThread.getValue(it).project}
             val visible=if(flat)emptyList() else model.projects.filter{p->
-                p in groups || (pageFilter==WorkspaceFilter.ALL && sources.project(p).label.contains(query,true))
+                p in groups || (!model.showArchived && pageFilter==WorkspaceFilter.ALL && sources.project(p).label.contains(query,true))
             }
             val standalone=groups[null].orEmpty()
             val list=rememberLazyListState()
@@ -282,7 +282,11 @@ private enum class WorkspaceFilter(val label:String){
                         item{Text(title,Modifier.padding(horizontal=8.dp,vertical=8.dp),fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                         items(standalone,key={"independent:"+it.optString("hostId")+it.optString("id")}){WorkspaceThread(it,model,sourceByThread.getValue(it),false){openThread(it)}}
                     }
-                    if(visible.isEmpty()&&standalone.isEmpty())item{WorkspaceEmpty(pageFilter,search,false,model.runtimeStatusAvailable,keyboardOpen)}
+                    if(visible.isEmpty()&&standalone.isEmpty())item{
+                        if(model.showArchived && pageFilter==WorkspaceFilter.ALL && search.isBlank() && model.connected)
+                            EmptyState("暂无已归档对话","归档的对话会显示在这里。恢复后，可在工作空间继续。",compact=keyboardOpen)
+                        else WorkspaceEmpty(pageFilter,search,false,model.runtimeStatusAvailable,keyboardOpen)
+                    }
                 }
             }
         }
@@ -513,7 +517,7 @@ private fun SourceGlyph(source: ThreadSource, ink: Color) {
         DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
             if(source.path!=null || source.project!=null)DropdownMenuItem(text={Text("查看来源")},onClick={menu=false;details=true})
             DropdownMenuItem(text={Text("重命名对话")},enabled=model.connected&&!model.busy&&model.pendingOperation==null,onClick={menu=false;rename=true})
-            DropdownMenuItem(text={Text(if(thread.optBoolean("archived"))"恢复对话"else"归档对话")},enabled=deleteBlock==null,onClick={menu=false;model.manageThread(thread,if(thread.optBoolean("archived"))"unarchive"else"archive")})
+            DropdownMenuItem(text={Text(if(thread.optBoolean("archived"))"恢复对话"else"归档对话")},enabled=model.archiveBlock(thread)==null,onClick={menu=false;model.manageThread(thread,if(thread.optBoolean("archived"))"unarchive"else"archive")})
             DropdownMenuItem(text={Text("删除对话",color=MaterialTheme.colorScheme.error)},enabled=deleteBlock==null,onClick={menu=false;deleting=true})
         }
     }

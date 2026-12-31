@@ -10,7 +10,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { createDiagnosticLogger, hostReference, safeDiagnosticDetails } from '../src/connection-diagnostics.mjs';
 import { AppServerClient } from '../src/app-server-client.mjs';
 import { RelayConnection } from '../src/relay-connection.mjs';
-import { startCompanion } from '../src/companion.mjs';
+import { FileAccess, startCompanion } from '../src/companion.mjs';
 import { CipherChannel, digest, secret } from '../src/protocol.mjs';
 import { fixture } from './support/connector-fixture.mjs';
 
@@ -284,4 +284,75 @@ test('the exact Docker source inventory can start an isolated relay without miss
   t.after(() => relay.close()); await new Promise(resolve => relay.server.listen(0, '127.0.0.1', resolve));
   const result = await fetch(`http://127.0.0.1:${relay.server.address().port}/healthz`).then(response => response.json());
   assert.equal(result.ok, true); assert(rows.some(row => row.event === 'relay.started'));
+});
+
+test('a slow history response records only timings and frame size while a ping can overtake it', {timeout: 10000}, async t => {
+  const f = await fixture({ diagnosticSink() {} }); t.after(() => f.close());
+  const { config, paths } = await f.enroll('timing');
+  const mobileToken = secret();
+  await f.call('/api/pair', {hostId: config.hostId, pairCode: config.pairCode, mobileToken});
+  await f.call('/api/pair/decision', {hostId: config.hostId, fingerprint: digest(mobileToken).slice(0,12), accept:true}, config.desktopToken);
+  const { adapter } = await f.companion(config, paths);
+  const { socket, messages } = await peer(f, config, 'mobile', mobileToken);
+  const cipher = new CipherChannel(config.key, config.hostId, 'mobile');
+  const channel = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const send = payload => socket.send(JSON.stringify(cipher.encrypt({ channel, sentAt: Date.now(), ...payload })));
+  const encrypted = () => messages.filter(frame => frame.v === 1);
+  send({type:'hello'}); await until(() => encrypted().length === 1);
+  const wait = Promise.withResolvers(), reading = Promise.withResolvers();
+  adapter.call = async () => {
+    reading.resolve(); await wait.promise;
+    return {thread:{id:'private-thread',cwd:process.cwd()}, messages:[{id:'m',role:'assistant',text:'private-message'}]};
+  };
+  send({type:'request', id:channel, action:'thread.read',args:{threadId:'private-thread'}});
+  await reading.promise;
+  send({type:'ping',id:'checking'});
+  await until(() => encrypted().length === 2);
+  assert.equal(cipher.decrypt(encrypted()[1]).type,'pong');
+  wait.resolve(); await until(() => encrypted().length === 3);
+  const reply = encrypted()[2];
+  assert.equal(cipher.decrypt(reply).result.messages[0].text, 'private-message');
+  const rows = readLog(resolve(paths.state, 'connection-diagnostics.jsonl'));
+  const snapshot = rows.find(row => row.event === 'chat.snapshot');
+  assert.equal(snapshot.frameBytes, Buffer.byteLength(JSON.stringify(reply)));
+  assert.ok(snapshot.durationMs >= snapshot.prepareMs && snapshot.prepareMs >= 0);
+  assert.ok(Number.isSafeInteger(rows.find(row => row.event === 'ping.replied').clockDifferenceMs));
+  assert(!JSON.stringify(rows).includes('private-'));
+});
+
+test('an archive cancels an in-progress projection without dropping the other conversation or its heartbeat', {timeout: 10000}, async t => {
+  const f = await fixture({ diagnosticSink() {} }); t.after(() => f.close());
+  const { config, paths } = await f.enroll('projection');
+  const mobileToken = secret();
+  await f.call('/api/pair', {hostId:config.hostId, pairCode:config.pairCode, mobileToken});
+  await f.call('/api/pair/decision', {hostId:config.hostId, fingerprint:digest(mobileToken).slice(0,12), accept:true}, config.desktopToken);
+  const { adapter } = await f.companion(config, paths);
+  const { socket, messages } = await peer(f, config, 'mobile', mobileToken);
+  const cipher = new CipherChannel(config.key, config.hostId, 'mobile');
+  const channel = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const send = payload => socket.send(JSON.stringify(cipher.encrypt({channel, sentAt:Date.now(), ...payload})));
+  const received = [];
+  socket.on('message', data => {
+    const frame = JSON.parse(data);
+    if (frame.v === 1) received.push(cipher.decrypt(frame));
+  });
+  send({type:'hello'});
+  await until(() => received.some(m => m.type === 'hello'));
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const decorate = FileAccess.prototype.decorateAsync;
+  t.mock.method(FileAccess.prototype, 'decorateAsync', async function(snapshot, current) {
+    if (snapshot.thread.id === 'archived') { entered.resolve(); await resume.promise; }
+    return decorate.call(this, snapshot, current);
+  });
+  const update = id => adapter.emit('event', {type:'thread.updated',threadId:id,data:{thread:{id},messages:[]}});
+  update('archived'); update('other');
+  await entered.promise;
+  adapter.emit('event', {type:'thread.managed', threadId:'archived',action:'thread.archive',verified:true});
+  send({type:'ping',id:'alive'});
+  await until(() => received.some(m => m.type === 'pong'));
+  resume.resolve();
+  await until(() => received.some(m => m.event?.threadId === 'other'));
+  assert.deepEqual(received.filter(m => m.type === 'event').map(m => [m.event.type,m.event.threadId]),
+    [['thread.managed','archived'], ['thread.updated','other']]);
+  assert.ok(messages.length >= 4);
 });

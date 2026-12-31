@@ -170,6 +170,48 @@ class ConnectionRecoveryTest {
             Assert.assertFalse(states.contains(ConnectionState.HEARTBEAT_TIMEOUT));Assert.assertTrue(logs.any{it.contains("ping.retry")})
         }finally{connection.close()}
     }
+    @Test fun lostPongsCanBeConfirmedOnceOnTheSameChannelWithoutReloading(){
+        peer.capabilities.put("connection.ping",true)
+        peer.echoHelloId=true
+        val states=CopyOnWriteArrayList<ConnectionState>()
+        val events=CopyOnWriteArrayList<JSONObject>()
+        val logs=CopyOnWriteArrayList<String>()
+        val connection=PocketConnection(peer.profile,{states.add(it)},{events.add(it)},3000,60000,1200,{logs.add(it)})
+        try {
+            connection.connect();until{connection.ready}
+            peer.ignoreProbes=true
+            connection.probeNow()
+            until(2000){logs.any{it.contains("ping.verified") } || connection.endedState!=null}
+            Assert.assertTrue(connection.ready)
+            Assert.assertNull(connection.endedState)
+            Assert.assertEquals(1,peer.opens.get())
+            Assert.assertEquals(2,peer.greetings.size)
+            Assert.assertEquals(1,peer.greetings.map{it.getString("channel")}.distinct().size)
+            Assert.assertEquals(2,peer.greetings.map{it.getString("helloId")}.distinct().size)
+            Assert.assertEquals(1,states.count{it==ConnectionState.READY})
+            Assert.assertEquals(1,events.count{it.optString("type")=="hello"})
+            Assert.assertTrue(peer.actions.isEmpty())
+            peer.ignoreProbes=false
+            connection.probeNow()
+            until{logs.any{it.contains("pong.received")}}
+        } finally { connection.close() }
+    }
+    @Test fun staleHelloCannotRescueASilentProbe(){
+        peer.capabilities.put("connection.ping",true);peer.echoHelloId=true
+        val states=CopyOnWriteArrayList<ConnectionState>()
+        val connection=PocketConnection(peer.profile,{states.add(it)},{},3000,60000,1200)
+        try {
+            connection.connect();until{connection.ready}
+            peer.ignoreHellos=true;peer.ignoreProbes=true
+            connection.probeNow()
+            until{peer.greetings.size>1||connection.endedState!=null}
+            Assert.assertEquals(2,peer.greetings.size)
+            peer.replyHello(0,true)
+            peer.echoHelloId=false;peer.replyHello(1,true)
+            until(1800){states.contains(ConnectionState.HEARTBEAT_TIMEOUT)}
+            Assert.assertEquals(1,states.count{it==ConnectionState.HEARTBEAT_TIMEOUT})
+        } finally { connection.close() }
+    }
     @Test fun lateHelloAndRepeatedOnlineDoNotReloadOrDowngradeAHealthyPeer(){
         peer.dropFirstHello=true;peer.echoHelloId=true;peer.capabilities.put("connection.ping",true)
         val states=CopyOnWriteArrayList<ConnectionState>();val events=CopyOnWriteArrayList<JSONObject>()

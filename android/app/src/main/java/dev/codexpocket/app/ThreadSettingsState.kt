@@ -4,7 +4,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val SETTINGS_ACTION = "thread.settings.update"
-internal const val FORK_SETTINGS_ACTION = "thread.settings.fork"
 
 internal fun PocketModel.supportedEfforts(modelId: String?) =
     models.find { it.optString("id") == modelId }?.optJSONArray("reasoningEfforts")
@@ -16,7 +15,7 @@ internal data class ThreadSettingsState(
     val request: JSONObject,
     val phase: Phase,
     val issue: String? = null,
-    val canContinueInNewChat: Boolean = false,
+    val retryOriginal: Boolean = false,
 ) {
     enum class Phase { SAVING, CHECKING, SAVED, FAILED }
     val id: String get() = request.getString("id")
@@ -34,6 +33,19 @@ internal data class ThreadSettingsState(
         return fields.all { !args.has(it) || settings.opt(it) == args.opt(it) }
     }
 
+    fun savedNotice(result: JSONObject): String {
+        if (!args.has("model") && !args.has("reasoningEffort")) return "权限已保存，从下条消息生效"
+        val turn = args.turnIdOrNull("turnId") ?: return "设置已保存，应用到后续消息"
+        return when {
+            result.optString("activeTurn") == "applied" && result.turnIdOrNull("turnId") == turn ->
+                if (args.has("permissionMode")) "模型或推理从本轮下一步生效，权限从下条消息生效"
+                else "本轮从下一步使用新设置，后续消息也已更新"
+            result.optString("activeTurn") == "ended" -> "任务已变化，新设置从下条消息生效"
+            result.optString("activeTurn") == "unsupported" -> "电脑不支持本轮切换，新设置从下条消息生效"
+            else -> "后续消息的设置已保存，本轮是否切换尚未确认"
+        }
+    }
+
     companion object {
         private val fields = listOf("model", "reasoningEffort", "permissionMode")
         fun restore(cache: JSONObject): Map<String,ThreadSettingsState> {
@@ -45,7 +57,11 @@ internal data class ThreadSettingsState(
                 ThreadSettingsState(op, Phase.CHECKING)
             }.associateBy { it.key }
         }
-        fun pendingOther(cache: JSONObject) = cache.optJSONObject("pending")?.takeUnless { it.optString("action") == SETTINGS_ACTION }
+        // A previous build could leave a copy request in flight. Never repeat
+        // it, redirect the current chat, or let it block the original draft.
+        fun pendingOther(cache: JSONObject) = cache.optJSONObject("pending")?.takeUnless {
+            it.optString("action") in setOf(SETTINGS_ACTION, "thread.settings.fork")
+        }
         fun persisted(values: Collection<ThreadSettingsState>) = JSONArray(values.filter { it.active }.map { it.request })
     }
 }
@@ -53,6 +69,7 @@ internal data class ThreadSettingsState(
 internal fun settingsFailure(reason: String?): String = when {
     reason == "电脑正在使用这条对话，暂时无法同步设置。请等对话恢复后再保存。" -> reason
     reason == "暂时无法读取电脑上的当前设置，请刷新对话后重试。" -> reason
+    reason == "当前任务已变化，设置未提交。请核对原对话后再保存。" -> reason
     reason?.startsWith("电脑尚未收到这次设置") == true || reason?.startsWith("电脑上的 Codex 正在自动连接") == true ->
         "电脑暂未接收设置，请等连接恢复后再保存。"
     reason?.contains("思考强度") == true || reason?.contains("reasoning effort", ignoreCase = true) == true ||

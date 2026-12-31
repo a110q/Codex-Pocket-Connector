@@ -189,7 +189,16 @@ export class DesktopSharing {
       const existing = await running();
       if (existing) return existing;
       try {
-        await this.run(binary, ['app-server', 'daemon', 'start'], { env, timeout: 20000, maxBuffer: 64 * 1024 });
+        // Scope the optional feature to a newly requested shared launch.
+        // Never edit config.toml, restart a daemon or change a running process.
+        const args = ['app-server', 'daemon', 'start'];
+        try {
+          const { stdout } = await this.run(binary, ['features', 'list'], { env, timeout: 3000, maxBuffer: 64 * 1024 });
+          if (/^step_model_switching[ \t]+.+[ \t]+(?:true|false)\s*$/m.test(stdout)) {
+            args.push('--enable', 'step_model_switching');
+          }
+        } catch { /* Older CLIs may have no feature catalog. */ }
+        await this.run(binary, args, { env, timeout: 20000, maxBuffer: 64 * 1024 });
       } catch { throw new Error('无法启动 Codex 共享服务，请确认桌面应用已更新，然后重试。'); }
       const socket = checkedSocket();
       if (!socket) throw new Error('没有找到可用的 Codex 共享服务。');

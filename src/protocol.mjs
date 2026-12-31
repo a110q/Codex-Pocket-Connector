@@ -67,12 +67,11 @@ ACTIONS.add('message.submit');
 MUTATIONS.add('message.submit');
 ACTIONS.add('queue.manage');
 MUTATIONS.add('queue.manage');
-// This is a distinct, user-confirmed operation. An old connector must not
-// interpret it as an edit of the original conversation or as a new message.
-ACTIONS.add('thread.settings.fork');
-MUTATIONS.add('thread.settings.fork');
 export const isMessage = action => action === 'message.send' || action === 'message.submit';
 export function validateCommand(command) {
+  if (command?.action === 'thread.settings.fork') {
+    throw Object.assign(new Error('请更新手机后在原对话调整设置。没有创建新对话。'), { notSubmitted: true });
+  }
   if (!command || !/^[a-f0-9-]{36}$/i.test(command.id ?? '') || !ACTIONS.has(command.action)) throw new Error('Unsupported request');
   if (!Number.isFinite(command.sentAt) || Math.abs(Date.now() - command.sentAt) > 5 * 60_000) throw new Error('请求已过期，请重新操作');
   if (!command.args || typeof command.args !== 'object' || Array.isArray(command.args)) throw new Error('Invalid request arguments');

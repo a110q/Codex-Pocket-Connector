@@ -237,7 +237,7 @@ internal fun ConversationTopBar(
                 if (separateComputer) ConnectionBadge(model, onClick = onComputers)
             }
             if (keyboardOpen) PocketAction("运行配置", "打开模型与权限设置面板",
-                enabled = model.connected && !model.loadingThread && !model.busy, onClick = onConfigure)
+                enabled = model.canEditSettings && !model.busy, onClick = onConfigure)
             WorkspaceAction("更多", "对话更多操作", onClick = onMenu)
         }
     }

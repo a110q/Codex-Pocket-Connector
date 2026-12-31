@@ -3,8 +3,8 @@ import WebSocket from 'ws';
 // TCP can remain ESTABLISHED after Wi-Fi loss or sleep. Bound both the
 // upgrade handshake and each ping/pong exchange instead of waiting for close.
 export class RelayConnection {
-  constructor(url, options, { onMessage = () => {}, onOpen = () => {}, onDisconnect = () => {}, onConnect = () => {}, pingIntervalMs = 6000, pongTimeoutMs = 6000, handshakeTimeoutMs = 12000, retryMinMs = 1000, retryMaxMs = 15000 } = {}) {
-    this.url = url; this.options = options; this.callbacks = { onMessage, onOpen, onDisconnect, onConnect };
+  constructor(url, options, { onMessage = () => {}, onOpen = () => {}, onDisconnect = () => {}, onConnect = () => {}, onTimerDelay = () => {}, pingIntervalMs = 6000, pongTimeoutMs = 6000, handshakeTimeoutMs = 12000, retryMinMs = 1000, retryMaxMs = 15000 } = {}) {
+    this.url = url; this.options = options; this.callbacks = { onMessage, onOpen, onDisconnect, onConnect, onTimerDelay };
     this.timing = { pingIntervalMs, pongTimeoutMs, handshakeTimeoutMs, retryMinMs, retryMaxMs };
     this.socket = null; this.stopped = true; this.retry = null; this.heartbeat = null; this.pongDeadline = null;
     this.state = 'stopped'; this.failures = 0;
@@ -34,7 +34,17 @@ export class RelayConnection {
     socket.on('open', () => {
       if (!this.isCurrent(socket)) return socket.terminate();
       this.state = 'online'; this.failures = 0;
-      this.heartbeat = setInterval(() => this.probe(socket), this.timing.pingIntervalMs);
+      // Report delayed scheduling (including sleep) separately from a lost
+      // network reply. Neither a late tick nor incoming data extends a probe.
+      const { pingIntervalMs } = this.timing;
+      let expected = Date.now() + pingIntervalMs;
+      this.heartbeat = setInterval(() => {
+        if (!this.isCurrent(socket)) return;
+        const now = Date.now(), durationMs = now - expected;
+        expected = now + pingIntervalMs;
+        if (durationMs >= 1000) this.callbacks.onTimerDelay({ durationMs });
+        this.probe(socket);
+      }, pingIntervalMs);
       this.callbacks.onOpen();
     });
     socket.on('pong', () => { if (this.isCurrent(socket)) { clearTimeout(this.pongDeadline); this.pongDeadline = null; } });

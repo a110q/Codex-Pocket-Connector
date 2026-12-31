@@ -50,7 +50,7 @@ test('launches the chosen Mac app without forcing a second instance and verifies
   const { service, commands, probes } = fixture();
   assert.deepEqual(await service.open(), { status: 'connected' });
   assert.deepEqual(probes, ['connected', 'closed']);
-  const daemon = commands.find(c => c.file === binary);
+  const daemon = commands.find(c => c.file === binary && c.args[0] === 'app-server');
   assert.deepEqual(daemon.args, ['app-server', 'daemon', 'start']);
   assert.equal(daemon.options.env.CODEX_THREAD_ID, undefined);
   assert.deepEqual(commands.find(c => c.file === '/usr/bin/open').args, ['-a', bundle, '--env', 'CODEX_HOME=/test-home', '--env', 'CODEX_APP_SERVER_WS_URL=ws+unix://localhost/private/tmp/test%20socket:/rpc']);
@@ -113,4 +113,16 @@ test('Windows queue probe only accepts the desktop executable from the selected 
   selected = `${root}\\codex.exe`;
   assert.equal(await service.windowsDesktopRunning(), false, 'a standalone executable is not a desktop installation');
   assert.equal(probes, 7);
+});
+
+test('shared startup opts in to per-step changes only on a CLI advertising that exact feature', async () => {
+  for (const [output,supported] of [['step_model_switching  under development  false',true],['other_step_model_switching  stable  true',false],['',false]]) {
+    const {service,commands} = fixture();
+    const run = service.run;
+    service.run = (file,args,opts) => file === binary && args[0] === 'features'
+      ? Promise.resolve({stdout:output}) : run(file,args,opts);
+    await service.open();
+    assert.deepEqual(commands.filter(c=>c.file===binary).map(c=>c.args),
+      [['app-server','daemon','start',...(supported ? ['--enable','step_model_switching'] : [])]]);
+  }
 });

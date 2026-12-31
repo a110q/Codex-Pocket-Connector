@@ -109,3 +109,26 @@ test('an upgrade that never replies has a deadline and retry stops on shutdown',
   assert.equal(link.online,false);
   link.close();const count=attempts;await new Promise(resolve=>setTimeout(resolve,130));assert.equal(attempts,count);
 });
+
+test('a delayed desktop timer is reported separately from a missing pong and does not replace a healthy socket', async t => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  let offset = 0, opens = 0, pongCount = 0;
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + offset);
+  const delays = [];
+  const link = new RelayConnection('ws://127.0.0.1:' + server.address().port, {}, {
+    pingIntervalMs: 40, pongTimeoutMs: 500,
+    onOpen() { opens++; link.socket.on('pong', () => pongCount++); },
+    onTimerDelay(details) { delays.push(details); }
+  });
+  t.after(async () => { link.close(); await new Promise(resolve => server.close(resolve)); });
+  link.start();
+  await until(() => link.online);
+  offset += 48000;
+  await until(() => pongCount >= 2);
+  assert.equal(delays.length, 1);
+  assert.ok(delays[0].durationMs >= 47990);
+  assert.equal(opens, 1);
+  assert.ok(link.online);
+});

@@ -18,12 +18,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
-private data class NewChatChoice(val refusal: String, val model: String, val effort: String, val permission: String)
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable fun ThreadSettingsSheet(model:PocketModel,initialSection:String="model",onDismiss:()->Unit){
     val original=model.snapshot?.optJSONObject("thread")?.optJSONObject("settings")?:JSONObject()
     val receipt = model.currentSettings
+    val panelTurn = remember { model.liveSettingsTurnId }
+    val turnChanged = panelTurn != model.liveSettingsTurnId
     val saving = receipt?.active == true
     var submitted by remember { mutableStateOf(receipt?.takeIf { it.active }?.id) }
     LaunchedEffect(receipt?.phase, submitted) {
@@ -31,7 +31,7 @@ private data class NewChatChoice(val refusal: String, val model: String, val eff
     }
     // Only explicitly edited fields can be sent. A background refresh must
     // never turn the old model or permission into an unintended override.
-    val pending = receipt?.takeIf { it.active || it.canContinueInNewChat }?.args
+    val pending = receipt?.takeIf { it.active || it.retryOriginal }?.args
     var pickedModel by remember { mutableStateOf(pending?.turnIdOrNull("model")) }
     var pickedEffort by remember { mutableStateOf(pending?.turnIdOrNull("reasoningEffort")) }
     var pickedPermission by remember { mutableStateOf(pending?.turnIdOrNull("permissionMode")) }
@@ -41,8 +41,7 @@ private data class NewChatChoice(val refusal: String, val model: String, val eff
     val canChangePermissions = model.canChangePermissions && !saving
     var edited by remember(receipt?.id, receipt?.phase) { mutableStateOf(false) }
     val efforts=model.supportedEfforts(modelId)
-    var confirmation by remember(receipt?.id) { mutableStateOf<NewChatChoice?>(null) }
-    val offerFork = receipt?.canContinueInNewChat == true && !saving
+    val retryOriginal = receipt?.retryOriginal == true && !saving
     val largeText=LocalDensity.current.fontScale>1.25f
     val modelColumns=if(largeText)1 else 2
     val effortColumns=if(largeText)1 else if(LocalDensity.current.fontScale>1.05f)2 else 3
@@ -55,11 +54,13 @@ private data class NewChatChoice(val refusal: String, val model: String, val eff
     val hint = when {
         !model.connected -> "当前连接已断开，恢复后会核对设置。"
         saving -> if (receipt?.phase == ThreadSettingsState.Phase.CHECKING) "正在向电脑核对设置…" else "正在保存本对话的设置…"
+        turnChanged -> "任务已变化。请关闭面板，核对原对话后再修改。"
         invalidChoice -> "模型或推理强度已变化，请重新选择。"
-        offerFork && (modelId == null || effort !in efforts) -> "请先为新对话选择模型和推理强度。"
-        offerFork -> receipt?.issue
+        retryOriginal -> receipt?.issue
         !edited && receipt?.issue != null -> receipt.issue
         model.pendingOperation != null -> "上一项操作仍在确认。可以调整模型和推理强度，权限暂时不能更改。"
+        model.liveSettingsTurnId != null -> "电脑支持时，模型和推理从本轮下一步生效。权限从下条消息生效。"
+        model.snapshot?.optBoolean("live", true) == false -> "正在读取原对话。修改设置需要电脑共享控制。"
         else -> null
     }
     val effortFocus=remember{BringIntoViewRequester()};val permissionFocus=remember{BringIntoViewRequester()}
@@ -124,53 +125,17 @@ private data class NewChatChoice(val refusal: String, val model: String, val eff
                 PocketPrimaryButton(
                     onClick = {
                         if (!changed) onDismiss()
-                        else submitted = model.updateSettings(newModel, newEffort, newPermission)
+                        else submitted = model.updateSettings(newModel, newEffort, newPermission, panelTurn)
                     },
-                    enabled = !saving && (!changed || (model.canEditSettings && !invalidChoice &&
+                    enabled = !saving && (!changed || (model.canEditSettings && !turnChanged && !invalidChoice &&
                         (newPermission == null || canChangePermissions))),
                     modifier = Modifier.fillMaxWidth().heightIn(min=52.dp)
                 ) {
-                    Text(when { saving -> "正在核对设置"; offerFork && changed -> "重试原对话"; changed -> "保存设置"; else -> "完成设置" },
+                    Text(when { saving -> "正在核对设置"; retryOriginal && changed -> "重试原对话"; changed -> "保存设置"; else -> "完成设置" },
                         fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                 }
-                if (offerFork) TextButton(
-                    modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),
-                    enabled=canChangePermissions && !invalidChoice && modelId != null && effort in efforts,
-                    onClick={
-                        if (receipt != null && modelId != null && effort != null) {
-                            confirmation = NewChatChoice(receipt.id, modelId, effort, pickedPermission ?: "read-only")
-                        }
-                    }
-                ) { Text("带上下文继续") }
             }
         }
-    }
-    confirmation?.let { choice ->
-        AlertDialog(
-            onDismissRequest={confirmation=null},
-            title={Text("在新对话中继续？")},
-            text={
-                Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                    Text("沿用原对话已有的历史记录。原任务和草稿留在原处，不会自动发送消息。")
-                    Text("模型  ${choice.model}",fontWeight=FontWeight.Medium)
-                    Text("推理强度  ${effortLabel(choice.effort)}")
-                    Text("访问权限  ${permissionLabel(choice.permission)}",fontWeight=FontWeight.Medium)
-                    Text(when(choice.permission){
-                        "full-access" -> "新对话可以访问电脑文件并执行命令。"
-                        "auto" -> "新对话可以读写当前工作区。"
-                        else -> "新对话默认只读。需要写入时，请返回选择权限。"
-                    },color=if(choice.permission=="full-access")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            confirmButton={TextButton(
-                enabled=canChangePermissions && choice.effort in model.supportedEfforts(choice.model),
-                onClick={
-                    confirmation=null
-                    if(model.continueWithSettings(choice.refusal,choice.model,choice.effort,choice.permission))onDismiss()
-                }
-            ){Text("确认创建")}},
-            dismissButton={TextButton(onClick={confirmation=null}){Text("取消")}}
-        )
     }
 }
 

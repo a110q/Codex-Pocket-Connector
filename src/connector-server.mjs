@@ -143,6 +143,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         else { const prepared=prepareLan(paths.state); if(prepared.pairingChanged){lanPairingChanged=true;await runtime.stop();} }
         const options = installation.launchOptions?.() ?? { binary: installation.binary() };
         if (canCheckSharing) {
+          options.desktopControlState = () => desktopSharing.status();
           options.verifyDesktopSocket = async socket => (await desktopSharing.status(socket)) === 'connected';
           options.privateDesktopRunning = async ({ confirmedWriter = false } = {}) => {
             // A connected desktop also has a verified PID in this installation.
@@ -152,6 +153,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
           };
         } else if (platform === 'win32' && typeof desktopSharing.windowsDesktopRunning === 'function') {
           options.windowsDesktopRunning = () => desktopSharing.windowsDesktopRunning();
+          options.desktopControlState = async () => await desktopSharing.windowsDesktopRunning() ? 'running' : 'closed';
         }
         return res.end(JSON.stringify(await runtime.connect(activePaths(), options)));
       }

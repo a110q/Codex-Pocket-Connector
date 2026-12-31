@@ -1,10 +1,47 @@
 import net from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { randomUUID } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { ArtifactWebServer } from './artifact-web-server.mjs';
 
 const LIMIT = 512 * 1024;
+const LEGACY_CHUNK = 192 * 1024;
+const compress = promisify(gzip);
+
+// Only the browser's ordinary, bodyless reads can wait for a reply while
+// connecting. CONNECT, upgrades and uploads need the bidirectional path.
+function firstRequest(encoded) {
+  if (typeof encoded !== 'string' || encoded.length > 4 * Math.ceil(65536 / 3)) throw new Error('网页请求头过大');
+  const bytes = Buffer.from(encoded, 'base64');
+  const header = bytes.toString('latin1');
+  if (bytes.length >= 65536 || !/^(GET|HEAD) \/\S* HTTP\/1\.[01]\r\n/.test(header) ||
+      header.indexOf('\r\n\r\n') !== bytes.length - 4 ||
+      /^(?:upgrade|content-length|transfer-encoding|expect|proxy-[^:]+):/im.test(header)) {
+    throw new Error('网页请求头无效');
+  }
+  return bytes;
+}
+
+function waitForBytes(state, limit, batch) {
+  if (state.ended || state.size >= limit || (state.size && !batch)) return;
+  return new Promise(resolve => {
+    let timer, gathering = false;
+    const finish = () => { clearTimeout(timer); state.waiting = null; resolve(); };
+    // A local HTTP response often spans several TCP packets. Do not charge
+    // another phone round trip per packet or hold open a streaming response.
+    state.waiting = () => {
+      if (state.ended || state.size >= limit || !batch) return finish();
+      if (state.size && !gathering) {
+        gathering = true;
+        clearTimeout(timer);
+        timer = setTimeout(finish, 5);
+      }
+    };
+    timer = setTimeout(finish, 800);
+    if (state.size) state.waiting();
+  });
+}
 function privateAddress(address) {
   if (net.isIP(address) === 6) return !/^[23][0-9a-f]{0,3}:/i.test(address);
   const [a,b,c] = address.split('.').map(Number);
@@ -29,7 +66,7 @@ export class PreviewTunnel {
     this.close();
     this.fileServer = fileServer;
     this.session = { id: randomUUID(), host: target.hostname.replace(/^\[|\]$/g, ''), port: Number(target.port || (target.protocol === 'https:' ? 443 : 80)), touched: Date.now() };
-    return { previewId: this.session.id, url: target.href };
+    return { previewId: this.session.id, url: target.href, httpFirstRead: true };
   }
   async openFile(file) {
     this.close();
@@ -49,6 +86,7 @@ export class PreviewTunnel {
   async connect(args) {
     this.check(args);
     const { host, port } = args;
+    const request = args.initialRequest === undefined ? null : firstRequest(args.initialRequest);
     if (typeof host !== 'string' || host.length > 253 || !Number.isInteger(port) || port < 1 || port > 65535 || port === 43785) throw new Error('无效的预览目标');
     if (this.sockets.size >= 16) throw new Error('网页连接过多，请关闭其他页面后重试');
     const explicit = host === this.session.host && port === this.session.port;
@@ -71,10 +109,15 @@ export class PreviewTunnel {
     try {
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => socket.destroy(new Error('连接网页超时')), 10_000);
-        socket.once('connect', () => { clearTimeout(timer); resolve(); });
+        const closed = () => { clearTimeout(timer); reject(new Error('网页连接已关闭')); };
+        socket.once('close', closed);
+        socket.once('connect', () => { clearTimeout(timer); socket.off('close', closed); resolve(); });
         socket.once('error', error => { clearTimeout(timer); reject(error); });
       });
-      this.check(args); return { socketId: id };
+      this.check(args);
+      if (!request) return { socketId: id };
+      await new Promise((resolve, reject) => socket.write(request, error => error ? reject(error) : resolve()));
+      return { socketId: id, ...await this.read({ ...args, socketId: id }) };
     } catch (error) { socket.destroy(); this.sockets.delete(id); throw error; }
   }
   state(args) { this.check(args); const state = this.sockets.get(args.socketId); if (!state) throw new Error('网页连接已关闭'); return state; }
@@ -88,21 +131,30 @@ export class PreviewTunnel {
   }
   async read(args) {
     const state = this.state(args);
-    if (state.waiting) throw new Error('同一网页连接不能同时读取');
-    if (!state.size && !state.ended) await new Promise(resolve => {
-      const timer = setTimeout(() => { state.waiting = null; resolve(); }, 800);
-      state.waiting = () => { clearTimeout(timer); state.waiting = null; resolve(); };
-    });
-    const data = Buffer.concat(state.queue, state.size), out = data.subarray(0, 192 * 1024), rest = data.subarray(out.length);
-    state.queue = rest.length ? [rest] : []; state.size = rest.length;
-    if (state.size < LIMIT) state.socket.resume();
-    const done = state.ended && !state.size;
-    if (done) this.sockets.delete(args.socketId);
-    // Compress inside the encrypted channel, preserving the website's exact TCP
-    // bytes (including TLS/WebSockets). Older phones keep receiving raw chunks.
-    const zipped = args.encoding === 'gzip' && out.length >= 1024 ? gzipSync(out, { level: 1 }) : null;
-    const compressed = zipped && zipped.length < out.length * 0.9;
-    return { data: (compressed ? zipped : out).toString('base64'), ...(compressed ? { encoding: 'gzip' } : {}), done, error: state.error };
+    if (state.reading) throw new Error('同一网页连接不能同时读取');
+    state.reading = true;
+    try {
+      const limit = args.maxBytes === LIMIT ? LIMIT : LEGACY_CHUNK;
+      await waitForBytes(state, limit, limit === LIMIT);
+      this.state(args);
+      const length = Math.min(state.size, limit);
+      const out = Buffer.concat(state.queue, length);
+      let consumed = length;
+      while (consumed > 0) {
+        const chunk = state.queue[0];
+        if (consumed < chunk.length) state.queue[0] = chunk.subarray(consumed);
+        else state.queue.shift();
+        consumed -= chunk.length;
+      }
+      state.size -= length;
+      if (state.size < LIMIT) state.socket.resume();
+      const zipped = args.encoding === 'gzip' && length >= 1024 ? await compress(out, { level: 1 }) : null;
+      this.state(args);
+      const compressed = zipped && zipped.length < length * 0.9;
+      const done = state.ended && !state.size;
+      if (done) this.sockets.delete(args.socketId);
+      return { data: (compressed ? zipped : out).toString('base64'), ...(compressed ? { encoding: 'gzip' } : {}), done, error: state.error };
+    } finally { state.reading = false; }
   }
   closeSocket(args) { const state = this.state(args); state.socket.destroy(); state.waiting?.(); this.sockets.delete(args.socketId); return { closed: true }; }
   close() { this.generation = (this.generation ?? 0) + 1; this.fileServer?.close(); this.fileServer = null; for (const state of this.sockets.values()) { state.socket.destroy(); state.waiting?.(); } this.sockets.clear(); this.session = null; return { closed: true }; }

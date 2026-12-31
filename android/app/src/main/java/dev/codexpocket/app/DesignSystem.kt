@@ -95,6 +95,9 @@ object PocketPalette {
         fun rect(x:Float,y:Float,w:Float,h:Float,r:Float=.08f)=drawRoundRect(color,Offset(s*x,s*y),Size(s*w,s*h),CornerRadius(s*r),style=stroke)
         when(kind){
             "项目","工作台","文件夹"->{val p=Path().apply{moveTo(.1f*s,.26f*s);quadraticTo(.1f*s,.19f*s,.18f*s,.19f*s);lineTo(.4f*s,.19f*s);lineTo(.51f*s,.32f*s);lineTo(.82f*s,.32f*s);quadraticTo(.9f*s,.32f*s,.9f*s,.4f*s);lineTo(.9f*s,.78f*s);quadraticTo(.9f*s,.85f*s,.82f*s,.85f*s);lineTo(.18f*s,.85f*s);quadraticTo(.1f*s,.85f*s,.1f*s,.78f*s);close()};drawPath(p,color,style=stroke)}
+            "归档"->{rect(.1f,.15f,.8f,.2f,.04f);rect(.16f,.35f,.68f,.5f,.05f);line(.4f,.52f,.6f,.52f)}
+            "恢复"->{line(.13f,.4f,.13f,.16f);line(.13f,.4f,.37f,.4f)
+                drawArc(color,210f,286f,false,Offset(.16f*s,.16f*s),Size(.68f*s,.68f*s),style=stroke)}
             "终端"->{rect(.1f,.14f,.8f,.72f);line(.25f,.33f,.4f,.48f);line(.4f,.48f,.25f,.63f);line(.51f,.64f,.72f,.64f)}
             "会话"->{rect(.13f,.16f,.74f,.58f,.15f);line(.3f,.74f,.23f,.87f);line(.23f,.87f,.48f,.74f);for(x in listOf(.33f,.5f,.67f))drawCircle(color,s*.028f,Offset(s*x,s*.45f))}
             "电脑"->{rect(.1f,.13f,.8f,.58f);line(.5f,.72f,.5f,.88f);line(.3f,.88f,.7f,.88f)}

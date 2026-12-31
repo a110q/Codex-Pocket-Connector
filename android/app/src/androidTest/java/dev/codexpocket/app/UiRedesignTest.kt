@@ -1824,6 +1824,7 @@ class UiRedesignTest {
         @Volatile var directWriter=false
         @Volatile var sendModes=false
         @Volatile var receipts=false
+        @Volatile var liveSettings=false
         val messages=JSONArray()
         private val files=mutableMapOf<String,ByteArray>()
         private val artifacts=JSONArray()
@@ -1849,7 +1850,7 @@ class UiRedesignTest {
                 override fun onMessage(webSocket:WebSocket,text:String){
                     val payload=codec.decode(text);val channel=payload.getString("channel")
                     channels[webSocket]=channel
-                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("connectorVersion",BuildConfig.VERSION_NAME).put("connectorBuild",BuildConfig.VERSION_CODE).put("desktopReady",!clockSkew&&desktopIssue==null).put("desktopIssue",desktopIssue).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL).apply{if(receipts)put("capabilities",JSONObject().put("command.status",true))});return}
+                    if(payload.optString("type")=="hello"){send(webSocket,JSONObject().put("type","hello").put("channel",channel).put("connectorVersion",BuildConfig.VERSION_NAME).put("connectorBuild",BuildConfig.VERSION_CODE).put("desktopReady",!clockSkew&&desktopIssue==null).put("desktopIssue",desktopIssue).put("connectionError",if(clockSkew)"clock-skew"else JSONObject.NULL).apply{if(receipts)put("capabilities",JSONObject().put("command.status",true).put("turn.settings.update",liveSettings))});return}
                     calls.add(payload)
                     if(ignoreMessages&&payload.optString("action")=="message.send")return
                     workers.execute{

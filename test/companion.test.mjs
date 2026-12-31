@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync, symlinkSync, renameSync } from 'node:fs';
+import { mkdirSync, writeFileSync, symlinkSync, renameSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { CommandLedger, FileAccess, boundedSnapshot } from '../src/companion.mjs';
 
@@ -126,16 +126,16 @@ test('an uncertain delivery can be reconciled with its client ID after restart w
   assert.deepEqual(await ledger.run(cmd,()=>{sends++;}),receipt);assert.equal(sends,1);ledger.close();
 });
 
-test('a confirmed continuation has one durable receipt across duplicate requests and reconnects', async t => {
+test('a same-thread settings change has one durable receipt across duplicate requests and reconnects', async t => {
   const directory=resolve('.private/tests',randomUUID());
   mkdirSync(directory,{recursive:true});
   const path=resolve(directory,'commands.sqlite');
   let ledger=new CommandLedger(path);
   t.after(()=>ledger.close());
-  const command={id:randomUUID(),action:'thread.settings.fork',args:{
-    threadId:'original',hostId:'local',confirmed:true,model:'example',reasoningEffort:'high',permissionMode:'read-only'
+  const command={id:randomUUID(),action:'thread.settings.update',args:{
+    threadId:'original',hostId:'local',turnId:'task',model:'example',reasoningEffort:'high',permissionMode:'read-only'
   }};
-  const receipt={threadId:'continued',sourceThreadId:'original',hostId:'local',verified:false};
+  const receipt={threadId:'original',hostId:'local',verified:true,activeTurn:'applied'};
   let writes=0;
   const execute=async()=>{writes++;return receipt;};
   assert.deepEqual(await Promise.all([ledger.run(command,execute),ledger.run(command,execute)]),[receipt,receipt]);
@@ -145,4 +145,24 @@ test('a confirmed continuation has one durable receipt across duplicate requests
   assert.deepEqual(await ledger.run(command,execute),receipt);
   await assert.rejects(ledger.run({...command,args:{...command.args,permissionMode:'full-access'}},execute),/不同操作/);
   assert.equal(writes,1);
+});
+
+test('large chat decoration lets sockets run between batches, keeps file checks and cancels a superseded channel', async t => {
+  const root = resolve('.private/tests', randomUUID());
+  mkdirSync(root, { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(resolve(root, 'visible.md'), 'visible');
+  const files = new FileAccess();
+  const snapshot = { thread: { id: 'batch', cwd: root }, messages: Array.from({length: 350}, (_, i) => ({
+    role: 'assistant', id: String(i), text: i + ' [报告](./visible.md) [外部](../other.md)'
+  })) };
+  let ran = false;
+  setImmediate(() => { ran = true; });
+  const decorated = await files.decorateAsync(snapshot);
+  assert.ok(ran);
+  assert.deepEqual(decorated, files.decorate(snapshot));
+  assert.deepEqual(decorated.artifacts.map(a => a.name), ['visible.md']);
+  let current = true;
+  setImmediate(() => { current = false; });
+  await assert.rejects(files.decorateAsync(snapshot, () => current), /连接已变化/);
 });

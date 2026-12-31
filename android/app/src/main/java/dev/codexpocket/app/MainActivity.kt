@@ -469,6 +469,8 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val modes=model.submissionModes()
     val sendAccess=model.chatSendAccess
     val readOnly=sendAccess==ChatSendAccess.READ_ONLY
+    val archived=thread.optBoolean("archived")
+    val archiveBlock=model.archiveBlock(thread)
     var pickedMode by rememberSaveable{mutableStateOf<SubmissionMode?>(null)}
     var pickedTurn by rememberSaveable{mutableStateOf<String?>(null)}
     val queueBlocked=model.queueDisabled && activity.inFlight && modes.isEmpty()
@@ -699,13 +701,18 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 ChatMenuAction("搜索","搜索对话内容"){menu=false;followLatest=false;model.openChatSearch()}
                 ChatMenuAction("编辑","重命名对话",model.connected){menu=false;rename=true}
                 ChatMenuAction("刷新","刷新对话",model.connected){menu=false;model.openThread(thread)}
+                ChatMenuAction(if(archived)"恢复" else "归档",if(archived)"恢复对话" else "归档对话",
+                    archiveBlock==null,supportingText=archiveBlock){
+                    menu=false
+                    model.manageThread(thread,if(archived)"unarchive" else "archive")
+                }
                 PocketSection("文件与工具")
                 ChatMenuAction("差异","查看交付文件"){menu=false;showResults=true}
                 ChatMenuAction("文件","打开项目文件",model.connected){menu=false;tools="files"}
                 ChatMenuAction("网页","打开网页预览",model.connected){menu=false;model.showPreviewTab("browser")}
                 ChatMenuAction("工具","工作空间工具",model.connected){menu=false;tools="home"}
                 PocketSection("运行与连接")
-                ChatMenuAction("运行配置","模型与权限",model.connected&&!model.loadingThread){menu=false;settingsSection="model";showSettings=true}
+                ChatMenuAction("运行配置","模型与权限",model.canEditSettings){menu=false;settingsSection="model";showSettings=true}
                 if(model.queueDisabled || SubmissionMode.QUEUE in modes || messages.any{it.optString("type")=="queuedUserMessage"}){
                     ChatMenuAction("时钟",if(model.queueDisabled)"开启手机排队" else "关闭手机排队"){menu=false;prompt=QueuePrompt("toggle")}
                 }
@@ -876,6 +883,12 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(model.connected && model.pendingOperation==null && !model.busy && !model.loadingThread){
                     when{
+                        archived -> Row(Modifier.fillMaxWidth().padding(start=10.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text(threadManagementLabel(thread) ?: "对话已归档，恢复后可继续",
+                                Modifier.weight(1f).testTag("chat-send-access"),fontSize=13.sp)
+                            TextButton(onClick={model.manageThread(thread,"unarchive")},enabled=archiveBlock==null,
+                                modifier=Modifier.heightIn(min=48.dp)){ Text("恢复对话") }
+                        }
                         readOnly || (sendAccess == ChatSendAccess.REFUSED && modes.isEmpty() && !expiredChoice && !queueBlocked) ->
                         Row(Modifier.fillMaxWidth().padding(start=10.dp),verticalAlignment=Alignment.CenterVertically){
                             Text(sendAccess.label,Modifier.weight(1f).testTag("chat-send-access"),fontSize=13.sp)
@@ -913,14 +926,16 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                                 Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterStart){if(model.draft.isEmpty())Text("发送消息，或补充任务要求…",fontSize=15.sp,lineHeight=22.sp,color=PocketWorkspaceColors.muted,maxLines=2,overflow=TextOverflow.Ellipsis);inner()}
                             })
                         val empty=!hasContent && model.referencesFor().isEmpty()
-                        val stop=active && empty && snapshot?.optBoolean("live",true)==true && model.chatSyncIssue==null && !hasLater
+                        val showStop=active && snapshot?.optBoolean("live",true)==true && model.chatSyncIssue==null && !hasLater
+                        val stop=showStop && empty
                         val resume=showStopped && empty && !hasLater && !thread.optBoolean("archived") && thread.optString("managementStatus")!="pending"
                         val ready=model.connected&&!model.busy&&!model.checkingContinuation&&model.pendingOperation==null
                         val enabled=ready && ((hasContent && model.currentSettings?.active!=true && !readOnly && !expiredChoice && !queueBlocked) || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
+                        if (showStop && !empty) PocketAction("停止", enabled=ready) { model.stopTurn(activeId) }
                         val kind=when{stop->"停止";resume->"继续";else->"发送"}
                         val actionLabel=when{!resume->kind;continueOnComputer->"请在电脑上继续";queueUnavailable->"正在核对排队消息";else->"继续任务"}
                         val sendTouch=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
-                        Surface(onClick={when{stop->model.stopTurn();resume->stoppedId?.let(model::continueTurn);else->model.sendDraft(model.draft,null,mode,pickedTurn?:activeId)}},enabled=enabled,interactionSource=sendTouch,
+                        Surface(onClick={when{stop->model.stopTurn(activeId);resume->stoppedId?.let(model::continueTurn);else->model.sendDraft(model.draft,null,mode,pickedTurn?:activeId)}},enabled=enabled,interactionSource=sendTouch,
                             modifier=Modifier.size(48.dp).liquidPress(sendTouch).semantics{contentDescription=actionLabel},shape=RoundedCornerShape(24.dp),
                             color=when{resume&&enabled->MaterialTheme.colorScheme.onSurface;hasContent&&enabled->MaterialTheme.colorScheme.primary;else->PocketWorkspaceColors.accentFace},
                             contentColor=when{resume&&enabled->MaterialTheme.colorScheme.surface;hasContent&&enabled->MaterialTheme.colorScheme.onPrimary;else->PocketWorkspaceColors.accent.copy(alpha=if(enabled)1f else .45f)}){

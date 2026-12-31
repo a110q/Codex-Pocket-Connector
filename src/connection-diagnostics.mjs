@@ -20,7 +20,7 @@ const events = new Set([
   'relay.started', 'relay.stopping', 'relay.accepted', 'relay.rejected', 'relay.replaced', 'relay.closed',
   'relay.socket.error', 'relay.heartbeat.timeout', 'relay.frame.rejected', 'relay.backpressure', 'diagnostic.dropped',
   'runtime.unavailable', 'runtime.updated', 'phone.status', 'hello.invalid', 'hello.received', 'hello.sent',
-  'ping.replied', 'frame.rejected', 'chat.snapshot',
+  'ping.replied', 'frame.rejected', 'chat.snapshot', 'relay.timer.delayed',
 ]);
 const codes = new Set([
   'UNKNOWN', 'ENOENT', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM', 'ENOEXEC', 'EINVAL', 'EIO', 'EMFILE', 'ENFILE', 'ENOMEM',
@@ -44,7 +44,7 @@ const enums = {
   signal: ['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGABRT', 'SIGSEGV', 'SIGILL', 'SIGBUS', 'SIGQUIT', 'SIGHUP', 'SIGPIPE'],
   source: ['desktop-live', 'codex-app-server', 'desktop-history', 'stored-history', 'local'],
 };
-const numbers = new Set(['attempt', 'durationMs', 'uptimeMs', 'pendingCount', 'receivedFrames', 'forwardedFrames', 'frameBytes',
+const numbers = new Set(['attempt', 'durationMs', 'prepareMs', 'uptimeMs', 'pendingCount', 'receivedFrames', 'forwardedFrames', 'frameBytes',
   'threads', 'active', 'revision', 'messages', 'suppressed', 'clientBuild', 'nodeMajor', 'port']);
 const booleans = new Set(['desktopReady', 'online', 'peerOnline', 'live', 'recovered']);
 const repeatedEvents = new Set(['desktop.connect.start', 'desktop.connect.failed', 'appserver.spawn',

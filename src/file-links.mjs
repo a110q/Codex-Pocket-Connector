@@ -148,6 +148,8 @@ function destination(line, tokens) {
 }
 
 function linkedPaths(text, root, paths, forApproval) {
+  text = String(text ?? '');
+  if (!text.includes('](') && !text.includes(':codex-file-citation{')) return [];
   const cwd = workingRoot(root, paths);
   if (root && !cwd) return [];
   const base = cwd && paths.parse(cwd).root !== cwd ? cwd : null;
@@ -155,18 +157,28 @@ function linkedPaths(text, root, paths, forApproval) {
   const result = new Map();
   // One pass prevents a tag in an existing link label or a Markdown fragment
   // inside a filename from granting a second, unrelated destination.
-  const tokens = /(!?)\[([^\]\n]*)\]\(|(:+)codex-file-citation\{([^}]*)(\}|$)/g;
+  // An unfinished label can contain many '[' characters. Find its closing
+  // bracket once, even if it isn't followed by '('. Keep scanning for
+  // citations in ordinary text, but never grant a link nested in a label.
+  const tokens = /(!?)\[|(?<!:)(:+)codex-file-citation\{([^}]*)(\}|$)/g;
   for (const line of prose(text)) {
-    let match;
+    let match, closing = -1;
     while ((match = tokens.exec(line))) {
       const escaped = line[match.index - 1] === '\\';
       let file;
-      if (match[3]) {
-        if (escaped || match[3].length > 2 || !match[5] || match[4].includes('{')) continue;
-        file = citationPath(match[4].trim(), base, paths);
+      if (match[2]) {
+        if (escaped || match[2].length > 2 || !match[4] || match[3].includes('{')) continue;
+        file = citationPath(match[3].trim(), base, paths);
       } else {
+        if (closing < tokens.lastIndex) {
+          closing = line.indexOf(']', tokens.lastIndex);
+          if (closing < 0) closing = line.length;
+        }
+        if (line[closing + 1] !== '(') continue;
+        const label = line.slice(tokens.lastIndex, closing);
+        tokens.lastIndex = closing + 2;
         const target = destination(line, tokens);
-        if (escaped || !target || match[2].includes('[') || (forApproval && (match[1] || !match[2].trim()))) continue;
+        if (escaped || !target || label.includes('[') || (forApproval && (match[1] || !label.trim()))) continue;
         file = localFilePath(target, base, paths);
       }
       if (!file || (!forApproval && !insideProject(file, base, paths))) continue;

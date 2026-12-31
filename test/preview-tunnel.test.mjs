@@ -97,3 +97,65 @@ test('opt-in compression preserves a large module byte-for-byte and old phones s
     }
   }finally{tunnel.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+test('negotiated GET returns the first bytes in connect and keeps subsequent reads bounded and ordered', async () => {
+  const source = Buffer.from('一段测试内容'.repeat(90000));
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push([req.method, req.url, req.headers.cookie]);
+    res.setHeader('Connection', 'close');
+    res.end(source);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const tunnel = new PreviewTunnel();
+  try {
+    const port = server.address().port;
+    const { previewId, httpFirstRead } = tunnel.open({ url: 'http://127.0.0.1:' + port });
+    assert.equal(httpFirstRead, true);
+    const initialRequest = Buffer.from('GET /module?q=1 HTTP/1.1\r\nHost: localhost\r\nCookie: fixture=one\r\nConnection: close\r\n\r\n').toString('base64');
+    const args = { previewId, host: '127.0.0.1', port, maxBytes: 512 * 1024, encoding: 'gzip' };
+    const first = await tunnel.connect({ ...args, initialRequest });
+    assert.ok(first.data?.length);
+    const chunks = [];
+    for (let part = first; ; part = await tunnel.read({ ...args, socketId: first.socketId })) {
+      const data = Buffer.from(part.data, 'base64');
+      const bytes = part.encoding ? gunzipSync(data) : data;
+      assert.ok(bytes.length <= args.maxBytes);
+      chunks.push(bytes);
+      if (part.done) break;
+    }
+    const response = Buffer.concat(chunks);
+    assert.deepEqual(response.subarray(response.indexOf('\r\n\r\n') + 4), source);
+    assert.deepEqual(requests, [['GET', '/module?q=1', 'fixture=one']]);
+    assert.equal(tunnel.sockets.size, 0);
+    await assert.rejects(tunnel.connect({ ...args, initialRequest, port: 43785 }), /无效/);
+    await assert.rejects(tunnel.connect({ ...args, initialRequest, previewId: 'old' }), /断开/);
+    for (const data of ['POST / HTTP/1.1\r\n\r\n', 'GET / HTTP/1.1\r\nUpgrade: websocket\r\n\r\n',
+        'GET / HTTP/1.1\r\n\r\nextra', 'GET / HTTP/1.1\r\nX: ' + 'x'.repeat(65536) + '\r\n\r\n']) {
+      await assert.rejects(tunnel.connect({ ...args, initialRequest: Buffer.from(data).toString('base64') }), /请求头/);
+    }
+    assert.equal(tunnel.sockets.size, 0);
+    assert.equal(requests.length, 1);
+  } finally { tunnel.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test('preview disconnect during a pending combined read cannot return old bytes to the next page', {timeout: 5000}, async () => {
+  let started;
+  const incoming = new Promise(resolve => { started = resolve; });
+  const server = http.createServer(() => started());
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const tunnel = new PreviewTunnel();
+  try {
+    const port = server.address().port, url = 'http://127.0.0.1:' + port;
+    const { previewId, httpFirstRead } = tunnel.open({ url });
+    assert.equal(httpFirstRead, true);
+    const initialRequest = Buffer.from('HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n').toString('base64');
+    const pending = tunnel.connect({ previewId, host: '127.0.0.1', port, initialRequest });
+    await incoming;
+    const socketId = [...tunnel.sockets.keys()][0];
+    await assert.rejects(tunnel.read({ previewId, socketId }), /同时读取/);
+    tunnel.open({ url });
+    await assert.rejects(pending, /断开|关闭/);
+    assert.equal(tunnel.sockets.size, 0);
+  } finally { tunnel.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});

@@ -1070,3 +1070,103 @@ test('stored desktop fallback reports loss of live subscription and a later read
     assert(!server.calls.some(c=>c.method==='thread/resume'));
   }finally{prototype.readThread=original}
 });
+
+test('verified phone archive drops its stale shared subscription, including any previous settings', async t => {
+  const {a, server} = managementFixture(t);
+  const shared = new EventEmitter();
+  shared.close = () => {};
+  shared.request = server.request.bind(server);
+  a.sharedDesktop = shared;
+  a.sharedThreads.add('qa'); a.sharedThreads.add('untouched');
+  a.states.set('qa',{latestThreadSettings:{model:'old'}});
+  const result = await a.call('thread.archive',{threadId:'qa'});
+  assert.equal(result.verified,true);
+  assert.equal(a.sharedThreads.has('qa'),false);
+  assert.equal(a.states.has('qa'),false);
+  assert(a.sharedThreads.has('untouched'));
+  assert.equal(a.sharedDesktop,shared);
+  assert.equal((await a.call('thread.unarchive',{threadId:'qa'})).verified,true);
+  assert.equal(server.rows.get('qa'),false);
+});
+
+test('phone archive waits for the live writer and approval before submitting exactly once', async t => {
+  for (const source of ['shared', 'owned', 'desktop-fallback']) {
+    const {a,server,events} = managementFixture(t);
+    const writer = new EventEmitter();
+    let active = true, writes = 0;
+    writer.close = writer.closeAndWait = () => {};
+    writer.request = async (method, {threadId}) => {
+      assert.equal(threadId,'qa');
+      if (method === 'thread/read') return {thread:{id:threadId,status:{type:active?'active':'idle'}}};
+      assert.equal(method,'thread/archive');
+      writes++;
+      server.rows.set(threadId,true);
+      return {};
+    };
+    if (source === 'shared') {
+      a.sharedDesktop = writer;
+      a.sharedThreads.add('qa');
+    } else if (source === 'owned') {
+      a.ownedThreads.add('qa');
+      a.threadServers.set('qa',writer);
+    } else {
+      server.held = true;
+      writer.connect = async () => {};
+      writer.pages = async method => { assert.equal(method,'thread/loaded/list'); return ['qa']; };
+      a.desktopManagementClient = () => writer;
+    }
+    const archive = () => a.call('thread.archive',{threadId:'qa'});
+    assert.equal((await archive()).managementReason,'writer-busy',source);
+    assert.equal((await archive()).pending,true);
+    assert.equal(writes,0);
+    assert.equal(a.threadManagement.get('qa').phase,'waiting');
+    a.approvals.set('qa:1',{params:{threadId:'qa'}});
+    active = false;
+    await a.retryThreadManagement();
+    assert.equal(writes,0);
+    assert(a.approvals.has('qa:1'));
+    a.approvals.delete('qa:1');
+    await a.retryThreadManagement();
+    await a.retryThreadManagement();
+    assert.equal(writes,1);
+    assert.equal(events.filter(e=>e.type==='thread.managed' && e.verified).length,1);
+    assert.equal(server.rows.get('untouched'),false);
+  }
+});
+
+test('unconfirmed archive preflight never writes and can be retried safely', async t => {
+  const {a,server} = managementFixture(t);
+  server.readError = Object.assign(new Error('read timed out'),{uncertain:true});
+  assert.equal((await a.call('thread.archive',{threadId:'qa'})).managementReason,'retrying');
+  assert.equal(a.threadManagement.get('qa').phase,'waiting');
+  assert(!server.calls.some(c=>c.method==='thread/archive'));
+  server.readError = null;
+  await a.retryThreadManagement();
+  assert.equal(server.calls.filter(c=>c.method==='thread/archive').length,1);
+  assert.equal(server.rows.get('qa'),true);
+});
+
+test('archive and restore discard stale approval status, even from an in-flight runtime poll', async t => {
+  for (const action of ['thread.archive','thread.unarchive']) {
+    const {a,server} = managementFixture(t);
+    server.rows.set('qa',action==='thread.unarchive');
+    const stale = {status:'active', threadRuntimeStatus:{type:'active',activeFlags:['waitingOnApproval']}};
+    a.runtimeCache.set('qa',stale);
+    a.runtimeCache.set('untouched',stale);
+    a.runtimeSequence=7;
+    const other = {params:{threadId:'untouched'}};
+    a.approvals.set('other',other);
+    let finish;
+    a.readDesktopRuntime = () => new Promise(resolve=>{finish=resolve});
+    const poll = a.desktopRuntime({threads:[]},{fresh:true});
+    assert.equal((await a.call(action,{threadId:'qa'})).verified,true);
+    finish(new Map([['qa',stale],['untouched',stale]]));
+    assert.equal((await poll).has('qa'),false);
+    const now = a.runtimeSnapshot();
+    assert(now.revision>7);
+    assert.deepEqual(now.threads.map(t=>t.id),['untouched']);
+    assert.equal(a.approvals.get('other'),other);
+    a.readDesktopRuntime = async () => new Map([['qa',{status:'idle'}]]);
+    assert.equal((await a.desktopRuntime({threads:[]},{fresh:true})).get('qa').status,'idle');
+  }
+});

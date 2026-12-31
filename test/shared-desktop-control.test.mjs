@@ -1055,59 +1055,161 @@ test('Mac stop recovers an already loaded writer and never interrupts a replacem
 });
 
 const forkArgs = { threadId: 'desktop-chat', hostId: 'local', confirmed: true, model: 'next-model', reasoningEffort: 'low', permissionMode: 'read-only' };
-function forkFixture(t, { mismatch = false, unverified = false } = {}) {
-  const f = privateMac(t);
-  const child = new SharedBackend();
-  child.thread = { ...f.backend.thread, id: 'fork-id', path: '/test/new.jsonl', forkedFromId: 'desktop-chat' };
-  child.settings.activePermissionProfile = { id: ':read-only' };
-  child.settings.approvalsReviewer = 'user';
-  const request = child.request.bind(child);
-  child.request = async (method, params) => {
-    if (method === 'thread/fork') {
-      child.calls.push({ method, params });
-      return { thread: { ...child.thread, ...(mismatch ? {forkedFromId:'other'} : {}) }, ...child.settings };
-    }
-    if (method === 'thread/settings/update' && unverified) throw Object.assign(Error('timeout'), {uncertain: true});
-    return request(method, params);
-  };
-  f.adapter.options.createThreadServer = () => child;
-  return { ...f, child };
-}
-
-test('only explicit continuation forks history, verifies settings on the new writer and never sends a message', async t => {
-  const { adapter, backend, main, child } = forkFixture(t);
-  const result = await adapter.call('thread.settings.fork', forkArgs);
-  assert.equal(result.threadId, 'fork-id');
-  assert.equal(result.sourceThreadId, forkArgs.threadId);
-  assert.equal(result.verified, true);
-  assert.equal(result.settings.permissionMode, 'read-only');
-  const creation = child.calls.filter(c => c.method === 'thread/fork');
-  assert.equal(creation.length, 1);
-  assert.equal(creation[0].params.deferGoalContinuation, true);
-  assert.equal(creation[0].params.permissions, ':read-only');
-  assert.equal(child.thread.name, '续聊 · 电脑原对话');
-  assert.equal(backend.thread.name, '电脑原对话');
-  assert.deepEqual(child.calls.filter(c => c.method === 'thread/settings/update').map(c => c.params.threadId), ['fork-id']);
-  assert(![...child.calls, ...backend.calls, ...main.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/queue/add'));
-  assert(![...main.calls, ...backend.calls].some(c => ['thread/resume','thread/settings/update','thread/fork'].includes(c.method)));
+test('a settings change can never create a second thread, including a confirmed command from an old phone', async t => {
+  const { adapter, backend, main } = privateMac(t, { desktopControlState: async () => 'running' });
+  assert(!adapter.diagnostics().capabilities['thread.settings.fork']);
+  await assert.rejects(adapter.call('thread.settings.fork', forkArgs), {notSubmitted:true});
+  await assert.rejects(adapter.updateSettings({threadId:'desktop-chat', model:'next-model'}), {notSubmitted:true});
+  assert(![...main.calls,...backend.calls].some(c => ['thread/fork','thread/start','thread/resume','thread/settings/update'].includes(c.method)));
+  assert.equal(adapter.ownedThreads.size, 0);
 });
 
-test('continuation rejects wrong subjects, unsupported options and unconfirmed permission changes before creating anything', async t => {
+test('legacy settings copies reject every subject and permission combination before any read or write', async t => {
   for (const patch of [{ confirmed: false }, { model: 'missing' }, { permissionMode: 'custom' }, { reasoningEffort: 'unknown' },
     { hostId: 'other' }, { text: 'never send' }, { permissionMode: '__proto__' }, { threadId: 'other' }]) {
-    const { adapter, child } = forkFixture(t);
+    const { adapter, backend, main } = privateMac(t);
     await assert.rejects(adapter.call('thread.settings.fork', {...forkArgs, ...patch}), { notSubmitted: true });
-    assert.equal(child.calls.length, 0);
+    assert.deepEqual([...main.calls,...backend.calls], []);
   }
 });
 
-test('a mismatched fork or lost settings acknowledgement never changes the source or reports success', async t => {
-  const wrong = forkFixture(t, {mismatch:true});
-  await assert.rejects(wrong.adapter.call('thread.settings.fork', forkArgs), {uncertain:true});
-  assert(!wrong.child.calls.some(c => c.method === 'thread/settings/update'));
-  const lost = forkFixture(t, {unverified:true});
-  const result = await lost.adapter.call('thread.settings.fork', forkArgs);
-  assert.equal(result.threadId, 'fork-id');
-  assert.equal(result.verified, false);
-  assert.equal(lost.child.calls.filter(c=>c.method==='thread/fork').length,1);
+test('a lost settings acknowledgement never changes the active step, forks or replays a write', async t => {
+  const { adapter, backend, main } = fixture(t);
+  const request = backend.request.bind(backend);
+  let writes = 0;
+  backend.thread.status = { type: 'active' };
+  backend.thread.turns = [{id:'running',status:'inProgress',items:[]}];
+  backend.request = async (method, params) => {
+    if (method === 'thread/settings/update') { writes++; throw Object.assign(Error('timeout'), {uncertain:true}); }
+    return request(method,params);
+  };
+  await assert.rejects(adapter.updateSettings({threadId:'desktop-chat', model:'next-model', turnId:'running'}), {uncertain:true});
+  assert.equal(writes, 1);
+  assert(![...main.calls,...backend.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/fork'));
+});
+
+test('a running desktop never loses its original writer to a private phone process, even for an unloaded tab', async t => {
+  for (const state of ['running', 'connected', 'unconfirmed']) {
+    const { adapter, main, args, writes } = privateMac(t, { desktopControlState: async () => state });
+    let privateServers = 0;
+    adapter.options.createThreadServer = () => { privateServers++; return main; };
+    if (state === 'running') assert.equal((await adapter.sendMessage(args)).queued, true);
+    else await assert.rejects(adapter.sendMessage(args), {notSubmitted:true});
+    assert.equal(writes(), state === 'running' ? 1 : 0);
+    assert.equal(privateServers, 0);
+    assert.equal(adapter.ownedThreads.size, 0);
+  }
+});
+
+test('changing a running model targets exactly the displayed turn and never forwards permissions to a running task', async t => {
+  for (const status of ['applied', 'targetUnavailable', 'unsupported', 'timeout', 'unexpected']) {
+    const { adapter, backend } = fixture(t);
+    backend.thread.status = { type: 'active' };
+    backend.thread.turns = [{id:'visible', status:'inProgress', items:[]}];
+    const request = backend.request.bind(backend);
+    const live = [];
+    backend.request = async (method,params) => {
+      if (method !== 'turn/settings/update') return request(method,params);
+      live.push(params);
+      if (status === 'timeout') throw Object.assign(Error('timeout'), { uncertain:true });
+      if (status === 'unsupported') throw Object.assign(Error('unsupported'), { code:-32601 });
+      return {status};
+    };
+    const call = changes => adapter.updateSettings({threadId:backend.thread.id, turnId:'visible', ...changes});
+    const result = await call({model:'next-model',reasoningEffort:'low'});
+    assert(result.verified);
+    assert.equal(result.activeTurn, {applied:'applied',targetUnavailable:'ended',unsupported:'unsupported',timeout:'unconfirmed',unexpected:'unconfirmed'}[status]);
+    assert.deepEqual(live, [{threadId:backend.thread.id, turnId:'visible', model:'next-model', effort:'low'}]);
+    assert.equal(backend.calls.filter(c => c.method === 'thread/settings/update').length,1);
+    await call({permissionMode:'read-only'});
+    assert.equal(live.length,1);
+    assert.deepEqual(backend.calls.filter(c => c.method === 'thread/settings/update').at(-1).params.permissions, ':read-only');
+    assert.equal(adapter.ownedThreads.size,0);
+    assert(!backend.calls.some(c=>['turn/start','turn/interrupt','thread/fork'].includes(c.method)));
+  }
+});
+
+test('desktop model and permissions changes propagate to the phone only from the joined writer', async t => {
+  const { adapter, backend } = fixture(t);
+  const threadId = backend.thread.id;
+  await adapter.readThread({threadId});
+  const threadSettings = {model:'next-model',effort:'low',activePermissionProfile:{id:':read-only'},approvalPolicy:'on-request',approvalsReviewer:'user'};
+  backend.emit('notification',{method:'thread/settings/updated',params:{threadId,threadSettings}});
+  const current = (await adapter.readThread({threadId})).thread.settings;
+  assert.equal(current.model,'next-model');
+  assert.equal(current.reasoningEffort,'low');
+  assert.equal(current.permissionMode,'read-only');
+  assert(!backend.calls.some(c => c.method === 'thread/settings/update'));
+});
+
+test('a settings panel for an old turn cannot change a replacement turn or its permissions', async t => {
+  const {adapter,backend} = fixture(t);
+  backend.thread.status = {type:'active'};
+  backend.thread.turns = [{id:'replacement',status:'inProgress',items:[]}];
+  await assert.rejects(adapter.updateSettings({threadId:backend.thread.id,turnId:'previous',model:'next-model',permissionMode:'auto'}),
+    err => err.notSubmitted && !err.uncertain);
+  assert(!backend.calls.some(({method})=>method.endsWith('/settings/update')));
+});
+
+test('a verified Mac shared connection also hosts an explicitly created phone chat', async t => {
+  const { adapter, backend, main } = reopenedMac(t);
+  adapter.options.desktopControlState = async () => 'connected';
+  adapter.listProjects = async () => ({projects:[{projectId:'p',path:'/test-project'}]});
+  const result = await adapter.createThread({projectId:'p', text:'新建对话',clientUserMessageId:'u1'});
+  assert.equal(result.threadId,'phone-created-chat');
+  assert(adapter.sharedThreads.has(result.threadId));
+  assert.equal(adapter.ownedThreads.size,0);
+  assert(!main.calls.some(c=>['thread/start','thread/resume','turn/start'].includes(c.method)));
+  assert.equal(backend.calls.filter(c=>c.method==='turn/start').length,1);
+});
+
+test('an archived continuation stays read-only even when thread/read omits its archived flag', async t => {
+  for (const path of ['/test/archived_sessions/rollout.jsonl', 'C:\\test\\archived_sessions\\rollout.jsonl']) {
+    const {adapter, backend, main, args, writes} = privateMac(t, {desktopControlState:async()=>'running'});
+    Object.assign(backend.thread, {path, name:'续聊 · 原对话', forkedFromId:'original'});
+    const snapshot = await adapter.readThread({threadId:args.threadId});
+    assert.equal(snapshot.sendAccess, 'read-only');
+    await assert.rejects(adapter.sendMessage(args), {notSubmitted:true});
+    await assert.rejects(adapter.updateSettings({threadId:args.threadId, model:'next-model'}), {notSubmitted:true});
+    assert.equal(writes(), 0);
+    assert(!main.calls.some(c => c.method==='thread/resume'));
+    backend.thread.path = '/test/sessions/rollout.jsonl';
+    assert.equal((await adapter.sendMessage(args)).queued, true);
+    assert.equal(writes(), 1);
+  }
+});
+
+test('desktop archive invalidates only the joined chat, then restore requires a fresh join', async t => {
+  const {adapter,backend} = fixture(t);
+  const threadId = backend.thread.id, changes = [];
+  adapter.on('event', e => { if (e.type === 'thread.managed') changes.push([e.action,e.threadId]); });
+  await adapter.readThread({threadId});
+  adapter.sharedThreads.add('other');
+  backend.loaded = ['other'];
+  backend.emit('notification',{method:'thread/archived',params:{threadId}});
+  assert.equal(adapter.sharedThreads.has(threadId),false);
+  assert(adapter.sharedThreads.has('other'));
+  assert(!adapter.states.has(threadId));
+  backend.emit('notification',{method:'thread/unarchived',params:{threadId}});
+  assert.deepEqual(changes,[['thread.archive',threadId],['thread.unarchive',threadId]]);
+  backend.loaded.push(threadId);
+  await adapter.readThread({threadId});
+  assert.equal(backend.calls.filter(c=>c.method==='thread/resume').length,2);
+  assert.equal(backend.closed,0);
+  assert(!backend.calls.some(c=>['thread/archive','thread/unarchive','thread/start','thread/fork'].includes(c.method)));
+});
+
+test('a live settings request must never reload the idle chat after the desktop unloads its target', async t => {
+  const {adapter,backend,main} = reopenedMac(t);
+  const threadId = backend.thread.id;
+  backend.loaded = [threadId];
+  const request = backend.request.bind(backend);
+  backend.request = async (method,params) => {
+    const reply = await request(method,params);
+    if (method === 'thread/resume') backend.loaded = [];
+    return reply;
+  };
+  await assert.rejects(adapter.updateSettings({threadId,turnId:'ended',model:'next-model'}), {notSubmitted:true});
+  assert.equal(backend.calls.filter(c=>c.method==='thread/resume').length,1);
+  assert(![...main.calls,...backend.calls].some(c => c.method.endsWith('/settings/update')));
 });

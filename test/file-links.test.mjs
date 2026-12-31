@@ -202,3 +202,21 @@ test('file.resolve reads only assistant outputs and never decodes a cached artif
     }
   }
 });
+
+test('long partial output keeps only complete prose links and preserves later citations', () => {
+  const report = ':codex-file-citation{purpose="output" path="summary.pdf"}';
+  const text = [
+    ':'.repeat(32000) + ' separator',
+    '['.repeat(32000) + ' incomplete',
+    '['.repeat(32000) + ' [nested](./ignored.pdf) ' + report,
+    '['.repeat(32000) + ' no closing bracket ' + report,
+    ':'.repeat(32000) + report,
+    '~~~', '[example](./example.md)', '~~~',
+    '[complete](./visible.txt)'
+  ].join('\n');
+  for (const read of [linkedFilePaths, linkedDocumentPaths]) {
+    assert.deepEqual(read(text, '/project', path.posix), ['/project/summary.pdf', '/project/visible.txt']);
+    assert.deepEqual(read('['.repeat(6000) + ' ' + report, '/project', path.posix), ['/project/summary.pdf']);
+    assert.deepEqual(read(':'.repeat(6000) + report, '/project', path.posix), []);
+  }
+});

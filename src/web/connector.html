@@ -613,10 +613,10 @@ function renderSharing(){
   const status=sharingOpening?'opening':state.desktopSharing;
   const app=state.installation?.binary?.includes('/ChatGPT.app/')?'ChatGPT':'Codex';
   const [title,detail]={
-    connected:['跨端同步已连接','恢复连接不会自动重发草稿。'],
+    connected:['跨端同步已连接','手机可在原对话中停止任务、审批和调整设置。重连后不会自动重发草稿。'],
     opening:['正在开启跨端同步…','正在核对桌面连接。'],
-    closed:['桌面应用未打开',`开启跨端同步将打开 ${app}。`],
-    running:[`${app} 正在运行`,'无需重启。手机消息会发往原对话，桌面占用时会尝试排队。']
+    closed:['桌面应用未打开',`从这里打开 ${app}，让手机和电脑共同操作原对话。`],
+    running:[`${app} 正在运行，尚未确认共享`,'手机消息可在原对话排队。若无法停止任务或切换设置，下次请在桌面应用关闭时点「开启跨端同步」。']
   }[status]||['尚未确认跨端同步','请检查 Codex 或 ChatGPT 的安装位置。'];
   block.dataset.status=status||'unconfirmed';
   $('#shared-desktop-title').textContent=title;$('#shared-desktop-status').textContent=detail;

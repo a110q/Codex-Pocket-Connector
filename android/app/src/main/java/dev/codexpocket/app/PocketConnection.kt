@@ -39,6 +39,7 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
     private val waitingProbeInterval=minOf(probeIntervalMillis,2500L)
     private var probeGeneration=0L
     private var verifyOnRetry=false
+    private var probeHelloId:String?=null
     private var probeDeadline:ScheduledFuture<*>?=null
     private var probeRetry:ScheduledFuture<*>?=null
     private var probeId:String?=null
@@ -149,6 +150,7 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
     /** Reconfirm a retained foreground session without resubmitting any operation. */
     @Synchronized fun resumeReadySession():Boolean{
         if(ended.get()||!ready||peerOnline==false||helloId!=null||welcome==null)return false
+        cancelProbe()
         ready=false;welcome=null;welcomeSession=null
         onStatus(ConnectionState.CONNECTING_DESKTOP)
         beginHello()
@@ -184,10 +186,18 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
         helloRetry?.cancel(false);helloRetry=null
     }
     private fun acceptHello(payload:JSONObject,session:String){
-        val id=helloId?:return
-        if(payload.has("helloId")&&payload.optString("helloId")!=id)return
-        note("hello.received ready=${payload.optBoolean("desktopReady")} attempts=$helloAttempts")
-        cancelHandshake()
+        val verification = probeHelloId
+        if (verification != null && payload.optString("helloId") == verification && probeId != null) {
+            // This reply is authenticated, on the current channel, and tied to
+            // the active probe. A late/legacy greeting cannot clear its timer.
+            cancelProbe()
+            note("ping.verified ready=${payload.optBoolean("desktopReady")}")
+        } else {
+            val id=helloId?:return
+            if(payload.has("helloId")&&payload.optString("helloId")!=id)return
+            note("hello.received ready=${payload.optBoolean("desktopReady")} attempts=$helloAttempts")
+            cancelHandshake()
+        }
         if(payload.optString("connectionError")=="clock-skew"){onEvent(payload);finish(ConnectionState.CLOCK_SKEW);return}
         val previous=welcome
         val samePeer=previous!=null&&welcomeSession==session
@@ -215,7 +225,7 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
         cancelScheduledProbe()
         probeDeadline?.cancel(false);probeDeadline=null
         probeRetry?.cancel(false);probeRetry=null
-        probeId=null;verifyOnRetry=false
+        probeId=null;probeHelloId=null;verifyOnRetry=false
     }
     private fun scheduleProbe(){
         // Repeated desktop events must never postpone a scheduled check.
@@ -263,19 +273,26 @@ class PocketConnection(private val profile: JSONObject, private val onStatus: (C
         sendProbe(id)
         if(ended.get())return
         val interval=(probeTimeoutMillis/3).coerceIn(100,3000)
+        var retries=0
         probeRetry=timeouts.scheduleWithFixedDelay({
             synchronized(this){
                 if(probeId!=id)return@synchronized
-                if(verifyOnRetry){
-                    verifyOnRetry=false
-                    beginHello()
+                retries++
+                // Confirm once on the existing channel. Do not start another
+                // handshake timer, extend the deadline or replay requests.
+                if (probeHelloId == null && (verifyOnRetry || retries == 2)) {
+                    val checkId=UUID.randomUUID().toString()
+                    probeHelloId=checkId
+                    note("ping.verify")
+                    val check=JSONObject().put("type","hello").put("helloId",checkId).put("sentAt",System.currentTimeMillis())
+                    if(!sendPayload(check)){finish(ConnectionState.RECONNECTING);return@synchronized}
                 }
                 note("ping.retry");sendProbe(id)
             }
         },minOf(interval,1000L),interval,TimeUnit.MILLISECONDS)
     }
     private fun sendProbe(id:String){
-        if(!sendPayload(JSONObject().put("type","ping").put("id",id)))finish(ConnectionState.RECONNECTING)
+        if(!sendPayload(JSONObject().put("type","ping").put("id",id).put("sentAt",System.currentTimeMillis())))finish(ConnectionState.RECONNECTING)
     }
     @Synchronized private fun acceptProbe(payload:JSONObject){
         if(probeId==null||payload.optString("id")!=probeId)return

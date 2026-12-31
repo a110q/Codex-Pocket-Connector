@@ -5,6 +5,7 @@ import { dirname, resolve, basename, relative, extname, isAbsolute } from 'node:
 import { fileURLToPath } from 'node:url';
 import { randomUUID, X509Certificate } from 'node:crypto';
 import { hostname, homedir } from 'node:os';
+import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
 import { DesktopAdapter, settingsRejection } from './desktop-adapter.mjs';
@@ -44,7 +45,7 @@ export function relayRequest(config, path, body, token = config.desktopToken) {
 // Only this confirmed pre-submit refusal needs a dedicated recovery cue on the phone.
 const refusalReasons = new Set(['owner-unavailable', 'desktop-not-verified', 'thread-changed', 'queue-unsupported', 'queue-unavailable']);
 function ownerRefusal(error) {
-  if (error.notSubmitted && !error.uncertain && error.code === 'DESKTOP_SETTINGS_UNAVAILABLE') return { errorCode: error.code };
+  if (error.notSubmitted && !error.uncertain && error.code === 'ORIGINAL_THREAD_UNAVAILABLE') return { errorCode: error.code };
   if (!error.notSubmitted || error.uncertain || error.code !== 'DESKTOP_OWNER_UNAVAILABLE') return {};
   const result = { errorCode: error.code };
   if (refusalReasons.has(error.sendReason)) result.sendReason = error.sendReason;
@@ -187,13 +188,35 @@ export class FileAccess {
   }
   constructor(uploadDirectory) { this.files = new Map(); this.uploadDirectory = uploadDirectory && realpathSync(uploadDirectory); }
   decorate(snapshot) {
+    // Explicit single-file lookups must finish their checks in one turn.
+    const steps = this.#decorateSteps(snapshot);
+    let step;
+    do { step = steps.next(); } while (!step.done);
+    return step.value;
+  }
+  async decorateAsync(snapshot, current = () => true) {
+    const steps = this.#decorateSteps(snapshot);
+    while (current()) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await yieldToIO();
+    }
+    throw new Error('电脑连接已变化，请重新打开对话');
+  }
+  *#decorateSteps(snapshot) {
     const thread = snapshot.thread;
     if (!thread?.id) return snapshot;
+    let count = 0, slice = performance.now();
+    const pause = () => {
+      if (++count < 128 && performance.now() - slice < 8) return false;
+      count = 0; slice = performance.now(); return true;
+    };
     const root = projectRoot(thread.cwd);
     const projectAllowed = !!root;
     const paths = new Set((snapshot.artifacts ?? []).map(item => nativeFilePath(item.path, root)).filter(Boolean));
     const attached = new Set(), uploaded = new Set();
     for (const message of snapshot.messages ?? []) if (message.role === 'user') {
+      if (pause()) yield;
       // A queued draft is not a submitted upload. Never grant the image or
       // file exceptions from its typed inputs or from a wrapper in its text.
       if (message.type === 'queuedUserMessage') {
@@ -205,11 +228,16 @@ export class FileAccess {
       }
       for (const attachment of message.attachments ?? []) if (attachment.type === 'image' && typeof attachment.path === 'string') { attached.add(attachment.path); paths.add(attachment.path); }
     }
+    const seen = new Set();
     for (const message of snapshot.messages ?? []) if (message.role === 'assistant') {
+      if (pause()) yield;
+      if (seen.has(message.text)) continue;
+      seen.add(message.text);
       for (const path of linkedFilePaths(message.text, root)) paths.add(path);
     }
     const artifacts = [], byPath = new Map();
     for (let path of paths) {
+      if (pause()) yield;
       try {
         const sourcePath = path;
         const explicitFile = uploaded.has(path) && !lstatSync(path).isSymbolicLink();
@@ -236,7 +264,7 @@ export class FileAccess {
     }
     const messages = (snapshot.messages ?? []).map(message => {
       const attachments=(message.attachments ?? []).map(attachment => byPath.has(attachment.path) ? { ...attachment, ...byPath.get(attachment.path), available:true } : { ...attachment,name:basename(attachment.path),available:false });
-      const references=message.type==='queuedUserMessage'?{files:[]}:uploadedReferences(message);
+      const references=message.role!=='user'||message.type==='queuedUserMessage'?{files:[]}:uploadedReferences(message);
       if(message.role==='user')for(const ref of references.files)if(uploaded.has(ref.path)&&byPath.has(ref.path)&&!attachments.some(a=>a.path===ref.path))attachments.push({...byPath.get(ref.path),type:'file',available:true});
       const clean=references.wrapper&&references.files.length&&references.files.every(ref=>attachments.some(a=>a.path===ref.path&&a.available));
       return {...message,...(clean?{text:references.wrapper[2].trim(),detail:message.detail??message.text}:{}),...(attachments.length?{attachments}:{})};
@@ -362,9 +390,26 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   const scheduler=new PocketScheduler(adapter,resolve(dirname(statePath),'pocket-schedules.json'));
   let channel = null, crypto = new CipherChannel(config.key, config.hostId, 'desktop');
   let stopping = false, mobileOnline = false, pairRequest = null, lastError = '', relayError = '', desktopRetry, desktopConnecting, desktopReadyReported = false;
-  const send = payload => { if (link.online && channel) link.send(JSON.stringify(crypto.encrypt({ ...payload, channel }))); };
+  const send = payload => {
+    if (!link.online || !channel) return 0;
+    const frame = JSON.stringify(crypto.encrypt({ ...payload, channel }));
+    return link.send(frame) ? Buffer.byteLength(frame) : 0;
+  };
+  // Keep snapshots in arrival order across cooperative yields. Heartbeats,
+  // approvals and writes do not wait on this queue.
+  let snapshots = Promise.resolve(), activeUpdate;
+  function storeSnapshot(data, current) {
+    const result = snapshots.then(async () => {
+      const decorated = await files.decorateAsync(data, current);
+      if (!current()) throw new Error('电脑连接已变化，请重新打开对话');
+      return history.put(decorated);
+    });
+    snapshots = result.then(() => {}, () => {});
+    return result;
+  }
   let eventTimer, statusTimer, pendingStatus; const latestEvents = new Map();
   function clearUpdates() {
+    activeUpdate = null;
     clearTimeout(eventTimer); eventTimer = null; latestEvents.clear();
     clearTimeout(statusTimer); statusTimer = null; pendingStatus = null;
   }
@@ -381,13 +426,19 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
       if (update) send({ type: 'event', event: update });
     }, 120);
   }
-  function flushUpdate() {
+  async function flushUpdate() {
     eventTimer = null;
     if (!channel || !link.online || !latestEvents.size) return;
     const [key, event] = latestEvents.entries().next().value;
     latestEvents.delete(key);
-    try { send({ type: 'event', event: { ...event, data: history.put(files.decorate(event.data)) } }); }
-    catch (e) { lastError = e.message; }
+    activeUpdate = event;
+    const current = () => activeUpdate === event && !stopping && link.online;
+    try {
+      const data = await storeSnapshot(event.data, current);
+      if (current()) send({ type: 'event', event: { ...event, data } });
+    } catch (e) { if (current()) lastError = e.message; }
+    if (activeUpdate !== event) return;
+    activeUpdate = null;
     // Let sockets, heartbeats and receipt lookups run between large histories.
     if (latestEvents.size) eventTimer = setTimeout(flushUpdate, 0);
   }
@@ -402,10 +453,19 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     }
     if (event.type === 'runtime.unavailable') { pendingStatus = null; connectionLog('runtime.unavailable'); }
     if (event.type === 'threads.status') return scheduleStatus(event);
+    // Do not send a buffered pre-archive approval card after the phone has
+    // already left that chat. Updates for other chats keep their place.
+    if (event.type === 'thread.managed' && event.verified) {
+      latestEvents.delete(`local:${event.threadId}`);
+      if (activeUpdate?.threadId === event.threadId) {
+        activeUpdate = null;
+        if (latestEvents.size && !eventTimer) eventTimer = setTimeout(flushUpdate, 0);
+      }
+    }
     if (event.type === 'thread.updated') {
       if (!channel || !link.online) return;
       latestEvents.set(`${event.data.thread.hostId ?? 'local'}:${event.threadId}`, event);
-      if (!eventTimer) eventTimer = setTimeout(flushUpdate, 150);
+      if (!eventTimer && !activeUpdate) eventTimer = setTimeout(flushUpdate, 150);
     } else send({ type: 'event', event });
   });
   const adapterDiagnostic = diagnostic => {
@@ -450,6 +510,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
   const url = new URL('/relay', config.mode==='lan'?`https://127.0.0.1:${config.lanPort}`:config.relay); url.protocol = 'wss:';
   const link = new RelayConnection(url, { ca: config.caCert, maxPayload: MAX_FRAME, headers: { Authorization: `Bearer ${config.desktopToken}`, 'X-Pocket-Host': config.hostId, 'X-Pocket-Role': 'desktop' } }, {
     onConnect: details => connectionLog('relay.connect', details),
+    onTimerDelay: details => connectionLog('relay.timer.delayed', details),
     onOpen: () => { relayError = ''; connectionLog('relay.open'); },
     onDisconnect: (reason, details) => {
       connectionLog('relay.disconnected', { ...details, reason });
@@ -508,11 +569,15 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
         if (payload.type === 'ping') {
           if (typeof payload.id !== 'string' || !payload.id.length || payload.id.length > 80) return;
           send({ type: 'pong', id: payload.id, desktopReady: adapter.ready, desktopIssue, error: lastError });
-          connectionLog('ping.replied', { desktopReady: adapter.ready });
+          connectionLog('ping.replied', { desktopReady: adapter.ready,
+            ...(Number.isSafeInteger(payload.sentAt) ? { clockDifferenceMs: Date.now() - payload.sentAt } : {}) });
           void connectDesktop(); return;
         }
         if (payload.type !== 'request') return;
         const requestChannel = channel;
+        const currentRequest = () => link.isCurrent(socket) && channel === requestChannel && !stopping;
+        const requestedAt = performance.now();
+        let snapshotDetails;
         try {
           validateCommand(payload);
           if (payload.action === 'command.status') {
@@ -553,12 +618,13 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
               }
               const current = await adapter.call('thread.read', { threadId: args.threadId, hostId: args.hostId ?? 'local' });
               if (!link.isCurrent(socket) || channel !== requestChannel) return fileIssue('expired');
-              history.put(files.decorate(current));
+              await storeSnapshot(current, currentRequest);
+              if (!currentRequest()) return fileIssue('expired');
               return files.resolve(current, args);
             }
             if (payload.action === 'file.read') return files.read(payload.args);
             if (['thread.history', 'thread.search', 'message.read'].includes(payload.action)) return history.access(payload.action, payload.args, async () =>
-              files.decorate(await adapter.call('thread.read', { threadId: payload.args.threadId, hostId: payload.args.hostId ?? 'local' })));
+              files.decorateAsync(await adapter.call('thread.read', { threadId: payload.args.threadId, hostId: payload.args.hostId ?? 'local' }), currentRequest));
             let args = payload.args;
             if (isMessage(payload.action) || payload.action === 'thread.create') {
               try { args = { ...args, files: fileUploads.resolve(args.fileUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), imagePaths: uploads.resolve(args.imageUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), clientUserMessageId: payload.id }; }
@@ -570,8 +636,8 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
               catch (error) {
                 if (error.notSubmitted && !error.uncertain) {
                   const refusal = Object.assign(new Error(settingsRejection(error.message) ?? '电脑尚未收到这次设置。请检查连接，刷新对话后重试。'), { notSubmitted: true });
-                  if (error.message === '对话控制连接不可用' && adapter.diagnostics().capabilities?.['thread.settings.fork']) {
-                    refusal.code = 'DESKTOP_SETTINGS_UNAVAILABLE';
+                  if (error.message === '对话控制连接不可用') {
+                    refusal.code = 'ORIGINAL_THREAD_UNAVAILABLE';
                   }
                   throw refusal;
                 }
@@ -583,12 +649,19 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
             }
             const result = await adapter.call(payload.action, args);
             if(payload.action==='thread.read') {
-              connectionLog('chat.snapshot', { source:result.source, live:result.live!==false, revision:result.revision??null, messages:result.messages?.length??0 });
-              return history.put(files.decorate(result));
+              const preparingAt = performance.now();
+              const page = await storeSnapshot(result, currentRequest);
+              snapshotDetails = { source:result.source, live:result.live!==false, revision:result.revision??null,
+                messages:result.messages?.length??0, prepareMs: Math.round(performance.now() - preparingAt) };
+              return page;
             }
             return result;
           }, isMessage(payload.action) && adapter.confirmMessage ? () => adapter.confirmMessage({ ...payload.args, clientUserMessageId: payload.id }) : undefined);
-          if (link.isCurrent(socket) && channel === requestChannel) send({ type: 'response', id: payload.id, result: result ?? {} });
+          if (currentRequest()) {
+            const frameBytes = send({ type: 'response', id: payload.id, result: result ?? {} });
+            if (snapshotDetails) connectionLog('chat.snapshot', { ...snapshotDetails, frameBytes,
+              durationMs: Math.round(performance.now() - requestedAt) });
+          }
         } catch (e) {
           if (link.isCurrent(socket) && channel === requestChannel) {
             const refusal = ownerRefusal(e);
