@@ -77,9 +77,9 @@ export function hasDesktopSocket(output, pid, socket) {
 }
 
 export class DesktopSharing {
-  constructor(installation, { run = execute, getSocket = localControlSocket,
+  constructor(installation, { run = execute, getSocket = localControlSocket, uid = process.getuid?.(),
     client = controlSocket => new AppServerClient({ controlSocket, timeoutMs: 2000 }), wait = delay, attempts = 20 } = {}) {
-    Object.assign(this, { installation, run, getSocket, client, wait, attempts });
+    Object.assign(this, { installation, run, getSocket, uid, client, wait, attempts });
     this.busy = false;
   }
   async desktopPid(bundle) {
@@ -87,8 +87,20 @@ export class DesktopSharing {
     if (!stdout.trim()) return null;
     if (/[\r\n]/.test(stdout.trim())) throw new Error('无法确认唯一的 Codex 桌面进程。');
     const details = await this.run('/usr/bin/lsappinfo', ['info', '-only', 'pid', '-app', stdout.trim()], { timeout: 3000 });
-    const pid = Number(details.stdout.trim().match(/^(?:pid|"pid")\s*=\s*(\d+)$/i)?.[1]);
-    if (!Number.isSafeInteger(pid) || pid < 1) throw new Error('无法确认 Codex 桌面进程，请稍后重试。');
+    // Some macOS versions return a full report even with "-only pid".
+    // Its bundle fields can be NULL, so verify the process independently.
+    const report = details.stdout.trim();
+    const field = report.match(/^[ \t]*(?:pid|"pid")[ \t]*=[ \t]*(\d+)(?:[ \t]+(?:!|[a-z]+[ \t]*=).*)?[ \t]*$/im);
+    const pid = Number(field?.[1]);
+    const invalid = () => new Error('无法确认 Codex 桌面进程，请稍后重试。');
+    if (!Number.isSafeInteger(pid) || pid < 1 || report.match(/(?:^|\s)(?:pid|"pid")[ \t]*=/gi)?.length !== 1) throw invalid();
+    if (!/^(?:pid|"pid")[ \t]*=[ \t]*\d+$/i.test(report)) {
+      const { stdout: processInfo } = await this.run('/bin/ps', ['-p', String(pid), '-o', 'uid=,comm='], { timeout: 1500 });
+      const processRow = processInfo.trim().match(/^(\d+)[ \t]+(.+)$/);
+      if (!processRow || Number(processRow[1]) !== this.uid ||
+          !['ChatGPT', 'Codex'].some(name => processRow[2] === `${bundle}/Contents/MacOS/${name}`)) throw invalid();
+    }
+    if (this.target().bundle !== bundle) throw invalid();
     return pid;
   }
   async windowsDesktopRunning() {

@@ -67,6 +67,10 @@ ACTIONS.add('message.submit');
 MUTATIONS.add('message.submit');
 ACTIONS.add('queue.manage');
 MUTATIONS.add('queue.manage');
+// This is a distinct, user-confirmed operation. An old connector must not
+// interpret it as an edit of the original conversation or as a new message.
+ACTIONS.add('thread.settings.fork');
+MUTATIONS.add('thread.settings.fork');
 export const isMessage = action => action === 'message.send' || action === 'message.submit';
 export function validateCommand(command) {
   if (!command || !/^[a-f0-9-]{36}$/i.test(command.id ?? '') || !ACTIONS.has(command.action)) throw new Error('Unsupported request');

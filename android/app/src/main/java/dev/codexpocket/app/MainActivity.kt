@@ -979,7 +979,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
 }
 
 fun permissionLabel(mode:String)=when(mode){"read-only"->"只读";"auto"->"工作区权限";"full-access"->"完全访问";else->"自定义权限"}
-fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low"->"低";"medium"->"中";"high"->"高";"xhigh"->"极高";"max"->"最大";"ultra"->"超高";else->"默认"}
+fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low"->"低";"medium"->"中";"high"->"高";"xhigh"->"极高";"max"->"最大";"ultra"->"超高";"persistent"->"持续";else->"默认"}
 
 
 

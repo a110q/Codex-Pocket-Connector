@@ -125,7 +125,7 @@ function reopenedMac(t) {
   adapter.desktopManagementClient = () => backend;
   const request = backend.request.bind(backend);
   backend.request = async (method, params) => {
-    if (method === 'thread/resume') backend.loaded.push(params.threadId);
+    if (method === 'thread/resume' && !backend.loaded.includes(params.threadId)) backend.loaded.push(params.threadId);
     return request(method, params);
   };
   return f;
@@ -1028,4 +1028,86 @@ test('an actual proxy exit after turn submission reports uncertain delivery; a c
   await assert.rejects(client.request('turn/start', { threadId: 'desktop-chat', input: [] }), e => e.uncertain === true && !e.notSubmitted);
   await assert.rejects(client.request('turn/start', { threadId: 'desktop-chat', input: [] }), e => e.notSubmitted === true && !e.uncertain);
   assert.equal(daemon.listening, true);
+});
+
+test('Mac settings rejoin a verified reopened desktop on the original chat without creating or sending', async t => {
+  const { adapter, backend, main } = reopenedMac(t);
+  const result = await adapter.updateSettings({ threadId: 'desktop-chat', model: 'next-model', reasoningEffort: 'low' });
+  assert.equal(result.verified, true);
+  assert.deepEqual(backend.loaded, ['desktop-chat']);
+  assert.deepEqual(backend.calls.filter(c => c.method === 'thread/resume').map(c => c.params.threadId), ['desktop-chat', 'desktop-chat']);
+  assert.deepEqual(backend.calls.filter(c => c.method === 'thread/settings/update').map(c => c.params.threadId), ['desktop-chat']);
+  assert(!main.calls.some(c => c.method === 'thread/resume'));
+  assert(![...main.calls, ...backend.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/fork'));
+});
+
+test('Mac stop recovers an already loaded writer and never interrupts a replacement turn', async t => {
+  for (const turnId of ['running', 'previous']) {
+    const { adapter, backend } = reopenedMac(t);
+    backend.loaded = ['desktop-chat'];
+    backend.thread.status = { type: 'active' };
+    backend.thread.turns = [{ id: 'running', status: 'inProgress', items: [] }];
+    const stop = adapter.call('turn.stop', { threadId: 'desktop-chat', turnId });
+    if (turnId === 'running') await stop;
+    else await assert.rejects(stop, { notSubmitted: true });
+    assert.equal(backend.calls.filter(c => c.method === 'turn/interrupt').length, turnId === 'running' ? 1 : 0);
+  }
+});
+
+const forkArgs = { threadId: 'desktop-chat', hostId: 'local', confirmed: true, model: 'next-model', reasoningEffort: 'low', permissionMode: 'read-only' };
+function forkFixture(t, { mismatch = false, unverified = false } = {}) {
+  const f = privateMac(t);
+  const child = new SharedBackend();
+  child.thread = { ...f.backend.thread, id: 'fork-id', path: '/test/new.jsonl', forkedFromId: 'desktop-chat' };
+  child.settings.activePermissionProfile = { id: ':read-only' };
+  child.settings.approvalsReviewer = 'user';
+  const request = child.request.bind(child);
+  child.request = async (method, params) => {
+    if (method === 'thread/fork') {
+      child.calls.push({ method, params });
+      return { thread: { ...child.thread, ...(mismatch ? {forkedFromId:'other'} : {}) }, ...child.settings };
+    }
+    if (method === 'thread/settings/update' && unverified) throw Object.assign(Error('timeout'), {uncertain: true});
+    return request(method, params);
+  };
+  f.adapter.options.createThreadServer = () => child;
+  return { ...f, child };
+}
+
+test('only explicit continuation forks history, verifies settings on the new writer and never sends a message', async t => {
+  const { adapter, backend, main, child } = forkFixture(t);
+  const result = await adapter.call('thread.settings.fork', forkArgs);
+  assert.equal(result.threadId, 'fork-id');
+  assert.equal(result.sourceThreadId, forkArgs.threadId);
+  assert.equal(result.verified, true);
+  assert.equal(result.settings.permissionMode, 'read-only');
+  const creation = child.calls.filter(c => c.method === 'thread/fork');
+  assert.equal(creation.length, 1);
+  assert.equal(creation[0].params.deferGoalContinuation, true);
+  assert.equal(creation[0].params.permissions, ':read-only');
+  assert.equal(child.thread.name, '续聊 · 电脑原对话');
+  assert.equal(backend.thread.name, '电脑原对话');
+  assert.deepEqual(child.calls.filter(c => c.method === 'thread/settings/update').map(c => c.params.threadId), ['fork-id']);
+  assert(![...child.calls, ...backend.calls, ...main.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/queue/add'));
+  assert(![...main.calls, ...backend.calls].some(c => ['thread/resume','thread/settings/update','thread/fork'].includes(c.method)));
+});
+
+test('continuation rejects wrong subjects, unsupported options and unconfirmed permission changes before creating anything', async t => {
+  for (const patch of [{ confirmed: false }, { model: 'missing' }, { permissionMode: 'custom' }, { reasoningEffort: 'unknown' },
+    { hostId: 'other' }, { text: 'never send' }, { permissionMode: '__proto__' }, { threadId: 'other' }]) {
+    const { adapter, child } = forkFixture(t);
+    await assert.rejects(adapter.call('thread.settings.fork', {...forkArgs, ...patch}), { notSubmitted: true });
+    assert.equal(child.calls.length, 0);
+  }
+});
+
+test('a mismatched fork or lost settings acknowledgement never changes the source or reports success', async t => {
+  const wrong = forkFixture(t, {mismatch:true});
+  await assert.rejects(wrong.adapter.call('thread.settings.fork', forkArgs), {uncertain:true});
+  assert(!wrong.child.calls.some(c => c.method === 'thread/settings/update'));
+  const lost = forkFixture(t, {unverified:true});
+  const result = await lost.adapter.call('thread.settings.fork', forkArgs);
+  assert.equal(result.threadId, 'fork-id');
+  assert.equal(result.verified, false);
+  assert.equal(lost.child.calls.filter(c=>c.method==='thread/fork').length,1);
 });

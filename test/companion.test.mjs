@@ -125,3 +125,24 @@ test('an uncertain delivery can be reconciled with its client ID after restart w
   assert.deepEqual(await ledger.run(cmd,()=>{sends++;},()=>receipt),receipt);
   assert.deepEqual(await ledger.run(cmd,()=>{sends++;}),receipt);assert.equal(sends,1);ledger.close();
 });
+
+test('a confirmed continuation has one durable receipt across duplicate requests and reconnects', async t => {
+  const directory=resolve('.private/tests',randomUUID());
+  mkdirSync(directory,{recursive:true});
+  const path=resolve(directory,'commands.sqlite');
+  let ledger=new CommandLedger(path);
+  t.after(()=>ledger.close());
+  const command={id:randomUUID(),action:'thread.settings.fork',args:{
+    threadId:'original',hostId:'local',confirmed:true,model:'example',reasoningEffort:'high',permissionMode:'read-only'
+  }};
+  const receipt={threadId:'continued',sourceThreadId:'original',hostId:'local',verified:false};
+  let writes=0;
+  const execute=async()=>{writes++;return receipt;};
+  assert.deepEqual(await Promise.all([ledger.run(command,execute),ledger.run(command,execute)]),[receipt,receipt]);
+  ledger.close();
+  ledger=new CommandLedger(path);
+  assert.deepEqual(await ledger.inspect(command),{state:'done',result:receipt});
+  assert.deepEqual(await ledger.run(command,execute),receipt);
+  await assert.rejects(ledger.run({...command,args:{...command.args,permissionMode:'full-access'}},execute),/不同操作/);
+  assert.equal(writes,1);
+});

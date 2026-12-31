@@ -169,7 +169,7 @@ export class StandaloneAdapter extends DesktopAdapter {
   }
   diagnostics() {
     return { connected: this.ready, backend: 'codex-app-server', desktopWindowConnected: this.ipcAvailable,
-      capabilities: Object.fromEntries(['threads.list','projects.list','thread.read','message.send','thread.create','models.list','turn.stop','approval.respond','thread.settings.update','thread.archive','thread.unarchive','thread.delete','thread.rename','workspace.list','workspace.search','workspace.read','git.status','git.diff','git.commit','git.push','git.pr.create','review.start','extensions.list','skill.read','skill.set','skill.save','skill.delete','plugin.list','plugin.install','plugin.uninstall','plugin.set','account.usage','mcp.list','mcp.login'].map(key => [key, true])),
+      capabilities: Object.fromEntries(['threads.list','projects.list','thread.read','message.send','thread.create','models.list','turn.stop','approval.respond','thread.settings.update','thread.settings.fork','thread.archive','thread.unarchive','thread.delete','thread.rename','workspace.list','workspace.search','workspace.read','git.status','git.diff','git.commit','git.push','git.pr.create','review.start','extensions.list','skill.read','skill.set','skill.save','skill.delete','plugin.list','plugin.install','plugin.uninstall','plugin.set','account.usage','mcp.list','mcp.login'].map(key => [key, true])),
       limitations: ['仅支持当前电脑 Codex 账号下的本地项目和对话，不包含远程主机或 ChatGPT 对话。', ...(!this.ipcAvailable && !this.sharedThreads.size ? ['尚未确认桌面对话的实时控制入口；历史记录和手机新建对话仍可使用。'] : [])] };
   }
   modelCatalog() { return this.models; }
@@ -253,12 +253,12 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.sharedConnecting = connecting;
     try { return await connecting; } finally { if (this.sharedConnecting === connecting) this.sharedConnecting = null; }
   }
-  async attachSharedThread(threadId, { recover = false, writerChanged = false, forSend = false } = {}) {
+  async attachSharedThread(threadId, { recover = false, writerChanged = false, restoreIdle = false } = {}) {
     if (this.ownedThreads.has(threadId)) return false;
     while (this.sharedAttachments.has(threadId)) {
       const pending = this.sharedAttachments.get(threadId);
       // A history read started before writer discovery is not a fresh check.
-      if (!writerChanged && !forSend) return pending.catch(() => false);
+      if (!writerChanged && !restoreIdle) return pending.catch(() => false);
       if (await pending) return true;
     }
     const attaching = (async () => {
@@ -276,18 +276,20 @@ export class StandaloneAdapter extends DesktopAdapter {
         if (!loaded.includes(threadId)) {
           this.forgetSharedThread(threadId, client);
           // A newly reopened desktop may have no tabs loaded. Only an explicit
-          // send may load an idle original on the verified desktop connection.
-          if (!forSend || !client.controlSocket || !this.options.verifyDesktopSocket ||
+          // send or settings change may load an idle original on the verified desktop connection.
+          if (!restoreIdle || !client.controlSocket || !this.options.verifyDesktopSocket ||
               !await this.options.verifyDesktopSocket(client.controlSocket) || !current()) {
             this.emit('diagnostic', { event: 'desktop.shared.thread.unavailable', details: { stage } });
             return false;
           }
           restoring = true;
           original = await this.storedState(threadId, this.server);
-          if (threadHasActiveWork(original)) throw this.ownerUnavailable(threadId);
+          if (threadHasActiveWork(original) || (original.hostId ?? 'local') !== 'local' || original.ephemeral ||
+              original.archived || original.canAcceptDirectInput === false) throw this.ownerUnavailable(threadId);
           const { thread } = await client.request('thread/read', { threadId, includeTurns: false });
           if (!current() || original.id !== threadId || thread?.id !== threadId || !original.path ||
               thread.path !== original.path || !original.cwd || thread.cwd !== original.cwd ||
+              (thread.hostId ?? 'local') !== 'local' || thread.ephemeral || thread.archived ||
               threadHasActiveWork(thread) || thread.canAcceptDirectInput === false) {
             throw new Error('无法核对电脑上的原对话。');
           }
@@ -966,10 +968,10 @@ export class StandaloneAdapter extends DesktopAdapter {
     state.latestThreadSettings = { model: response.model, effort: response.reasoningEffort, approvalPolicy: response.approvalPolicy, approvalsReviewer: response.approvalsReviewer, activePermissionProfile: response.activePermissionProfile, sandboxPolicy: response.sandbox, collaborationMode: response.collaborationMode };
     this.states.set(value.id, state);
   }
-  async resume(threadId, { forSend = false } = {}) {
+  async resume(threadId, { restoreIdle = false } = {}) {
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
     if (this.ownedThreads.has(threadId)) return;
-    if (await this.attachSharedThread(threadId, { recover: true, forSend })) return;
+    if (await this.attachSharedThread(threadId, { recover: true, restoreIdle })) return;
     const state = await this.storedState(threadId);
     if (state.status?.type === 'active' || (state.status?.type !== 'idle' && state.turns.some(t => t.status === 'inProgress'))) throw Object.assign(notSubmitted(new Error('这条对话正在电脑运行，桌面连接尚未恢复。请保持 Codex 打开后重试，消息尚未发送。')), { desktopOwned: true });
     const server = await this.createThreadServer(); let result;
@@ -1121,7 +1123,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
     let owner = !this.ownedThreads.has(threadId) && !shared ? await this.desktopOwner(threadId, 'local', { interactive: true }) : null;
     if (!owner && !shared) {
-      try { await this.resume(threadId, { forSend: !!this.options.verifyDesktopSocket }); }
+      try { await this.resume(threadId, { restoreIdle: !!this.options.verifyDesktopSocket }); }
       catch (error) {
         // A refused resume has not submitted a turn. The desktop may have
         // opened the chat after discovery, or its IPC may just have reconnected.
@@ -1258,6 +1260,79 @@ export class StandaloneAdapter extends DesktopAdapter {
       throw error;
     }
   }
+  async forkWithSettings(args) {
+    const { threadId, model, reasoningEffort, permissionMode } = args;
+    const allowed = ['threadId', 'hostId', 'model', 'reasoningEffort', 'permissionMode', 'confirmed'];
+    const selected = this.models.find(m => m.id === model);
+    if (!this.ready || args.hostId !== 'local' || args.confirmed !== true ||
+        typeof threadId !== 'string' || !threadId.trim() || threadId.length > 200 ||
+        Object.keys(args).some(key => !allowed.includes(key)) || !selected ||
+        !selected.reasoningEfforts.includes(reasoningEffort) ||
+        typeof permissionMode !== 'string' || !Object.hasOwn(modes, permissionMode)) {
+      throw notSubmitted(new Error('请核对新对话的模型、推理强度和权限，再确认创建。'));
+    }
+    return this.withThread(threadId, async () => {
+      let server, source;
+      const catalog = this.server;
+      try {
+        ({ thread: source } = await catalog.request('thread/read', { threadId, includeTurns: false }));
+        const previous = this.states.get(threadId);
+        if (source?.id !== threadId || !source.path || !source.cwd || (source.hostId ?? 'local') !== 'local' ||
+            source.ephemeral || source.archived || source.canAcceptDirectInput === false ||
+            (previous?.path && source.path !== previous.path) || (previous?.cwd && source.cwd !== previous.cwd)) throw protocolMismatch();
+        server = await this.createThreadServer();
+        if (!this.ready || this.server !== catalog) throw protocolMismatch();
+      } catch {
+        if (server && server !== catalog) server.close();
+        throw notSubmitted(new Error('无法核对原对话，未创建新对话。请刷新后重试。'));
+      }
+      let response;
+      try {
+        // No draft, queued input or implicit goal continuation. Bind permissions
+        // to the confirmed choice at creation, before any subsequent work.
+        response = await server.request('thread/fork', {
+          threadId, excludeTurns: true, deferGoalContinuation: true, model, ...modes[permissionMode],
+        });
+      } catch (error) {
+        if (server !== catalog) server.close();
+        if (error.notSubmitted || (!error.uncertain && [-32600, -32601, -32602].includes(error.code))) {
+          throw notSubmitted(new Error('电脑上的 Codex 未能创建新对话。可以返回原对话继续发送。'));
+        }
+        throw Object.assign(new Error('创建结果尚未确认，请先检查对话列表，避免重复创建。'), { uncertain: true });
+      }
+      const child = response?.thread;
+      const id = child?.id;
+      if (!this.ready || catalog !== this.server || typeof id !== 'string' || !id.trim() || id === threadId ||
+          this.ownedThreads.has(id) || this.sharedThreads.has(id) || child.forkedFromId !== threadId ||
+          !child.path || child.path === source.path || child.cwd !== source.cwd || (child.hostId ?? 'local') !== 'local' ||
+          child.ephemeral || child.attachedToThreadId || child.canAcceptDirectInput === false) {
+        if (server !== catalog) server.close();
+        throw Object.assign(new Error('无法核对新对话的来源，请查看对话列表，未继续写入。'), { uncertain: true });
+      }
+      return this.withThread(id, async () => {
+        this.threadServers.set(id, server);
+        this.ownedThreads.add(id);
+        this.createdThreads.add(id);
+        this.scheduleRelease(id);
+        const receipt = { sourceThreadId: threadId, threadId: id, hostId: 'local', verified: false };
+        try {
+          this.rememberSettings(response);
+          // Forked threads inherit the original title. Give the copy a distinct
+          // name on both devices without touching the original conversation.
+          const name = source.name?.trim() ? `续聊 · ${source.name.trim()}`.slice(0, 120) : '带上下文继续';
+          try { await server.request('thread/name/set', { threadId: id, name }); }
+          catch { /* A title is optional. Never retry creation to rename it. */ }
+          if (!this.controlsQueue(id, server)) return receipt;
+          const update = await this.updateSettingsLocked({ threadId: id, model, reasoningEffort, permissionMode });
+          return { ...receipt, ...update };
+        } catch {
+          // The fork is durable even if its settings acknowledgement is lost.
+          // Return its identity so the phone never repeats the creation.
+          return receipt;
+        }
+      });
+    });
+  }
   async updateSettings(args) {
     const result = await this.withThread(args.threadId, () => this.updateSettingsLocked(args));
     try { await this.releaseThread(args.threadId); } catch { /* Retain ownership if release was not confirmed. */ }
@@ -1286,7 +1361,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       const owner = knownOwner ?? await this.desktopOwner(threadId, args.hostId, { interactive: true });
       if (owner) return { owner };
     }
-    try { await this.resume(threadId); }
+    try { await this.resume(threadId, { restoreIdle: !!this.options.verifyDesktopSocket }); }
     catch (error) {
       // Discovery and joining an existing writer are safe before the first
       // settings write. Never retry the update itself or take over a live turn.
@@ -1647,6 +1722,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     return this.sendMessage({...args,text:`请进行代码审查。${instruction}\n只报告可操作的问题，注明严重程度、文件与行号，解释影响并给出修复建议。不要直接修改文件。`,fileReferences:[],files:[],imagePaths:[]});
   }
   async call(action, args = {}) {
+    if (action === 'thread.settings.fork') return this.forkWithSettings(args);
     if (action === 'thread.settings.update' && (!this.ready || (args.hostId !== undefined && args.hostId !== 'local'))) {
       throw notSubmitted(new Error(!this.ready ? 'Codex 尚未连接，设置尚未发送。' : '独立连接只支持本机 Codex。'));
     }
@@ -1668,10 +1744,10 @@ export class StandaloneAdapter extends DesktopAdapter {
       case 'thread.settings.update': return this.updateSettings(args);
       case 'thread.archive': case 'thread.unarchive': case 'thread.delete': return this.manageThread(action, args);
       case 'turn.stop': {
-        if (!this.ownedThreads.has(args.threadId) && !await this.attachSharedThread(args.threadId)) return super.call(action, args);
+        if (!this.ownedThreads.has(args.threadId) && !await this.attachSharedThread(args.threadId, { recover: true })) return super.call(action, args);
         const server = this.serverFor(args.threadId);
-        const state = await this.storedState(args.threadId, server), turnId = args.turnId ?? state.turns.findLast(t => t.status === 'inProgress')?.id;
-        if (!turnId) throw new Error('当前没有可停止的任务');
+        const state = await this.storedState(args.threadId, server), turnId = state.turns.findLast(t => t.status === 'inProgress')?.id;
+        if (!turnId || (args.turnId != null && args.turnId !== turnId)) throw notSubmitted(new Error('当前任务已变化，请刷新对话后再停止。'));
         if (!this.ready || this.serverFor(args.threadId) !== server) throw notSubmitted(new Error('Codex 连接已断开，停止请求尚未发送。'));
         return server.request('turn/interrupt', { threadId: args.threadId, turnId });
       }

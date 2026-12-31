@@ -4,6 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val SETTINGS_ACTION = "thread.settings.update"
+internal const val FORK_SETTINGS_ACTION = "thread.settings.fork"
+
+internal fun PocketModel.supportedEfforts(modelId: String?) =
+    models.find { it.optString("id") == modelId }?.optJSONArray("reasoningEfforts")
+        ?.let { values -> (0 until values.length()).map { values.getString(it) } }.orEmpty()
 
 // One outstanding write per conversation. Only the original request, never a
 // callback or a draft, survives backgrounding, process death and upgrades.
@@ -11,6 +16,7 @@ internal data class ThreadSettingsState(
     val request: JSONObject,
     val phase: Phase,
     val issue: String? = null,
+    val canContinueInNewChat: Boolean = false,
 ) {
     enum class Phase { SAVING, CHECKING, SAVED, FAILED }
     val id: String get() = request.getString("id")

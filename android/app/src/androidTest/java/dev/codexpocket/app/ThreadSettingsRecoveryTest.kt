@@ -95,6 +95,56 @@ class ThreadSettingsRecoveryTest {
         assertEquals(1,peer.callsFor(update).size)
         assertEquals("high",peer.settings.getString("reasoningEffort"))
         assertNull(model.pendingOperation)
+        compose.onNodeWithText("带上下文继续").assertDoesNotExist()
+    }
+
+    @Test fun privateWriterNeedsExplicitConfirmationAndKeepsOriginalDraft(){
+        val fork = "thread.settings.fork"
+        val child = "isolated-copy"
+        peer.responseOverride={action,args->when(action){
+            update -> JSONObject().put("error","电脑正在使用这条对话，暂时无法同步设置。请等对话恢复后再保存。")
+                .put("result",JSONObject().put("errorCode","DESKTOP_SETTINGS_UNAVAILABLE"))
+            fork -> {
+                val settings=JSONObject().put("model",args.getString("model")).put("reasoningEffort",args.getString("reasoningEffort"))
+                    .put("permissionMode",args.getString("permissionMode"))
+                peer.settingsByThread[child]=settings
+                JSONObject().put("result",JSONObject().put("threadId",child).put("sourceThreadId",args.getString("threadId"))
+                    .put("hostId","local").put("verified",true).put("settings",settings))
+            }
+            else -> null
+        }}
+        start()
+        val source=peer.threads.getJSONObject(0).getString("id")
+        compose.runOnUiThread{ model.draft="留在原对话的草稿" }
+        openPanel()
+        choose("gpt-6-luna")
+        choose("低")
+        save()
+        compose.waitUntil(6000){compose.onAllNodesWithText("带上下文继续").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("带上下文继续").performClick()
+        compose.onNodeWithText("确认创建").assertIsEnabled()
+        compose.onNodeWithText("取消").performClick()
+        assertTrue(peer.callsFor(fork).isEmpty())
+        assertEquals(source,model.selected?.optString("id"))
+        compose.onNodeWithText("带上下文继续").performClick()
+        compose.onNodeWithText("确认创建").performClick()
+        until{model.selected?.optString("id")==child && !model.loadingThread && settings()?.optString("model")=="gpt-6-luna"}
+        val args=peer.callsFor(fork).single().getJSONObject("args")
+        assertTrue(args.getBoolean("confirmed"))
+        assertEquals("low",args.getString("reasoningEffort"))
+        assertEquals("read-only",args.getString("permissionMode"))
+        assertEquals(source,args.getString("threadId"))
+        assertEquals("auto",peer.settings.getString("permissionMode"))
+        assertEquals("",model.draft)
+        compose.runOnUiThread{model.back()}
+        until{model.selected?.optString("id")==source && !model.loadingThread}
+        assertEquals("留在原对话的草稿",model.draft)
+        assertNull(model.currentSettings)
+        openPanel()
+        compose.onNodeWithText("带上下文继续").assertDoesNotExist()
+        option("gpt-6.1-sol").assertIsSelected()
+        assertEquals(1,peer.callsFor(update).size)
+        assertFalse(peer.calls.any{it.optString("action") in listOf("message.send","message.submit","thread.create")})
     }
 
     @Test fun rejectedChoiceStaysSelectedUntilAnotherChoiceIsSaved(){

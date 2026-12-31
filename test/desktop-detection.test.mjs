@@ -74,6 +74,41 @@ test('macOS can discover the direct Resources CLI and verify the selected app wi
   }
 });
 
+test('macOS full lsappinfo reports require one PID and the selected user’s actual desktop executable', async () => {
+  const bundle = '/Applications/Test Apps/ChatGPT.app';
+  const binary = bundle + '/Contents/Resources/codex-cli/bin/codex';
+  const uid = process.getuid?.() ?? 501;
+  const processLine = `  ${uid} ${bundle}/Contents/MacOS/ChatGPT\n`;
+  const report = ' [ NULL ]  [ NULL ]\n    bundle path=[ NULL ]\n    pid = 124 !cgsConnection !signalled type=[ NULL ]  Arch=!!none \n';
+  async function check({ details = report, ps = processLine, found = 'ASN:test\n', change = false } = {}) {
+    let selected = binary;
+    const service = new DesktopSharing({ platform: 'darwin', binary: () => selected, env: { HOME: '/fixture' } }, {
+      getSocket: () => null, uid,
+      async run(file, args) {
+        if (file === '/usr/bin/lsappinfo') return { stdout: args[0] === 'find' ? found : details };
+        assert.equal(file, '/bin/ps');
+        assert.deepEqual(args, ['-p', '124', '-o', 'uid=,comm=']);
+        if (change) selected = '/Applications/Codex.app/Contents/Resources/codex';
+        return { stdout: ps };
+      },
+    });
+    return service.status();
+  }
+  assert.equal(await check(), 'running');
+  assert.equal(await check({ details: '  "pid" = 124 !signalled\r\n' }), 'running');
+  for (const details of [report + 'pid = 456\n', report + 'pid = 124\n', 'ppid = 124', 'pid = 124abc',
+    'pid = 0', 'pid = -124', 'pid = 124.0', 'pid = 124 456', 'pid = 124 pid = 456', 'pid = 9007199254740992']) {
+    assert.equal(await check({ details }), 'unconfirmed', details);
+  }
+  for (const ps of ['', processLine + processLine, processLine.replace(String(uid), String(uid + 1)),
+    processLine.replace('Test Apps', 'Other'), processLine.replace('MacOS/ChatGPT', 'MacOS/ChatGPT Helper'),
+    processLine.replace('MacOS/ChatGPT', 'Resources/codex-cli/bin/codex')]) {
+    assert.equal(await check({ ps }), 'unconfirmed');
+  }
+  assert.equal(await check({ change: true }), 'unconfirmed');
+  assert.equal(await check({ found: 'ASN:a\nASN:b' }), 'unconfirmed');
+});
+
 test('a selected app must not borrow a resources directory from a parent', () => {
   for (const [platform, selected, foreign] of [
     ['darwin', '/Applications/Other.app', '/Applications/resources/codex'],

@@ -44,6 +44,7 @@ export function relayRequest(config, path, body, token = config.desktopToken) {
 // Only this confirmed pre-submit refusal needs a dedicated recovery cue on the phone.
 const refusalReasons = new Set(['owner-unavailable', 'desktop-not-verified', 'thread-changed', 'queue-unsupported', 'queue-unavailable']);
 function ownerRefusal(error) {
+  if (error.notSubmitted && !error.uncertain && error.code === 'DESKTOP_SETTINGS_UNAVAILABLE') return { errorCode: error.code };
   if (!error.notSubmitted || error.uncertain || error.code !== 'DESKTOP_OWNER_UNAVAILABLE') return {};
   const result = { errorCode: error.code };
   if (refusalReasons.has(error.sendReason)) result.sendReason = error.sendReason;
@@ -568,7 +569,11 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
               try { result = await adapter.call(payload.action, args); }
               catch (error) {
                 if (error.notSubmitted && !error.uncertain) {
-                  throw Object.assign(new Error(settingsRejection(error.message) ?? '电脑尚未收到这次设置。请检查连接，刷新对话后重试。'), { notSubmitted: true });
+                  const refusal = Object.assign(new Error(settingsRejection(error.message) ?? '电脑尚未收到这次设置。请检查连接，刷新对话后重试。'), { notSubmitted: true });
+                  if (error.message === '对话控制连接不可用' && adapter.diagnostics().capabilities?.['thread.settings.fork']) {
+                    refusal.code = 'DESKTOP_SETTINGS_UNAVAILABLE';
+                  }
+                  throw refusal;
                 }
                 throw Object.assign(new Error(settingsUnknown), { uncertain: true });
               }
