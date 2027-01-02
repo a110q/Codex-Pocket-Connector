@@ -9,6 +9,7 @@ import { openBrowser } from './platform.mjs';
 import { lanAddresses, prepareLan } from './lan.mjs';
 import { secret, digest, equalHash } from './protocol.mjs';
 import { CodexInstallation } from './codex-installation.mjs';
+import { RemotePreparation } from './remote-preparation.mjs';
 import { DesktopSharing } from './desktop-sharing.mjs';
 import { RelayProfiles } from './relay-profiles.mjs';
 import { ConnectorRuntime } from './connector-runtime.mjs';
@@ -17,7 +18,7 @@ import { collectConnectionDiagnostics, saveConnectionDiagnostics, safeDiagnostic
 
 const ROOT = resolve(import.meta.dirname, '..');
 const hashScript = html => createHash('sha256').update(html.match(/<script>([\s\S]*?)<\/script>/)[1]).digest('base64');
-export async function startConnector({ paths = connectorPaths(), defaults, port = 43786, managerPort = 43787, root = ROOT, request, status = companionStatus, runtime = new ConnectorRuntime(), installation = new CodexInstallation(paths.state), desktopSharing = new DesktopSharing(installation), updates = new UpdateManager({ config:loadUpdateConfig(root), directory:resolve(paths.state,'updates') }), revealDiagnostics = revealUpdate, onShutdown } = {}) {
+export async function startConnector({ paths = connectorPaths(), defaults, port = 43786, managerPort = 43787, root = ROOT, request, status = companionStatus, runtime = new ConnectorRuntime(), installation = new CodexInstallation(paths.state), desktopSharing = new DesktopSharing(installation), updates = new UpdateManager({ config:loadUpdateConfig(root), directory:resolve(paths.state,'updates') }), revealDiagnostics = revealUpdate, checkFolder, onShutdown } = {}) {
   const profiles = new RelayProfiles(paths, defaults);
   const enrollments=new Map(), accounts=new Map();
   const enrollment = () => { const key=profiles.paths().state; if(!enrollments.has(key))enrollments.set(key,new Enrollment({ paths:profiles.paths(), defaults:profiles.defaults(), pairingOnly:!profiles.info().builtin, ...(request ? { request } : {}) }));return enrollments.get(key); };
@@ -41,6 +42,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
   const currentStatus = config => status(config, currentPort(config));
   const platform = installation.platform ?? process.platform;
   const canCheckSharing = platform === 'darwin' && typeof desktopSharing.status === 'function';
+  const preparation = canCheckSharing ? new RemotePreparation(paths.state, checkFolder) : null;
   let sharingCheck;
   function sharingStatus(binary) {
     if (!canCheckSharing || !binary) return null;
@@ -89,7 +91,7 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         const missing = missingCapabilities(current);
         const detected = installation.state();
         const sharing = current?.desktopReady ? await sharingStatus(detected.binary) : null;
-        return res.end(JSON.stringify({ version: PRODUCT_VERSION, mode:mode(),relayService:profiles.info(),lanAddresses:lanAddresses(),platform, installation: detected, desktopSharing: sharing, registered: !!config, name: config?.name ?? hostname(),  connected: !!(current?.desktopReady && current?.relayOnline && !missing.length), serviceRunning: !!current,
+        return res.end(JSON.stringify({ version: PRODUCT_VERSION, mode:mode(),relayService:profiles.info(),lanAddresses:lanAddresses(),platform, installation: detected, desktopSharing: sharing, preparation:preparation?.summary(detected.binary,active), registered: !!config, name: config?.name ?? hostname(),  connected: !!(current?.desktopReady && current?.relayOnline && !missing.length), serviceRunning: !!current,
           connecting: runtime.busy || !!(current && !current.desktopReady && (current.desktopConnecting || !current.error)), lanPairingChanged: mode()==='lan'&&lanPairingChanged, rebindRequired: !!config && config.hostId===rebindHostId, mobileOnline: !!current?.mobileOnline, pairRequest: current?.pairRequest ?? null, fileRequest: current?.fileRequest ?? null, error: current?.desktopReady && missing.length ? `当前 Codex 版本缺少所需接口：${missing.join('、')}，请更新连接器。` : current?.error || runtime.error || '',  pending: existsSync(active.enrollment) && !readJson(active.enrollment).completed && !readJson(active.enrollment).rejected }));
       }
       if (req.method === 'GET' && url.pathname === '/api/pairing') {
@@ -138,11 +140,34 @@ export async function startConnector({ paths = connectorPaths(), defaults, port 
         writePrivate(paths.setup,{...(existsSync(paths.setup)?readJson(paths.setup):{}),mode:body.mode});
         return res.end(JSON.stringify({mode:body.mode}));
       }
+      if (preparation && url.pathname === '/api/preparation/folders') {
+        if (Object.keys(body).length) throw new Error('只能检查 Mac 常用文件夹。');
+        return res.end(JSON.stringify(await preparation.check()));
+      }
+      if (preparation && url.pathname === '/api/preparation/sharing') {
+        if (Object.keys(body).length !== 2 || typeof body.enabled !== 'boolean' ||
+            installation.busy || !body.expectedBinary || body.expectedBinary !== installation.binary()) {
+          throw new Error('请核对当前 Codex 安装位置。');
+        }
+        preparation.setAutoOpen(body.enabled,body.expectedBinary,activePaths());
+        return res.end(JSON.stringify({autoOpen:body.enabled}));
+      }
       if (url.pathname === '/api/connect') {
         if (mode() === 'cloud') await prepareCloud();
         else { const prepared=prepareLan(paths.state); if(prepared.pairingChanged){lanPairingChanged=true;await runtime.stop();} }
         const options = installation.launchOptions?.() ?? { binary: installation.binary() };
         if (canCheckSharing) {
+          const binary = installation.state().binary, profile = activePaths();
+          const permitted = () => !!binary && !installation.busy && activePaths().state === profile.state &&
+            binary === installation.state().binary && preparation.allowed(binary,profile);
+          options.openSharedIfAllowed = async () => {
+            if (!permitted()) return null;
+            const state = await desktopSharing.status();
+            if (state !== 'closed') return state;
+            if (!permitted()) return null;
+            try { return (await desktopSharing.open()).status; }
+            finally { sharingCheck = null; }
+          };
           options.desktopControlState = () => desktopSharing.status();
           options.verifyDesktopSocket = async socket => (await desktopSharing.status(socket)) === 'connected';
           options.privateDesktopRunning = async ({ confirmedWriter = false } = {}) => {

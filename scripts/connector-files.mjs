@@ -35,6 +35,7 @@ export const connectorFiles = [
   'src/relay-connection.mjs',
   'src/relay-profiles.mjs',
   'src/relay.mjs',
+  'src/remote-preparation.mjs',
   'src/rollout-runtime.mjs',
   'src/standalone-adapter.mjs',
   'src/updates.mjs',

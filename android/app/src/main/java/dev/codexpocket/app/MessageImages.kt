@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -30,6 +33,64 @@ import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+// Only complete originals for the current live conversation stay in memory.
+// A cached file is never evidence of a current grant.
+internal class ImageOriginals(private val verify: suspend (String, String, Long) -> Unit) {
+    private val budget = minOf(12L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 16).toInt()
+    private val cache = object : LruCache<String, ByteArray>(budget) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
+    private val locks = Array(16) { Mutex() }
+
+    suspend fun write(threadId: String, image: JSONObject, target: File, resolved: Boolean, download: suspend () -> Unit) {
+        val id = image.getString("id")
+        val size = image.getLong("size")
+        if (size !in 1L..budget.toLong()) return download()
+        val key = "$threadId:$id:$size"
+        locks[key.hashCode() and (locks.size - 1)].withLock {
+            val bytes = cache.get(key)
+            if (bytes != null) {
+                // A fresh file.resolve already checked the version and grant.
+                if (!resolved) verify(threadId, id, size)
+                coroutineContext.ensureActive()
+                target.writeBytes(bytes)
+            } else {
+                download()
+                coroutineContext.ensureActive()
+                if (target.length() == size) cache.put(key, target.readBytes())
+            }
+        }
+    }
+}
+
+// Apply the same checks to thumbnails, full previews and exported files.
+internal suspend fun readFileParts(total: Long, output: java.io.OutputStream,
+    progress: suspend (Long) -> Unit = {}, chunk: suspend (Long) -> JSONObject) {
+    var offset = 0L
+    do {
+        val part = chunk(offset)
+        val data = Base64.decode(part.getString("data"), Base64.DEFAULT)
+        val next = offset + data.size
+        require(part.getLong("total") == total && part.getLong("nextOffset") == next &&
+            (data.isNotEmpty() || total == 0L) && next <= total && part.getBoolean("done") == (next == total)) {
+            "文件传输不完整，请刷新后再试"
+        }
+        output.write(data)
+        offset = next
+        progress(offset)
+    } while (offset < total)
+}
+
+internal suspend fun writeImageFile(threadId: String, image: JSONObject, target: File, originals: ImageOriginals?,
+    resolved: Boolean, chunk: suspend (String, String, Long) -> JSONObject) {
+    suspend fun download() {
+        target.outputStream().use { output ->
+            readFileParts(image.getLong("size"), output) { chunk(threadId, image.getString("id"), it) }
+        }
+    }
+    if (originals == null) download() else originals.write(threadId, image, target, resolved, ::download)
+}
 
 // Share the existing encrypted, per-thread file reader. No arbitrary URL or path
 // is fetched by the phone. Decode sampled bitmaps and bound the disk cache.
@@ -60,27 +121,19 @@ class MessageImageLoader(context: Context,computer:String="") {
             trim(target);bitmap
         }finally{temp.delete()}
     }}
-    suspend fun load(threadId: String, image: JSONObject, chunk: suspend (String, String, Long) -> JSONObject): Bitmap = slots.withPermit {
+    internal suspend fun load(threadId: String, image: JSONObject, originals: ImageOriginals? = null,
+        chunk: suspend (String, String, Long) -> JSONObject): Bitmap = slots.withPermit {
         withContext(Dispatchers.IO) {
             val id = image.optString("id")
             require(id.matches(Regex("[a-f0-9]{32}"))) { "图片不可用，电脑上的原文件可能已被清理" }
             require(image.optLong("size") in 1..50L * 1024 * 1024) { "图片超过 50 MB，请保存后查看" }
             cache.mkdirs()
-            val target = File(cache, "$id.jpg")
+            val scope = MessageDigest.getInstance("SHA-256").digest(threadId.toByteArray()).joinToString("") { "%02x".format(it) }
+            val target = File(cache, "$scope-$id-${image.getLong("size")}.jpg")
             if (!target.exists()) {
                 val temp = File.createTempFile("loading-", ".part", cache)
                 try {
-                    temp.outputStream().use { output ->
-                        var offset = 0L
-                        while (true) {
-                            val part = chunk(threadId, id, offset)
-                            val bytes = Base64.decode(part.getString("data"), Base64.DEFAULT)
-                            val next = offset + bytes.size
-                            require(part.getLong("total") == image.getLong("size") && part.getLong("nextOffset") == next && next <= image.getLong("size") && bytes.isNotEmpty()) { "图片传输不完整，请重试" }
-                            output.write(bytes); offset = next
-                            if (part.getBoolean("done")) { require(offset == image.getLong("size")); break }
-                        }
-                    }
+                    writeImageFile(threadId, image, temp, originals, false, chunk)
                     val bitmap = decode(temp)
                     val saved = File.createTempFile("thumbnail-", ".part", cache)
                     try {
@@ -132,8 +185,8 @@ internal fun JSONObject.displayImages(artifacts:List<JSONObject>):List<JSONObjec
     Column(Modifier.widthIn(max=330.dp).fillMaxWidth().padding(bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         images.chunked(2).forEach { row ->
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                row.forEach { image ->
-                    key(image.optString("path")) {
+                row.forEachIndexed { index, image ->
+                    key(image.optString("id").ifBlank { image.optString("path") }, index) {
                         var bitmap by remember(image.optString("id")) { mutableStateOf<Bitmap?>(null) }
                         var failure by remember(image.optString("id")) { mutableStateOf<String?>(null) }
                         var retry by remember { mutableIntStateOf(0) }
@@ -143,7 +196,7 @@ internal fun JSONObject.displayImages(artifacts:List<JSONObject>):List<JSONObjec
                             catch(e: CancellationException) { throw e }
                             catch(e: Exception) { failure=if(!image.optBoolean("available",true)) "原图片已失效" else if(!connected) "连接电脑后加载" else e.message ?: "图片加载失败" }
                         }
-                        Surface(onClick={if(image.optString("id").isNotBlank()) { if(bitmap!=null)preview(image) else retry++ }},modifier=Modifier.weight(1f).height(168.dp),shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceVariant,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+                        Surface(onClick={if(image.optString("id").isNotBlank()) { if(bitmap!=null)preview(image) else if(failure!=null)retry++ }},modifier=Modifier.weight(1f).height(168.dp),shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceVariant,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
                             Box(contentAlignment=Alignment.Center) {
                                 val ready=bitmap
                                 if(ready!=null)Image(ready.asImageBitmap(),"图片附件：${image.optString("name")}，点击预览",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)

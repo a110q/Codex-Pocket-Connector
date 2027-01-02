@@ -45,10 +45,11 @@ async function connectPhone(f, config, mobileToken) {
     }
   });
   const { capabilities } = await waitFor(() => replies.get('hello'));
-  const rpc = async (action, args) => {
-    const id = randomUUID();
+  const rpc = async (action, args, id = randomUUID(), raw = false) => {
+    replies.delete(id);
     send({ type:'request', id, action, args, sentAt:Date.now() });
     const result = await waitFor(() => replies.get(id));
+    if (raw) return result;
     if (result.error) throw new Error(result.error);
     return result.result;
   };
@@ -284,4 +285,48 @@ test('the shared review card isolates stale controls, preserves the scroll posit
   assert.equal(byId('request').hidden, true);
   assert.equal(byId('path').textContent, '');
   assert.equal(decisions.length, 1);
+});
+
+test('encrypted image reads reuse a current project link, bound chunks and recheck file identity',async t=>{
+  const {f,config,companion}=await desktop(t);
+  const {cwd}=sampleDocument(t), threadId='photo';
+  const data=Buffer.alloc(640*1024,5), path=resolve(cwd,'图片.png');
+  writeFileSync(path,data);
+  let calls=0;
+  companion.adapter.call=async()=>{calls++;return {thread:{id:threadId,cwd},messages:[{id:'a',role:'assistant',text:'[图片](图片.png)'}]};};
+  const {rpc,capabilities}=await phone(f,config);
+  assert.equal(capabilities['file.largeChunks'],true);
+  assert.equal(capabilities['file.revalidate'],true);
+  const photo=(await rpc('thread.read',{threadId})).artifacts[0];
+  const args={threadId,artifactId:photo.id};
+  const open={threadId,link:'图片.png',access:'open'};
+  assert.deepEqual((await rpc('file.resolve',open)).artifact,photo);
+  assert.equal(calls,1);
+  assert.equal((await rpc('file.read',args)).nextOffset,192*1024);
+  const first=await rpc('file.read',{...args,maxBytes:512*1024});
+  assert.equal(first.nextOffset,512*1024);
+  assert.equal(first.done,false);
+  const end=await rpc('file.read',{...args,maxBytes:512*1024,offset:first.nextOffset});
+  assert.deepEqual(Buffer.concat([first,end].map(part=>Buffer.from(part.data,'base64'))),data);
+  assert.deepEqual(await rpc('file.read',{...args,verifyOnly:true}),{verified:true,total:data.length});
+  await assert.rejects(rpc('file.read',{...args,verifyOnly:true,threadId:'other'}),/授权/);
+  await assert.rejects(rpc('file.read',{...args,maxBytes:9999999}),/分块/);
+  writeFileSync(path,'new data');
+  await assert.rejects(rpc('file.read',{...args,verifyOnly:true}),/变化/);
+  assert.notEqual((await rpc('file.resolve',open)).artifact.id,photo.id);
+  assert.equal(calls,2);
+});
+
+test('desktop control refusal survives encrypted response and status lookup without exposing private details',async t=>{
+  const {f,config,companion}=await desktop(t);
+  const {rpc}=await phone(f,config);
+  let count=0;
+  companion.adapter.call=async()=>{count++;throw Object.assign(new Error('对话控制连接不可用'),{notSubmitted:true,controlState:'running',desktopPlatform:'darwin',detail:'private'});};
+  const id=randomUUID();
+  const response=await rpc('thread.settings.update',{threadId:'photo',model:'gpt-5'},id,true);
+  const info={errorCode:'ORIGINAL_THREAD_UNAVAILABLE',controlState:'running',desktopPlatform:'darwin'};
+  assert.deepEqual(response.result,info);
+  assert.deepEqual(await rpc('command.status',{id,action:'thread.settings.update',args:{threadId:'photo',model:'gpt-5'}}),{...info,error:response.error,state:'rejected'});
+  assert.deepEqual((await rpc('thread.settings.update',{threadId:'photo',model:'gpt-5'},id,true)).result,info);
+  assert.equal(count,1);
 });

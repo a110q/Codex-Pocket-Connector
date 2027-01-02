@@ -148,6 +148,25 @@ class ThreadSettingsRecoveryTest {
         compose.onNodeWithText("带上下文继续").assertDoesNotExist()
     }
 
+    @Test fun macPrivateWriterShowsTheLastVerifiedSettingsAndWhereToEnableSharing(){
+        peer.responseOverride={action,_->if(action==update)
+            JSONObject().put("error","对话控制连接不可用").put("result",JSONObject()
+                .put("errorCode","ORIGINAL_THREAD_UNAVAILABLE").put("desktopPlatform","darwin").put("controlState","running"))
+            else null
+        }
+        start()
+        openPanel()
+        choose("gpt-6-luna")
+        choose("低")
+        save()
+        compose.waitUntil(6000){compose.onAllNodesWithText("重试原对话").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("上次同步 · gpt-6.1-sol · 高 · 工作区权限").assertIsDisplayed()
+        compose.onNodeWithText("Mac 上的应用已打开",substring=true).assertIsDisplayed()
+        option("gpt-6-luna").assertIsSelected()
+        assertEquals(1,peer.callsFor(update).size)
+        assertEquals(0,peer.callsFor("thread.create").size)
+    }
+
     @Test fun privateWriterKeepsOriginalSelectionAndDraftAcrossRetryWithoutCreatingAChat(){
         peer.responseOverride={action,_->if(action==update)
             JSONObject().put("error","电脑正在使用这条对话，暂时无法同步设置。请等对话恢复后再保存。")

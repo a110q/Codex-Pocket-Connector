@@ -5,6 +5,13 @@ import { filePathKey, linkedDocumentPaths } from './file-links.mjs';
 
 export const MAX_DELIVERY_BYTES = 100 * 1024 * 1024;
 const formats = new Set('pdf doc docx xls xlsx ppt pptx wps et dps odt ods odp rtf epub csv tsv'.split(' '));
+const imageFormats = new Map([['.png','image/png'],['.jpg','image/jpeg'],['.jpeg','image/jpeg'],['.gif','image/gif'],['.webp','image/webp']]);
+export function matchesImage(data, mime) {
+  return mime === 'image/png' ? data.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')) :
+    mime === 'image/jpeg' ? data[0] === 255 && data[1] === 216 && data[2] === 255 :
+    mime === 'image/webp' ? data.toString('latin1',0,4) === 'RIFF' && data.toString('latin1',8,12) === 'WEBP' :
+    mime === 'image/gif' && /^GIF8[79]a$/.test(data.toString('latin1',0,6));
+}
 const lifetime = 120_000;
 const explanations = {
   approval_required: '文件在当前对话目录之外。请在电脑连接器确认，只允许手机读取这份文件的当前版本。',
@@ -14,12 +21,13 @@ const explanations = {
   changed: '文件已变更，请重新打开并核对最新版本。',
   missing: '电脑在链接指定的位置找不到文件，请核对文件名或让 Codex 重新交付。',
   unavailable: '电脑无法读取这个文件，请检查文件权限和存储设备。',
+  permission: '电脑尚未允许读取此文件。请在 Mac 连接器中检查文件夹权限，或在系统设置的「隐私与安全性」中允许访问。',
   too_large: '文件超过 100 MB 的交付上限，请在电脑上打开或分成较小的文件。',
   unsupported: '无法识别这个本机文件链接，请让 Codex 提供直接指向原件的链接。',
   unsafe: '请选择本机的普通文档，无法通过快捷方式、符号链接或隐藏目录交付。',
   unlinked: '当前对话中找不到对应的交付链接，请刷新对话或让 Codex 重新交付。',
   busy: '电脑还在等待确认另一份文件，请稍后重试。',
-  outside: '这个文件在对话目录之外。跨目录打开仅支持 PDF 和常用办公文档。'
+  outside: '这个文件在对话目录之外。跨目录打开支持常用图片、PDF 和办公文档。'
 };
 
 export function fileIssue(code, path, requestId) {
@@ -27,6 +35,7 @@ export function fileIssue(code, path, requestId) {
 }
 
 export function fileErrorCode(error) {
+  if (process.platform === 'darwin' && ['EACCES','EPERM'].includes(error.code)) return 'permission';
   return ['ENOENT','ENOTDIR'].includes(error.code) ? 'missing' : 'unavailable';
 }
 
@@ -46,15 +55,16 @@ export function referencedDocument(snapshot, key) {
   }
 }
 
-function inspect(path) {
-  if (!formats.has(extname(path).slice(1).toLowerCase())) return fileIssue('outside');
+function inspect(path, open = false) {
+  const imageMime = open && imageFormats.get(extname(path).toLowerCase());
+  if (!imageMime && !formats.has(extname(path).slice(1).toLowerCase())) return fileIssue('outside');
   if (!filePathKey(path) || /[\u202a-\u202e\u2066-\u2069]/u.test(path) ||
       path.split(/[\\/]/).some(part => part.startsWith('.'))) return fileIssue('unsafe');
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink() || filePathKey(realpathSync.native(path)) !== filePathKey(path)) return fileIssue('unsafe');
     if (stat.size > MAX_DELIVERY_BYTES) return fileIssue('too_large', path);
-    return { path:normalize(path), size:stat.size, dev:stat.dev, ino:stat.ino, modified:stat.mtimeMs, changed:stat.ctimeMs };
+    return { path:normalize(path), ...(imageMime && {imageMime}), size:stat.size, dev:stat.dev, ino:stat.ino, modified:stat.mtimeMs, changed:stat.ctimeMs };
   } catch (error) { return fileIssue(fileErrorCode(error), path); }
 }
 
@@ -152,8 +162,11 @@ export class DocumentAccess {
     if (access === 'open') {
       if (this.denied.has(key)) return fileIssue('denied', path);
       if (this.request && filePathKey(this.pending.file.path) === key) return fileIssue('busy', path);
-      const file = inspect(path);
+      const file = inspect(path,true);
       if (file.issue) return file;
+      // Do not grant on extension alone. FileAccess checks the opened file
+      // and its signature before this candidate can become a readable handle.
+      if (file.imageMime) return { photoCandidate:file };
       return this.issueGrant({ id:randomUUID(), threadId, file });
     }
     if (access !== 'request') {

@@ -33,6 +33,7 @@ class SharedBackend extends EventEmitter {
     if (method === 'thread/turns/list') return { data: structuredClone(this.thread.turns), nextCursor: null };
     if (method === 'thread/settings/update') {
       Object.assign(this.settings, params, params.effort ? { reasoningEffort: params.effort } : {});
+      if (params.permissions) this.settings.activePermissionProfile = { id: params.permissions };
       if (this.settingsFile) writeFileSync(this.settingsFile, JSON.stringify(this.settings));
       return {};
     }
@@ -1041,6 +1042,138 @@ test('Mac settings rejoin a verified reopened desktop on the original chat witho
   assert(![...main.calls, ...backend.calls].some(c => c.method.startsWith('turn/') || c.method === 'thread/fork'));
 });
 
+function authorizedMac(t, { open = async () => 'connected' } = {}) {
+  const f = reopenedMac(t);
+  const { adapter, backend } = f;
+  let state = 'closed', launches = 0;
+  adapter.options.desktopControlState = async () => state;
+  adapter.options.openSharedIfAllowed = async () => {
+    launches++;
+    const result = await open();
+    if (result) state = result;
+    return result;
+  };
+  adapter.desktopManagementClient = () => state === 'connected' ? backend : null;
+  return { ...f, launches: () => launches, setStatus: value => { state = value; } };
+}
+
+test('authorized Mac opens sharing on an original settings change or send, never during history or receipt checks', async t => {
+  for (const action of ['settings', 'send']) {
+    const { adapter, backend, main, launches } = authorizedMac(t);
+    const threadId = backend.thread.id;
+    assert.equal((await adapter.readThread({ threadId, recoverLive:true })).live, false);
+    assert.equal(await adapter.confirmMessage({ threadId, clientUserMessageId:'phone' }), null);
+    assert.equal(launches(), 0);
+    if (action === 'settings') {
+      const result = await adapter.updateSettings({threadId, model:'next-model', reasoningEffort:'low', permissionMode:'read-only'});
+      assert.equal(result.verified, true);
+      assert.equal(result.settings.permissionMode, 'read-only');
+    } else {
+      const result = await adapter.sendMessage({ threadId, text:'在原对话发送', clientUserMessageId:'phone' });
+      assert.equal(result.turn.id, 'phone-follow-up');
+    }
+    assert.equal(launches(), 1);
+    assert.deepEqual(backend.loaded, [threadId]);
+    assert.deepEqual(backend.calls.filter(c => c.method === 'thread/settings/update' || c.method.startsWith('turn/'))
+      .map(c => [c.method,c.params.threadId]), [[action === 'settings' ? 'thread/settings/update' : 'turn/start', threadId]]);
+    assert(![...backend.calls,...main.calls].some(c => ['thread/fork', 'thread/start','thread/queue/add'].includes(c.method)));
+    assert(!main.calls.some(c => c.method === 'thread/resume' || c.method.startsWith('turn/')));
+    assert.equal(adapter.ownedThreads.size, 0);
+  }
+});
+
+test('Mac does not launch an application for an empty change or a known invalid setting', async t => {
+  for (const patch of [{}, {model:'unknown'}, {model:'next-model',reasoningEffort:'wrong'}, {reasoningEffort:'unknown'}, {permissionMode:'custom'}]) {
+    const { adapter, backend, main, launches } = authorizedMac(t);
+    await assert.rejects(adapter.updateSettings({threadId:backend.thread.id, ...patch}), {notSubmitted:true, uncertain:false});
+    assert.equal(launches(), 0);
+    assert(![...main.calls,...backend.calls].some(c => ['thread/resume','thread/settings/update'].includes(c.method)));
+  }
+});
+
+test('Mac retries discovery once when sharing becomes available between the initial probe and desktop confirmation', async t => {
+  for (const action of ['settings','send']) {
+    const { adapter, backend, main, launches, setStatus } = authorizedMac(t);
+    const threadId = backend.thread.id;
+    setStatus('connected');
+    let probes = 0;
+    adapter.desktopManagementClient = () => ++probes === 1 ? null : backend;
+    if (action === 'settings') {
+      assert.equal((await adapter.updateSettings({ threadId, model:'next-model' })).verified, true);
+    } else {
+      assert.equal((await adapter.sendMessage({ threadId, text:'继续', clientUserMessageId:'phone' })).turn.id, 'phone-follow-up');
+    }
+    assert.equal(probes, 2);
+    assert.equal(launches(), 0);
+    assert.deepEqual(backend.calls.filter(c => ['turn/start','thread/settings/update'].includes(c.method))
+      .map(c => [c.method,c.params.threadId]), [[action === 'settings' ? 'thread/settings/update' : 'turn/start', threadId]]);
+    assert(!main.calls.some(c => c.method === 'thread/resume' || c.method.startsWith('turn/')));
+  }
+});
+
+test('Mac checks the original project and pending approvals again when the desktop returns', async t => {
+  for (const scenario of ['project','approval']) {
+    const {adapter, backend, main, launches} = authorizedMac(t,{open:async () => {
+      backend.loaded = [threadId];
+      if (scenario === 'project') backend.thread.cwd = '/other';
+      else adapter.approvals.set(threadId + ':1', {id:1, method:'item/commandExecution/requestApproval',params:{threadId}});
+      return 'connected';
+    }});
+    const threadId = backend.thread.id;
+    await assert.rejects(adapter.updateSettings({threadId, model:'next-model'}), {notSubmitted:true, uncertain:false}, scenario);
+    assert.equal(launches(), 1);
+    assert(![...main.calls,...backend.calls].some(c => ['thread/resume','thread/settings/update','thread/queue/add'].includes(c.method) ||
+      c.method.startsWith('turn/')),scenario);
+  }
+});
+
+test('Mac reuses its connected service for another loaded original before asking legacy IPC, without routing new chats to it', async t => {
+  const {adapter, backend, ipcAttempts} = reopenedMac(t);
+  backend.loaded = [backend.thread.id];
+  assert(await adapter.connectSharedDesktop({ recover:true }));
+  const snapshot = await adapter.readThread({threadId:backend.thread.id});
+  assert.equal(snapshot.live,true);
+  assert.equal(ipcAttempts(),0);
+  assert.equal(await adapter.connectSharedDesktop(),null);
+});
+
+test('desktop settings distinguish an unshared application from an unreachable original without replay or taking a writer', async t => {
+  for (const [state, expected] of [['running','running'],['unconfirmed','unconfirmed'],['connected','unavailable']]) {
+    const {adapter, main, backend, args, writes} = privateMac(t, {desktopControlState:async()=>state});
+    for (const turnId of [undefined, 'visible']) {
+      const change = adapter.updateSettings({threadId:args.threadId, ...(turnId ? {turnId}:{}), model:'next-model'});
+      await assert.rejects(change, {notSubmitted:true, uncertain:false, controlState:expected, desktopPlatform:'darwin'});
+    }
+    assert(![...backend.calls,...main.calls].some(c => ['thread/fork','thread/start','thread/resume','thread/settings/update'].includes(c.method)));
+    assert.equal(writes(),0);
+  }
+});
+
+test('Mac launch failure, installation changes and invalid history cannot hand control to a private writer', async t => {
+  for (const scenario of ['closed','unconfirmed','exception','mismatch','archived','no-input','active','live-turn','approval','disconnected']) {
+    const {adapter, backend, main, launches} = authorizedMac(t,{open:async () => {
+      if (scenario === 'exception') throw Error('private details');
+      if (scenario === 'disconnected') adapter.ready = false;
+      return ['closed','unconfirmed'].includes(scenario) ? scenario : 'connected';
+    }});
+    const threadId = backend.thread.id;
+    if (scenario === 'archived') backend.thread.archived = true;
+    if (scenario === 'no-input') backend.thread.canAcceptDirectInput = false;
+    if (scenario === 'active') backend.thread.turns = [{ id:'active', status:'inProgress',items:[] }];
+    if (scenario === 'approval') adapter.approvals.set(threadId + ':1',{id:1, method:'item/commandExecution/requestApproval',params:{threadId}});
+    if (scenario === 'mismatch') {
+      backend.controlSocket = '/other/socket';
+      backend.loaded = [threadId];
+    }
+    const update = adapter.updateSettings({ threadId, model:'next-model', ...(scenario === 'live-turn' ? {turnId:'visible'} : {}) });
+    await assert.rejects(update, e => e.notSubmitted && !e.uncertain && !e.message.includes('private details') &&
+      (!['closed','unconfirmed','exception'].includes(scenario) || e.controlState === 'open-failed'), scenario);
+    assert.equal(launches(), ['archived','no-input','active','live-turn','approval'].includes(scenario) ? 0 : 1, scenario);
+    assert(![...main.calls,...backend.calls].some(c => ['thread/resume','thread/settings/update','thread/queue/add'].includes(c.method) ||
+      c.method.startsWith('turn/')),scenario);
+  }
+});
+
 test('Mac stop recovers an already loaded writer and never interrupts a replacement turn', async t => {
   for (const turnId of ['running', 'previous']) {
     const { adapter, backend } = reopenedMac(t);
@@ -1102,7 +1235,7 @@ test('a running desktop never loses its original writer to a private phone proce
 });
 
 test('changing a running model targets exactly the displayed turn and never forwards permissions to a running task', async t => {
-  for (const status of ['applied', 'targetUnavailable', 'unsupported', 'timeout', 'unexpected']) {
+  for (const status of ['applied', 'targetUnavailable', 'unsupported', 'reviewMismatch', 'unrelatedInvalidRequest', 'timeout', 'unexpected']) {
     const { adapter, backend } = fixture(t);
     backend.thread.status = { type: 'active' };
     backend.thread.turns = [{id:'visible', status:'inProgress', items:[]}];
@@ -1113,12 +1246,14 @@ test('changing a running model targets exactly the displayed turn and never forw
       live.push(params);
       if (status === 'timeout') throw Object.assign(Error('timeout'), { uncertain:true });
       if (status === 'unsupported') throw Object.assign(Error('unsupported'), { code:-32601 });
+      if (status === 'reviewMismatch') throw Object.assign(Error('the destination changes the admitted node REPL review requirement'), {code:-32600});
+      if (status === 'unrelatedInvalidRequest') throw Object.assign(Error('invalid request'), {code:-32600});
       return {status};
     };
     const call = changes => adapter.updateSettings({threadId:backend.thread.id, turnId:'visible', ...changes});
     const result = await call({model:'next-model',reasoningEffort:'low'});
     assert(result.verified);
-    assert.equal(result.activeTurn, {applied:'applied',targetUnavailable:'ended',unsupported:'unsupported',timeout:'unconfirmed',unexpected:'unconfirmed'}[status]);
+    assert.equal(result.activeTurn, {applied:'applied',targetUnavailable:'ended',unsupported:'unsupported',reviewMismatch:'unsupported',unrelatedInvalidRequest:'unconfirmed',timeout:'unconfirmed',unexpected:'unconfirmed'}[status]);
     assert.deepEqual(live, [{threadId:backend.thread.id, turnId:'visible', model:'next-model', effort:'low'}]);
     assert.equal(backend.calls.filter(c => c.method === 'thread/settings/update').length,1);
     await call({permissionMode:'read-only'});

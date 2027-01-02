@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
+import {EventEmitter,once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import WebSocket from 'ws';
 import {fixture} from './support/connector-fixture.mjs';
 import {CipherChannel,secret,digest} from '../src/protocol.mjs';
+import {StandaloneAdapter} from '../src/standalone-adapter.mjs';
 
 test('actual encrypted companion routes multi-chunk images and text into one adapter call, with replay protection',async t=>{
   const f=await fixture();t.after(()=>f.close());const {paths,config}=await f.enroll('encrypted-images');const mobileToken=secret();
@@ -38,4 +39,49 @@ test('actual encrypted companion routes multi-chunk images and text into one ada
   const fileMessages=calls.filter(c=>c.action==='message.send'&&c.args.clientUserMessageId===fileCommand);assert.equal(fileMessages.length,1);assert.equal(fileMessages[0].args.files[0].name,'report.txt');assert(readFileSync(fileMessages[0].args.files[0].path).equals(content));
   await assert.rejects(request('message.send',{threadId:'other',text:'',fileUploadIds:[fileId]}),/不属于/);
 
+  // Keep the actual companion, encrypted relay, upload store and queue adapter.
+  // Simulate only the local Codex server that receives the queued submission.
+  const server=new EventEmitter(),queue=[],items=[];
+  server.close=()=>{};
+  server.request=async(method,params)=>{
+    if(method==='thread/read')return {thread:{id:'qa',status:{type:'active'},turns:[{id:'running',status:'inProgress',items}]}};
+    if(method==='thread/queue/list')return {data:structuredClone(queue)};
+    if(method==='thread/queue/add') {
+      const queuedSubmission={...params,id:randomUUID()};
+      queue.push(queuedSubmission);
+      return {queuedSubmission};
+    }
+    assert.fail(method);
+  };
+  const standalone=new StandaloneAdapter({server,sharedDesktop:false,catalog:false});
+  standalone.ready=true;standalone.ownedThreads.add('qa');t.after(()=>standalone.close());
+  adapter.call=(action,params)=>standalone.call(action,params);
+  const receipt=await request('message.submit',{threadId:'qa',mode:'queue',expectedTurnId:'running',text:'',imageUploadIds:[uploadId]});
+  assert.equal(receipt.queued,true);
+  const page=await request('thread.read',{threadId:'qa'});
+  const image=page.messages.at(-1).attachments[0];
+  assert.equal(image.available,true);
+  assert.equal(image.path,'pocket-image:'+image.id);
+  assert.ok(!JSON.stringify(page).includes(uploadId));
+  const file={threadId:'qa',artifactId:image.id}, chunks=[];
+  for(let offset=0;offset<bytes.length;) {
+    const part=await request('file.read',{...file,offset});
+    assert.ok(part.nextOffset>offset);offset=part.nextOffset;
+    chunks.push(Buffer.from(part.data,'base64'));
+  }
+  assert.deepEqual(Buffer.concat(chunks),bytes);
+  queue[0].input=[{type:'image',url:'data:image/png;base64,'+bytes.toString('base64')}];
+  const converted=await request('thread.read',{threadId:'qa'});
+  assert.equal(converted.messages.at(-1).attachments?.[0]?.id,image.id);
+  assert.equal(JSON.stringify(converted).includes('base64,'),false);
+  assert.deepEqual(await request('file.read',{...file,verifyOnly:true}),{verified:true,total:bytes.length});
+  items.push({id:'accepted',type:'userMessage',clientId:queue[0].clientUserMessageId,content:queue[0].input});
+  queue.length=0;
+  const accepted=await request('thread.read',{threadId:'qa'});
+  assert.equal(accepted.messages.length,1);
+  assert.equal(accepted.messages[0].type,'userMessage');
+  assert.equal(JSON.stringify(accepted).includes('base64,'),false);
+  const saved=accepted.messages[0].attachments[0];
+  assert.deepEqual(await request('file.read',{threadId:'qa',artifactId:saved.id,verifyOnly:true}),{verified:true,total:bytes.length});
+  await assert.rejects(request('file.read',file),/当前会话/);
 });

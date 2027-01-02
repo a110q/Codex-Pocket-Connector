@@ -97,6 +97,31 @@ final class ConnectorApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKN
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.body as? String == "retry" { startBackend() }
+        if message.body as? String == "checkFolder", message.frameInfo.isMainFrame,
+           let origin, message.frameInfo.securityOrigin.host == "127.0.0.1",
+           message.frameInfo.securityOrigin.port == origin.port, window.attachedSheet == nil {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = true
+            panel.prompt = "检查访问"
+            panel.message = "请选择交付文件所在的文件夹。只检查本次访问，手机不会获得浏览整个文件夹的权限。"
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard response == .OK else { return }
+                let urls = panel.urls
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let count = urls.filter { url in
+                        guard url.isFileURL, let directory = opendir(url.path) else { return false }
+                        closedir(directory)
+                        return true
+                    }.count
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.origin == origin else { return }
+                        self.web.evaluateJavaScript("document.getElementById('other-result').textContent='本次可访问 \(count) / \(urls.count) 个文件夹'")
+                    }
+                }
+            }
+        }
         if let data = message.body as? [String: String], data["action"] == "saveDiagnostics", let text = data["text"] {
             let panel = NSSavePanel(); panel.nameFieldStringValue = "Codex-Pocket-诊断报告.json"
             panel.beginSheetModal(for: window) { response in if response == .OK, let url = panel.url { try? text.write(to: url, atomically: true, encoding: .utf8) } }

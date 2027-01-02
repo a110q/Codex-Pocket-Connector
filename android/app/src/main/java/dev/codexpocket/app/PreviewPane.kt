@@ -85,7 +85,7 @@ import org.json.JSONObject
                     Row(Modifier.fillMaxWidth().padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){
                         PocketAction("返回","返回文件列表"){model.showArtifactList(kind)}
                         Text(artifact.optString("name"),Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
-                        if(kind=="image")TextButton(onClick={model.download(artifact)},enabled=model.connected&&model.downloadStatus==null){Text("保存",fontSize=12.sp)}
+                        if(kind=="image")TextButton(onClick={model.download(artifact)},enabled=model.connected&&!model.previewLoading&&model.downloadStatus==null){Text("保存",fontSize=12.sp)}
                     }
                     if(model.previewLoading)Column(Modifier.fillMaxWidth().weight(1f)){
                         LinearProgressIndicator(Modifier.fillMaxWidth())

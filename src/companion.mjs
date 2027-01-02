@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { open } from 'node:fs/promises';
 import https from 'node:https';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync, statSync, lstatSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { dirname, resolve, basename, relative, extname, isAbsolute } from 'node:path';
@@ -10,12 +11,12 @@ import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
 import { DesktopAdapter, settingsRejection } from './desktop-adapter.mjs';
 import { PreviewTunnel } from './preview-tunnel.mjs';
-import { ImageUploads } from './image-uploads.mjs';
+import { ImageUploads, uploadCandidates } from './image-uploads.mjs';
 import { FileUploads } from './file-uploads.mjs';
 import { PocketScheduler } from './pocket-scheduler.mjs';
 import { HistoryStore } from './history.mjs';
 import { linkedFilePaths, localFilePath, nativeFilePath, filePathKey } from './file-links.mjs';
-import { DocumentAccess, MAX_DELIVERY_BYTES, fileIssue, fileErrorCode, referencedDocument, sameDocument } from './document-access.mjs';
+import { DocumentAccess, MAX_DELIVERY_BYTES, fileIssue, fileErrorCode, referencedDocument, sameDocument, matchesImage } from './document-access.mjs';
 import { RelayConnection } from './relay-connection.mjs';
 import { PRODUCT_VERSION, BUILD_NUMBER } from './version.mjs';
 import { CLIENT_DIAGNOSTIC_EVENTS, createDiagnosticLogger, clientDiagnosticInfo, diagnosticError, safeDiagnosticDetails } from './connection-diagnostics.mjs';
@@ -45,7 +46,12 @@ export function relayRequest(config, path, body, token = config.desktopToken) {
 // Only this confirmed pre-submit refusal needs a dedicated recovery cue on the phone.
 const refusalReasons = new Set(['owner-unavailable', 'desktop-not-verified', 'thread-changed', 'queue-unsupported', 'queue-unavailable']);
 function ownerRefusal(error) {
-  if (error.notSubmitted && !error.uncertain && error.code === 'ORIGINAL_THREAD_UNAVAILABLE') return { errorCode: error.code };
+  if (error.notSubmitted && !error.uncertain && error.code === 'ORIGINAL_THREAD_UNAVAILABLE') {
+    const result = { errorCode:error.code };
+    if (['darwin','win32'].includes(error.desktopPlatform)) result.desktopPlatform = error.desktopPlatform;
+    if (['running','unconfirmed','unavailable','open-failed','unsupported'].includes(error.controlState)) result.controlState = error.controlState;
+    return result;
+  }
   if (!error.notSubmitted || error.uncertain || error.code !== 'DESKTOP_OWNER_UNAVAILABLE') return {};
   const result = { errorCode: error.code };
   if (refusalReasons.has(error.sendReason)) result.sendReason = error.sendReason;
@@ -97,8 +103,8 @@ export class CommandLedger {
       if (previous.state === 'done') return JSON.parse(previous.response);
       this.resolveLegacyRefusal(previous);
       if (previous.state === 'rejected') {
-        const { error, errorCode, sendReason, desktopPlatform } = JSON.parse(previous.response);
-        throw Object.assign(new Error(error), { code: errorCode, sendReason, desktopPlatform, notSubmitted: true, uncertain: false });
+        const { error, errorCode, sendReason, desktopPlatform, controlState } = JSON.parse(previous.response);
+        throw Object.assign(new Error(error), { code: errorCode, sendReason, desktopPlatform, controlState, notSubmitted: true, uncertain: false });
       }
       if (reconcile && command.action !== settingsAction) {
         const receipt = await reconcile();
@@ -176,20 +182,26 @@ function projectRoot(cwd) {
 
 export class FileAccess {
   documents = new DocumentAccess();
+  boundFiles = new Map();
   resetDocuments() {
     this.documents.reset();
-    for (const [key, file] of this.files) if (file.grantId) this.files.delete(key);
+    this.boundFiles.clear();
+    this.files.clear();
   }
   approvedArtifact({ file, threadId, id:grantId }) {
     const id = digest(grantId).slice(0,32);
     this.files.set(threadId + ':' + id, { ...file, sourcePath:file.path, root:dirname(file.path), grantId });
-    const mime = ({'.pdf':'application/pdf','.csv':'text/csv','.tsv':'text/tab-separated-values'})[extname(file.path).toLowerCase()] ?? 'application/octet-stream';
+    const mime = file.imageMime ?? ({'.pdf':'application/pdf','.csv':'text/csv','.tsv':'text/tab-separated-values'})[extname(file.path).toLowerCase()] ?? 'application/octet-stream';
     return { id, name:basename(file.path), size:file.size, mime, path:file.path };
   }
-  constructor(uploadDirectory) { this.files = new Map(); this.uploadDirectory = uploadDirectory && realpathSync(uploadDirectory); }
-  decorate(snapshot) {
+  constructor(uploadDirectory, imageUploads) {
+    this.files = new Map();
+    this.uploadDirectory = uploadDirectory && realpathSync(uploadDirectory);
+    this.imageUploads = imageUploads;
+  }
+  decorate(snapshot, onlyKey) {
     // Explicit single-file lookups must finish their checks in one turn.
-    const steps = this.#decorateSteps(snapshot);
+    const steps = this.#decorateSteps(snapshot, onlyKey);
     let step;
     do { step = steps.next(); } while (!step.done);
     return step.value;
@@ -203,7 +215,7 @@ export class FileAccess {
     }
     throw new Error('电脑连接已变化，请重新打开对话');
   }
-  *#decorateSteps(snapshot) {
+  *#decorateSteps(snapshot, onlyKey) {
     const thread = snapshot.thread;
     if (!thread?.id) return snapshot;
     let count = 0, slice = performance.now();
@@ -220,10 +232,11 @@ export class FileAccess {
       // A queued draft is not a submitted upload. Never grant the image or
       // file exceptions from its typed inputs or from a wrapper in its text.
       if (message.type === 'queuedUserMessage') {
-        for (const image of message.attachments ?? []) if (image.type === 'image' && typeof image.path === 'string') paths.add(image.path);
+        for (const image of message.attachments ?? []) if (image.type === 'image' && typeof image.path === 'string' && !image.path.startsWith('pocket-image:')) paths.add(image.path);
         continue;
       }
       for (const ref of uploadedReferences(message).files) {
+        if (onlyKey && filePathKey(ref.path) !== onlyKey) continue;
         try { const file=realpathSync(ref.path);const inside=this.uploadDirectory && relative(this.uploadDirectory,file);if(inside&&!inside.startsWith('..')&&!isAbsolute(inside)&&!lstatSync(ref.path).isSymbolicLink()){uploaded.add(file);paths.add(file);} } catch {}
       }
       for (const attachment of message.attachments ?? []) if (attachment.type === 'image' && typeof attachment.path === 'string') { attached.add(attachment.path); paths.add(attachment.path); }
@@ -237,19 +250,26 @@ export class FileAccess {
     }
     const artifacts = [], byPath = new Map();
     for (let path of paths) {
+      if (onlyKey && filePathKey(path) !== onlyKey) continue;
       if (pause()) yield;
       try {
         const sourcePath = path;
         const explicitFile = uploaded.has(path) && !lstatSync(path).isSymbolicLink();
         const explicitImage = attached.has(path) && ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.heic', '.heif'].includes(extname(path).toLowerCase()) && !lstatSync(path).isSymbolicLink();
+        if (!explicitImage && !explicitFile) {
+          // Skip unrelated cross-directory references before any disk access.
+          const candidate = projectAllowed && relative(root,path);
+          if (!candidate || candidate.startsWith('..') || isAbsolute(candidate)) continue;
+        }
         path = realpathSync(path);
         const inside = projectAllowed ? relative(root, path) : null;
         if (!explicitImage && !explicitFile && (!inside || inside.startsWith('..') || isAbsolute(inside))) continue;
         const stat = statSync(path); if (!stat.isFile() || stat.size > MAX_DELIVERY_BYTES) continue;
-        const id = digest(`${thread.id}|${path}|${stat.size}|${stat.mtimeMs}`).slice(0, 32);
+        const id = digest(JSON.stringify([thread.id,thread.hostId ?? 'local',path,stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs])).slice(0, 32);
         const extension = extname(path).toLowerCase();
         const mime = ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp':'image/webp', '.gif':'image/gif', '.bmp':'image/bmp', '.heic':'image/heic', '.heif':'image/heif', '.pdf':'application/pdf', '.md':'text/markdown', '.txt':'text/plain', '.json':'application/json', '.html':'text/html', '.htm':'text/html', '.css':'text/css', '.js':'text/javascript', '.ts':'text/plain', '.kt':'text/plain', '.py':'text/plain', '.yaml':'text/plain', '.yml':'text/plain', '.xml':'text/plain', '.csv':'text/plain', '.svg':'image/svg+xml' })[extension] ?? 'application/octet-stream';
-        this.files.set(`${thread.id}:${id}`, { path, sourcePath, root: explicitImage || explicitFile ? dirname(path) : root, size: stat.size, modified: stat.mtimeMs });
+        this.files.set(`${thread.id}:${id}`, { path, sourcePath, root: explicitImage || explicitFile ? dirname(path) : root, size: stat.size, modified: stat.mtimeMs,
+          hostId:thread.hostId ?? 'local', dev:stat.dev, ino:stat.ino, changed:stat.ctimeMs });
         const artifact = { id, name: basename(path), size: stat.size, mime, path };
         artifacts.push(artifact); byPath.set(sourcePath, artifact);
       } catch { /* A linked file may no longer exist. */ }
@@ -258,23 +278,83 @@ export class FileAccess {
     if ((thread.hostId ?? 'local') === 'local') for (const grant of this.documents.grants.values()) {
       if (grant.threadId !== thread.id || byPath.has(grant.file.path)) continue;
       const key = filePathKey(grant.file.path);
+      if (onlyKey && key !== onlyKey) continue;
       if (this.documents.find(thread.id, key) && referencedDocument(snapshot, key) === grant.file.path) {
         artifacts.push(this.approvedArtifact(grant));
       }
     }
+    // A single-file lookup must not replace the live queue or probe other attachments.
+    if (onlyKey) return {artifacts};
+    // Message previews never become permanent project artifacts or file grants.
+    const local = (thread.hostId ?? 'local') === 'local';
+    const bound = new Map();
     const messages = (snapshot.messages ?? []).map(message => {
-      const attachments=(message.attachments ?? []).map(attachment => byPath.has(attachment.path) ? { ...attachment, ...byPath.get(attachment.path), available:true } : { ...attachment,name:basename(attachment.path),available:false });
+      const attachments=(message.attachments ?? []).filter(attachment=>!attachment.path?.startsWith('pocket-image:')).map(attachment => byPath.has(attachment.path) ? { ...attachment, ...byPath.get(attachment.path), available:true } : { ...attachment,name:basename(attachment.path),available:false });
+      const queued = message.type === 'queuedUserMessage';
+      if (local && message.role === 'user' && (!queued || message.status === 'queued')) {
+        for (const candidate of message[uploadCandidates] ?? []) {
+          const image = this.imageUploads?.boundImage(candidate,thread.id,message.clientUserMessageId,queued?'queued':'sent');
+          if (!image || bound.has(image.artifact.id)) continue;
+          bound.set(image.artifact.id,image.file);
+          attachments.push(image.artifact);
+        }
+      }
+      if (!message.text && !attachments.length && message[uploadCandidates]?.length) return {...message,text:'图片仅可在电脑查看'};
       const references=message.role!=='user'||message.type==='queuedUserMessage'?{files:[]}:uploadedReferences(message);
       if(message.role==='user')for(const ref of references.files)if(uploaded.has(ref.path)&&byPath.has(ref.path)&&!attachments.some(a=>a.path===ref.path))attachments.push({...byPath.get(ref.path),type:'file',available:true});
       const clean=references.wrapper&&references.files.length&&references.files.every(ref=>attachments.some(a=>a.path===ref.path&&a.available));
-      return {...message,...(clean?{text:references.wrapper[2].trim(),detail:message.detail??message.text}:{}),...(attachments.length?{attachments}:{})};
+      return {...message,...(clean?{text:references.wrapper[2].trim(),detail:message.detail??message.text}:{}),...(attachments.length||message.attachments?{attachments:attachments.length?attachments:undefined}:{})};
     });
+    if (local) {
+      if (bound.size) this.boundFiles.set(thread.id,bound);
+      else this.boundFiles.delete(thread.id);
+    }
     return { ...snapshot, messages, artifacts };
+  }
+  finishPhoto(file, threadId, stat, header) {
+    if (!sameDocument(file,stat) || !this.documents.matches(file)) return fileIssue('changed',file.path);
+    if (!matchesImage(header,file.imageMime)) return fileIssue('outside');
+    const grant = this.documents.find(threadId,filePathKey(file.path)) ??
+      this.documents.issueGrant({id:randomUUID(),threadId,file}).grant;
+    return {artifact:this.approvedArtifact(grant)};
   }
   resolve(snapshot, args) {
     const result = this.lookup(snapshot, args);
     if (result.issue && !args.access) throw new Error(result.issue.message + ' 请核对当前对话的文件授权。');
-    return result;
+    const file = result.photoCandidate;
+    if (!file) return result;
+    let fd;
+    try {
+      fd = openSync(file.path,'r');
+      if (!sameDocument(file,fstatSync(fd))) return fileIssue('changed',file.path);
+      const data = Buffer.alloc(12), n = readSync(fd,data,0,data.length,0);
+      return this.finishPhoto(file,args.threadId,fstatSync(fd),data.subarray(0,n));
+    } catch(error) { return fileIssue(fileErrorCode(error),file.path); }
+    finally { if (fd !== undefined) closeSync(fd); }
+  }
+  async resolveForPhone(snapshot,args,current) {
+    if (!current()) return fileIssue('expired');
+    if (args.access !== 'open') return this.resolve(snapshot,args);
+    const result = this.lookup(snapshot,args);
+    const file = result.photoCandidate;
+    if (!file) {
+      if (result.artifact?.mime.startsWith('image/')) {
+        try { await this.readAsync({...args,artifactId:result.artifact.id,verifyOnly:true}); }
+        catch (error) { return fileIssue(fileErrorCode(error),result.artifact.path); }
+      }
+      return result;
+    }
+    let handle;
+    try {
+      handle = await open(file.path,'r');
+      if (!sameDocument(file,await handle.stat())) return fileIssue('changed',file.path);
+      const data = Buffer.alloc(12);
+      const {bytesRead} = await handle.read(data,0,data.length,0);
+      const stat = await handle.stat();
+      if (!current()) return fileIssue('expired');
+      return this.finishPhoto(file,args.threadId,stat,data.subarray(0,bytesRead));
+    } catch (error) { return fileIssue(fileErrorCode(error),file.path); }
+    finally { await handle?.close(); }
   }
   lookup(snapshot, args) {
     const {thread} = snapshot;
@@ -286,7 +366,7 @@ export class FileAccess {
       const status = this.documents.poll(args);
       if (status) return status;
     }
-    const artifact = this.decorate(snapshot).artifacts.find(item => filePathKey(item.path) === key);
+    const artifact = this.decorate(snapshot,key).artifacts.find(item => filePathKey(item.path) === key);
     if (artifact) return { artifact };
     const source = referencedDocument(snapshot, key);
     if (!source) return fileIssue('unlinked');
@@ -305,8 +385,10 @@ export class FileAccess {
     return result.grant ? {artifact:this.approvedArtifact(result.grant)} : result;
   }
   authorized(args) {
-    const file = this.files.get(`${args.threadId}:${args.artifactId}`);
+    const file = this.files.get(`${args.threadId}:${args.artifactId}`) ?? this.boundFiles.get(args.threadId)?.get(args.artifactId);
     if (!file) throw new Error('文件不在当前会话授权的交付文件中，请刷新会话');
+    if (args.hostId != null && args.hostId !== (file.hostId ?? 'local')) throw new Error('文件不在当前电脑授权的交付文件中。');
+    if (file.pairing && ((args.hostId ?? 'local') !== 'local' || file.pairing !== this.imageUploads?.pairing())) throw new Error('图片不属于当前电脑或配对。');
     if (file.grantId) {
       const grant = this.documents.grants.get(file.grantId);
       if ((args.hostId ?? 'local') !== 'local') throw new Error('文件不在当前电脑授权的交付文件中。');
@@ -320,23 +402,63 @@ export class FileAccess {
     if (lstatSync(file.sourcePath).isSymbolicLink() || realpathSync(file.sourcePath) !== current) throw new Error('文件路径已变化');
     if (current !== file.path || inside.startsWith('..') || isAbsolute(inside)) throw new Error('文件路径已变化');
     const stat = statSync(current);
-    if (stat.size !== file.size || stat.mtimeMs !== file.modified) throw new Error('文件内容已变化，请刷新后重试');
+    if (!sameDocument(file,stat)) throw new Error('文件内容已变化，请刷新后重试');
     return file;
   }
-  read(args) {
-    const file = this.authorized(args), current = file.path, stat = file;
+  projectPhoto(snapshot,args) {
+    const {thread} = snapshot;
+    if (thread.id !== args.threadId || (thread.hostId ?? 'local') !== 'local' || (args.hostId ?? 'local') !== 'local') return;
+    const key = filePathKey(localFilePath(args.link,thread.cwd));
+    if (!key) return;
+    const artifact = snapshot.artifacts?.find(item=>filePathKey(item.path) === key && item.mime?.startsWith('image/'));
+    if (!artifact) return;
+    const file = this.files.get(thread.id+':'+artifact.id);
+    // Only reuse an existing current-connection project handle. Neither a
+    // cross-directory grant nor a stale snapshot may mint a new one.
+    if (file && !file.grantId && file.root === projectRoot(thread.cwd) && filePathKey(file.path) === key) return artifact;
+  }
+  plan(args) {
+    const file = this.authorized(args);
     const offset = args.offset ?? 0;
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > stat.size) throw new Error('Invalid file offset');
-    const data = Buffer.alloc(Math.min(192 * 1024, stat.size - offset));
-    let fd, bytes;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.size) throw new Error('文件读取位置无效');
+    const limit = args.maxBytes === undefined ? 192*1024 : args.maxBytes;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 512*1024) throw new Error('文件分块大小无效');
+    return { file, offset, data: args.verifyOnly === true ? null : Buffer.alloc(Math.min(limit,file.size-offset)) };
+  }
+  part({file,offset,data},bytes) {
+    if (!data) return {verified:true,total:file.size};
+    return { name:file.pairing ? '图片'+extname(file.path) : basename(file.path), data:data.subarray(0,bytes).toString('base64'),
+      total:file.size, nextOffset:offset+bytes, done:offset+bytes === file.size };
+  }
+  read(args) {
+    const plan = this.plan(args), {file,data,offset} = plan;
+    let fd;
     try {
-      fd = openSync(current, 'r');
-      if (file.grantId && !sameDocument(file,fstatSync(fd))) throw new Error('文件已变化，请重新打开。');
-      bytes = readSync(fd, data, 0, data.length, offset);
-      if (file.grantId && !sameDocument(file,fstatSync(fd))) throw new Error('文件已变化，请重新打开。');
+      fd = openSync(file.path,'r');
+      if (!sameDocument(file,fstatSync(fd))) throw Error();
+      const bytes = data && readSync(fd,data,0,data.length,offset);
+      if (!sameDocument(file,fstatSync(fd))) throw Error();
+      return this.part(plan,bytes);
     } catch { throw new Error('文件已变化或暂时无法读取，请重新打开。'); }
     finally { if (fd !== undefined) closeSync(fd); }
-    return { name: basename(current), data: data.subarray(0, bytes).toString('base64'), total: stat.size, nextOffset: offset + bytes, done: offset + bytes === stat.size };
+  }
+  async readAsync(args) {
+    const plan = this.plan(args), {file,data,offset} = plan;
+    let handle;
+    try {
+      // The first open can wait for a macOS privacy prompt or cloud download.
+      // Keep encrypted heartbeats, other chats and receipt checks responsive.
+      handle = await open(file.path,'r');
+      if (!sameDocument(file,await handle.stat())) throw Error();
+      const bytes = data && (await handle.read(data,0,data.length,offset)).bytesRead;
+      if (!sameDocument(file,await handle.stat())) throw Error();
+      const current = this.authorized(args);
+      if (current.path !== file.path || current.changed !== file.changed) throw Error();
+      return this.part(plan,bytes);
+    } catch (error) {
+      if (['EACCES','EPERM'].includes(error.code)) throw Object.assign(new Error('电脑尚未允许读取此文件，请检查文件夹访问权限。'),{code:error.code});
+      throw new Error('文件已变化或暂时无法读取，请重新打开。');
+    } finally { await handle?.close(); }
   }
 }
 
@@ -382,11 +504,11 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     connectionLog('desktop.ready', { desktopReady: true, attempt: desktopAttempt, durationMs: Math.max(0, Date.now() - desktopStarted), recovered: hadDesktopFailure });
     lastDesktopFailure = {}; hadDesktopFailure = false;
   };
-  const uploads = new ImageUploads(resolve(dirname(statePath), 'image-uploads'));
+  const uploads = new ImageUploads(resolve(dirname(statePath), 'image-uploads'), () => digest(JSON.stringify(['image-uploads',config.hostId,config.key])));
   const fileUploads = new FileUploads(resolve(dirname(statePath), 'file-uploads'));
   let uploadRevision = null;
   const uploadPolicy = () => ({ maxFileMB: fileUploads.maxFileMB, uploadRevision });
-  const ledger = new CommandLedger(statePath), files = new FileAccess(fileUploads.directory), preview = new PreviewTunnel(), history = new HistoryStore();
+  const ledger = new CommandLedger(statePath), files = new FileAccess(fileUploads.directory,uploads), preview = new PreviewTunnel(), history = new HistoryStore();
   const scheduler=new PocketScheduler(adapter,resolve(dirname(statePath),'pocket-schedules.json'));
   let channel = null, crypto = new CipherChannel(config.key, config.hostId, 'desktop');
   let stopping = false, mobileOnline = false, pairRequest = null, lastError = '', relayError = '', desktopRetry, desktopConnecting, desktopReadyReported = false;
@@ -560,7 +682,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
           // Transport readiness must not wait for a slow or restarting Codex.
           send({ type: 'hello', helloId, host: { id: config.hostId, name: config.name },
             connectorVersion: PRODUCT_VERSION, connectorBuild: BUILD_NUMBER, ...uploadPolicy(),
-            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.resolve': true, 'file.directOpen': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, desktopIssue, error: lastError, threadStatuses: defer ? null : warm });
+            capabilities: { ...adapter.diagnostics().capabilities, 'thread.search': true, 'file.upload': true, 'file.largeChunks': true, 'file.revalidate': true, 'file.resolve': true, 'file.directOpen': true, 'file.approval': true, 'preview.file.open': true, 'automations.list': true, 'command.status': true, 'connection.ping': true }, desktopReady: adapter.ready, desktopIssue, error: lastError, threadStatuses: defer ? null : warm });
           if (defer) scheduleStatus(runtime);
           connectionLog('hello.sent', { desktopReady: adapter.ready });
           void connectDesktop(); return;
@@ -608,6 +730,14 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
               if (args.access === 'poll' || args.access === 'cancel') {
                 const status = files.documents.poll(args);
                 if (status) return status;
+              } else if (args.access === 'open') {
+                try {
+                  const artifact = files.projectPhoto(history.get(args),args);
+                  if (artifact) {
+                    await files.readAsync({...args,artifactId:artifact.id,verifyOnly:true});
+                    return {artifact};
+                  }
+                } catch { /* A replaced file needs a fresh reference and identity. */ }
               } else if (args.access === 'check' || args.access === undefined) {
                 // Only passive lookups can use cached history. Opening a linked
                 // document always re-reads the thread on this connection first.
@@ -618,16 +748,16 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
               }
               const current = await adapter.call('thread.read', { threadId: args.threadId, hostId: args.hostId ?? 'local' });
               if (!link.isCurrent(socket) || channel !== requestChannel) return fileIssue('expired');
-              await storeSnapshot(current, currentRequest);
-              if (!currentRequest()) return fileIssue('expired');
-              return files.resolve(current, args);
+              // Resolve just the selected link. A request for one file must not
+              // scan the other files in a long chat or overwrite a newer page.
+              return files.resolveForPhone(current,args,currentRequest);
             }
-            if (payload.action === 'file.read') return files.read(payload.args);
+            if (payload.action === 'file.read') return files.readAsync(payload.args);
             if (['thread.history', 'thread.search', 'message.read'].includes(payload.action)) return history.access(payload.action, payload.args, async () =>
               files.decorateAsync(await adapter.call('thread.read', { threadId: payload.args.threadId, hostId: payload.args.hostId ?? 'local' }), currentRequest));
             let args = payload.args;
             if (isMessage(payload.action) || payload.action === 'thread.create') {
-              try { args = { ...args, files: fileUploads.resolve(args.fileUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), imagePaths: uploads.resolve(args.imageUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), clientUserMessageId: payload.id }; }
+              try { args = { ...args, files: fileUploads.resolve(args.fileUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId), imagePaths: uploads.resolve(args.imageUploadIds, payload.action === 'thread.create' ? '__new__' : args.threadId, payload.id), clientUserMessageId: payload.id }; }
               catch (error) { throw Object.assign(error, { notSubmitted: true }); }
             }
             if (payload.action === settingsAction) {
@@ -638,6 +768,8 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
                   const refusal = Object.assign(new Error(settingsRejection(error.message) ?? '电脑尚未收到这次设置。请检查连接，刷新对话后重试。'), { notSubmitted: true });
                   if (error.message === '对话控制连接不可用') {
                     refusal.code = 'ORIGINAL_THREAD_UNAVAILABLE';
+                    refusal.controlState = error.controlState;
+                    refusal.desktopPlatform = error.desktopPlatform;
                   }
                   throw refusal;
                 }
@@ -681,7 +813,7 @@ export async function startCompanion(config, { adapter = new DesktopAdapter({ ca
     if (!equalHash(digest(req.headers.authorization ?? ''), digest(`Bearer ${config.managerToken}`))) { res.writeHead(401).end('{}'); return; }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
-      if (req.method === 'GET' && url.pathname === '/api/status') return res.end(JSON.stringify({ name: config.name, relayOnline: link.online, relayState: link.state, mobileOnline, desktopReady: adapter.ready, desktopConnecting: !!desktopConnecting, error: relayError || lastError, pairRequest, fileRequest:files.documents.request, capabilities: { ...adapter.diagnostics().capabilities, 'file.upload': true, 'automations.list': true } }));
+      if (req.method === 'GET' && url.pathname === '/api/status') return res.end(JSON.stringify({ name: config.name, relayOnline: link.online, relayState: link.state, mobileOnline, desktopReady: adapter.ready, desktopConnecting: !!desktopConnecting, error: relayError || lastError, pairRequest, fileRequest:files.documents.request, capabilities: { ...adapter.diagnostics().capabilities, 'file.upload': true, 'file.largeChunks': true, 'file.revalidate': true, 'automations.list': true } }));
       if (req.method === 'GET' && url.pathname === '/api/pairing') {
         const pairing = { claimFromMobile:config.mobileClaim === true, v:1, mode:['lan','selfhost'].includes(config.mode)?config.mode:'cloud', relay:config.relay, hostId:config.hostId, name:config.name, pairCode:config.pairCode, key:config.key, pin:config.pin, expiresAt:config.pairExpires };
         const link = 'codexpocket://pair?data=' + Buffer.from(JSON.stringify(pairing)).toString('base64url');

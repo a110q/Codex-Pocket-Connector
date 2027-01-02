@@ -60,7 +60,7 @@ import org.json.JSONObject
         !edited && receipt?.issue != null -> receipt.issue
         model.pendingOperation != null -> "上一项操作仍在确认。可以调整模型和推理强度，权限暂时不能更改。"
         model.liveSettingsTurnId != null -> "电脑支持时，模型和推理从本轮下一步生效。权限从下条消息生效。"
-        model.snapshot?.optBoolean("live", true) == false -> "正在读取原对话。修改设置需要电脑共享控制。"
+        model.snapshot?.optBoolean("live", true) == false -> "保存时会核对原对话的控制状态。"
         else -> null
     }
     val effortFocus=remember{BringIntoViewRequester()};val permissionFocus=remember{BringIntoViewRequester()}
@@ -119,6 +119,16 @@ import org.json.JSONObject
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=16.dp,bottom=16.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                if (changed || retryOriginal) {
+                    val synced = listOfNotNull(
+                        original.turnIdOrNull("model"),
+                        original.turnIdOrNull("reasoningEffort")?.let(::effortLabel),
+                        original.turnIdOrNull("permissionMode")?.let(::permissionLabel)
+                    ).joinToString(" · ")
+                    Text(if (synced.isEmpty()) "电脑设置待核对" else "上次同步 · $synced",
+                        modifier=Modifier.fillMaxWidth().padding(bottom=6.dp),fontSize=12.sp,lineHeight=17.sp,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (hint != null) Text(hint, modifier=Modifier.fillMaxWidth().padding(bottom=10.dp),
                     fontSize=13.sp, lineHeight=19.sp, color=if (!model.connected || invalidChoice || (!edited && receipt?.issue != null))
                         MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)

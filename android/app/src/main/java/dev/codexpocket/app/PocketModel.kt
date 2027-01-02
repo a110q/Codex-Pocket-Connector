@@ -146,10 +146,17 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var supportsFileLinks=false
     private var supportsFileApproval=false
     private var supportsFileDirectOpen=false
+    private var supportsLargeChunks=false
+    @Volatile private var imageOriginals: ImageOriginals? = null
+    private fun resetImageOriginals(enabled: Boolean = imageOriginals != null) {
+        imageOriginals = if (enabled) ImageOriginals(::verifyImage) else null
+    }
     private fun clearFileLinkCapabilities(){
         supportsFileLinks=false
         supportsFileApproval=false
         supportsFileDirectOpen=false
+        supportsLargeChunks=false
+        resetImageOriginals(false)
     }
     private var supportsHtmlPreview=false
     private var receiptPolling:Job?=null
@@ -330,21 +337,25 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var messageImages = MessageImageLoader(context,profile?.optString("hostId").orEmpty())
     suspend fun attachmentBitmap(image: JSONObject): android.graphics.Bitmap {
         val threadId = selected?.optString("id") ?: error("请先打开对话")
-        return messageImages.load(threadId,image,::chunk)
+        val loader = messageImages
+        val originals = imageOriginals
+        val bitmap = loader.load(threadId, image, originals) { id, file, offset ->
+            check(loader === messageImages && originals === imageOriginals && selected?.optString("id") == id) { "对话已切换" }
+            chunk(id, file, offset)
+        }
+        check(loader === messageImages && originals === imageOriginals && selected?.optString("id") == threadId) { "对话已切换" }
+        return bitmap
     }
     suspend fun inlineImageBitmap(link:String):android.graphics.Bitmap {
         if(link.startsWith("https://",true)||link.startsWith("http://",true))return messageImages.remote(link)
         val thread=selected?:error("请先打开对话")
-        val threadId=thread.getString("id");val generation=computerGeneration;val loader=messageImages
+        val threadId=thread.getString("id");val generation=computerGeneration
         val artifact=snapshot?.optJSONArray("artifacts").objects().find{it.optString("path")==link}
             ?:rpc("file.resolve",FilePreviewLink(thread,link).args("check")).optJSONObject("artifact")
             ?:error("图片尚未获准读取，请点开链接查看。")
         check(generation==computerGeneration&&selected?.optString("id")==threadId){"对话已切换"}
         require(artifact.optString("mime").startsWith("image/")){"此链接不是图片"}
-        return loader.load(threadId,artifact){id,file,offset->
-            check(generation==computerGeneration&&selected?.optString("id")==threadId){"对话已切换"}
-            chunk(id,file,offset)
-        }
+        return attachmentBitmap(artifact)
     }
     var foreground = false; private set
     private var connection: PocketConnection? = null
@@ -586,6 +597,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                     supportsFileLinks=capabilities?.optBoolean("file.resolve")==true
                     supportsFileApproval=capabilities?.optBoolean("file.approval")==true
                     supportsFileDirectOpen=supportsFileLinks&&capabilities?.opt("file.directOpen")==true
+                    supportsLargeChunks=capabilities?.opt("file.largeChunks")==true
+                    resetImageOriginals(capabilities?.opt("file.revalidate")==true)
                     supportsHtmlPreview=capabilities?.optBoolean("preview.file.open")==true
                     if(event.has("capabilities")){
                         receiveFileLimit(event)
@@ -931,7 +944,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun openThread(value: JSONObject) {
         val thread=normalizeLocalThreadHost(value)
         val changed=selected?.let(::threadIdentity)!=threadIdentity(thread)
-        if(changed){resetChatSearch();closeMessage();resetHistoryRequest();resetChatSync();closePreview();error=null}
+        if(changed){resetChatSearch();closeMessage();resetHistoryRequest();resetChatSync();closePreview();resetImageOriginals();error=null}
         selected = thread
         completedChats=completedChats-threadIdentity(thread);persistSoon()
         if (snapshot?.optJSONObject("thread")?.let(::threadIdentity) != threadIdentity(thread)) snapshot = null
@@ -1204,7 +1217,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun openAgentThread(thread:JSONObject) { selected?.let { threadBackStack.add(it to snapshot) };openThread(thread) }
     fun back() {
         resetChatSearch();resetChatSync()
-        closeMessage();closePreview();resetHistoryRequest()
+        closeMessage();closePreview();resetImageOriginals();resetHistoryRequest()
         if(threadBackStack.isNotEmpty()){val previous=threadBackStack.removeAt(threadBackStack.lastIndex);selected=previous.first;snapshot=previous.second;openThread(previous.first)}
         else{selected=null;refresh()}
     }
@@ -1501,7 +1514,15 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             op.args.optString("hostId", "local") == "local"
         val issue = when {
             ok -> null
-            retryOriginal -> "原对话暂未共享控制，设置没改。恢复跨端同步后可重试，草稿会保留。"
+            retryOriginal -> when (result?.optString("controlState")) {
+                "running" -> if (result.optString("desktopPlatform") == "darwin")
+                    "设置未生效。Mac 上的应用已打开，尚未共享控制。完成工作后退出 Codex 或 ChatGPT，在电脑连接器点「开启跨端同步」，再重试。"
+                    else "设置未生效。电脑应用尚未共享控制，恢复连接后可重试原对话。"
+                "open-failed" -> "设置未生效。电脑未能开启跨端同步，请在连接器核对安装位置后重试。"
+                "unavailable" -> "设置未生效。电脑已连接，但还未接入这条原对话，请稍后重试。"
+                "unconfirmed" -> "设置未生效。尚未确认电脑的共享状态，请保持电脑在线，刷新后重试。"
+                else -> "原对话暂未共享控制，设置没改。恢复跨端同步后可重试，草稿会保留。"
+            }
             problem != null -> problem
             op.args.has("permissionMode") -> "未能核实权限变更，请先核对电脑端的当前权限。没有自动重试。"
             else -> "未能核实保存结果，已请求刷新当前设置。请核对后重新选择。"
@@ -1512,7 +1533,11 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             issue = issue, retryOriginal = retryOriginal))
         persist()
         if (!connected || selected?.let(::threadIdentity) != op.key) return
-        notice = if (ok) op.savedNotice(requireNotNull(result)) else issue
+        notice = when {
+            ok -> op.savedNotice(requireNotNull(result))
+            retryOriginal -> "设置未生效，已保留选择和草稿。"
+            else -> issue
+        }
         // Invalidate a read started before this write. Do not reuse a stale
         // snapshot or synthesize a successful value from a local selection.
         if (!checkingContinuation && !loadingHistory) readSelectedChat(selected!!, tailOnly = !loadingThread)
@@ -1593,7 +1618,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         threadBackStack.removeAll{threadIdentity(it.first)==key}
         threads=threads.filterNot{threadIdentity(it)==key}
         if(selected?.let(::threadIdentity)==key){
-            closeMessage();closePreview();resetHistoryRequest();chatSyncRequest=null;chatSyncIssue=null;loadingThread=false
+            closeMessage();closePreview();resetImageOriginals();resetHistoryRequest();chatSyncRequest=null;chatSyncIssue=null;loadingThread=false
             selected=null;snapshot=null;threadBackStack.clear()
         }
         notice=when(action){"thread.archive"->"对话已归档";"thread.unarchive"->"对话已恢复";else->"对话已从电脑删除"}
@@ -1626,6 +1651,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     fun showArtifactList(kind: String) { closePreview(); previewKind = kind }
     internal var fileLinkIssue by mutableStateOf<FileLinkIssue?>(null);private set
     private var fileLink:FilePreviewLink?=null
+    private var downloadingLink:FilePreviewLink?=null
     private var linkPoll:Job?=null
     private var linkTimeout:Job?=null
 
@@ -1636,6 +1662,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private fun openFileLink(link:String,fromAssistant:Boolean) {
         if(link.startsWith("https://",true)||link.startsWith("http://",true)){openBrowser(link,expand=true);return}
         val thread=selected?:return
+        val inProgress = fileLink ?: downloadingLink
+        if (previewLoading && inProgress?.link == link && inProgress.fromAssistant == fromAssistant && inProgress.matches(thread)) return
         closePreview()
         previewKind="file"
         val target=FilePreviewLink(thread,link,fromAssistant)
@@ -1751,19 +1779,21 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             when{
                 pending->showFileIssue(target.issue("unavailable","电脑返回的确认请求无效，请重新尝试。"))
                 issue!=null->showFileIssue(target.issue(issue))
-                artifact!=null->preview(artifact)
+                artifact!=null->startPreview(artifact, target)
                 else->showFileIssue(target.issue("unavailable","电脑未返回文件，请重试或更新电脑连接器。"))
             }
         }
     }
     fun closePreview() {
         stopFilePolling(cancel=true)
-        fileLink=null;fileLinkIssue=null
+        fileLink=null;fileLinkIssue=null;downloadingLink=null
         previewJob?.cancel();previewJob=null;previewFile?.delete();previewFile=null
         previewKind=null;previewUrl="";previewExpanded=false;previewArtifact=null;previewError=null;previewLoading=false
     }
-    fun preview(artifact: JSONObject) {
+    fun preview(artifact: JSONObject) = startPreview(artifact, null)
+    private fun startPreview(artifact: JSONObject, resolved: FilePreviewLink?) {
         val threadId=selected?.optString("id")?:if(artifact.has("workspaceArgs"))"__workspace__"else return
+        if (previewLoading && previewArtifact === artifact) return
         closePreview();previewArtifact=artifact
         val isHtml=artifact.optString("mime").startsWith("text/html")||artifact.optString("name").substringAfterLast('.').lowercase() in listOf("html","htm")
         previewKind=if(artifact.documentMime().startsWith("image/"))"image"else"file"
@@ -1771,6 +1801,9 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             artifact.needsViewer() || artifact.optLong("size")>50L*1024*1024)previewExpanded=true
         if(artifact.needsViewer())return
         previewLoading=true
+        downloadingLink=resolved
+        val originals = imageOriginals
+        val image = previewKind == "image" && !artifact.has("workspaceArgs")
         previewJob = scope.launch {
             var file: File? = null
             try {
@@ -1785,12 +1818,20 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                 val temp = File.createTempFile("pocket-preview-", ".tmp", context.cacheDir)
                 file = temp
                 withContext(Dispatchers.IO) {
-                    temp.outputStream().use { output -> streamArtifact(threadId, artifact, output) }
+                    if (image) writeImageFile(threadId, artifact, temp, originals, resolved != null, ::chunk)
+                    else temp.outputStream().use { output -> streamArtifact(threadId, artifact, output) }
                 }
+                if (image) check(originals === imageOriginals && selected?.optString("id") == threadId) { "连接已变化，请重新打开图片" }
                 previewFile = temp
-            } catch (e: CancellationException) { file?.delete(); throw e }
-            catch (e: Exception) { if(previewArtifact === artifact)previewError = e.message ?: "预览读取失败" }
-            finally { if (previewFile !== file) file?.delete(); if (previewArtifact === artifact) previewLoading = false }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if(isActive && previewArtifact === artifact)previewError = e.message ?: "预览读取失败" }
+            finally {
+                if (previewFile !== file) file?.delete()
+                if (isActive && previewArtifact === artifact) {
+                    downloadingLink = null
+                    previewLoading = false
+                }
+            }
         }
     }
     fun previewProjectFile(args:JSONObject,path:String){
@@ -1845,33 +1886,42 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         stop(); settingsByThread=emptyMap();threadBackStack.clear(); closeMessage(); profile = null; snapshot = null; selected = null; completedChats=emptySet(); steerOnly=emptySet(); threads = emptyList(); projects = emptyList(); models = emptyList(); drafts = DraftBook(); pendingOperation = null; outgoing=emptyMap();outgoingFiles=emptyMap();referenceDrafts=emptyMap();pairing = false; status = "尚未连接电脑"; saved = JSONObject()
         computers=emptyList();computerStates=JSONObject();pendingScannedPair=null;persist()
     }
-    suspend fun chunk(threadId: String, artifactId: String, offset: Long): JSONObject = suspendCancellableCoroutine { continuation ->
-        handler.post { request("file.read", JSONObject().put("threadId", threadId).put("artifactId", artifactId).put("offset", offset)) { r, e ->
+    private suspend fun verifyImage(threadId: String, artifactId: String, size: Long) {
+        val result = readFile(threadId, artifactId, null)
+        check(result.opt("verified") == true && result.optLong("total", -1L) == size) { "图片已变化或访问权限已失效，请刷新后重试" }
+    }
+    private suspend fun chunk(threadId: String, artifactId: String, offset: Long) = readFile(threadId, artifactId, offset)
+    private suspend fun readFile(threadId: String, artifactId: String, offset: Long?): JSONObject = suspendCancellableCoroutine { continuation ->
+        val originals = imageOriginals
+        val loader = messageImages
+        handler.post {
+            if (!continuation.isActive) return@post
+            if (loader !== messageImages || originals !== imageOriginals || (offset == null && originals == null)) {
+                continuation.resumeWith(Result.failure(IllegalStateException("连接已变化，请重试")))
+                return@post
+            }
+            val args = JSONObject().put("threadId", threadId).put("artifactId", artifactId)
+            if (offset == null) args.put("verifyOnly", true)
+            else {
+                args.put("offset", offset)
+                if (supportsLargeChunks) args.put("maxBytes", 512 * 1024)
+            }
+            request("file.read", args) { r, e ->
             if (continuation.isActive) { if (e != null) continuation.resumeWith(Result.failure(IllegalStateException(e))) else continuation.resumeWith(Result.success(r ?: JSONObject())) }
-        } }
+            }
+        }
     }
     // Both preview and export consume exactly the file selected on this computer.
     // Reject incomplete transfers before exposing a public Downloads entry.
     private suspend fun streamArtifact(
         threadId: String, artifact: JSONObject, output: java.io.OutputStream, progress: suspend (Long)->Unit = {}
     ) {
-        val total = artifact.getLong("size")
-        var offset = 0L
-        do {
-            val part = if(artifact.has("workspaceArgs")) {
+        readFileParts(artifact.getLong("size"), output, progress) { offset ->
+            if(artifact.has("workspaceArgs")) {
                 rpc("workspace.read",JSONObject(artifact.getJSONObject("workspaceArgs").toString())
                     .put("offset",offset).put("fingerprint",artifact.optString("fingerprint")))
             } else chunk(threadId,artifact.getString("id"),offset)
-            val data = android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT)
-            val next = offset + data.size
-            require(part.getLong("total")==total && part.getLong("nextOffset")==next &&
-                (data.isNotEmpty() || total==0L) && next<=total && part.getBoolean("done")==(next==total)) {
-                "文件传输不完整，请刷新后再试"
-            }
-            output.write(data)
-            offset=next
-            progress(offset)
-        } while(offset<total)
+        }
     }
 
     fun download(artifact: JSONObject, onFailure:(String)->Unit = {}, onSaved:(android.net.Uri)->Unit = {}) {

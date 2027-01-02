@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
 import { findDesktopEndpoints } from './platform.mjs';
+import { inlineImageIdentity, uploadCandidates } from './image-uploads.mjs';
 
 // This adapter targets the installed desktop build. Its IPC is private and may
 // change in later releases; incompatible stream versions fail closed.
@@ -394,7 +395,8 @@ function itemTiming(item) {
   };
 }
 
-function userMessage(text, parts) {
+function userMessage(text, parts, clientId) {
+  const uploads = clientId ? (parts ?? []).filter(part => part?.type === 'image').slice(0,4).map(inlineImageIdentity).filter(Boolean) : [];
   // Image authority comes from typed desktop input, never from a path in text.
   const attachments = [...new Set((parts ?? []).filter(part => part?.type === 'localImage' && typeof part.path === 'string' && (path.isAbsolute(part.path)||path.win32.isAbsolute(part.path))).map(part => part.path))].map(path => ({ type: 'image', path }));
   let displayText = text;
@@ -413,7 +415,13 @@ function userMessage(text, parts) {
       displayText = questionReplies.map(value => `${value.question}\n${value.answer}`).join('\n\n');
     }
   } catch { /* Ordinary user text and malformed wrappers stay intact. */ }
-  return { text: displayText, ...(questionReplies ? { questionReplies } : {}), ...(attachments.length ? { attachments } : {}), ...(displayText !== text ? { detail: text } : {}) };
+  return { text: displayText, ...(uploads.length ? {[uploadCandidates]:uploads} : {}), ...(questionReplies ? { questionReplies } : {}), ...(attachments.length ? { attachments } : {}), ...(displayText !== text ? { detail: text } : {}) };
+}
+
+function userDetail(item) {
+  // A history detail is also sent to the phone on demand. Inline bytes do
+  // not belong there, even for attachments that were verified separately.
+  return JSON.stringify(item, (_key,value) => value?.type === 'image' ? {type:'image'} : value, 2);
 }
 
 function appToolUserText(output, trigger) {
@@ -497,13 +505,14 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
     // turn after dequeue. Never copy it onto a steer or override an item id.
     const initialUser = items.find(item => item.type === 'userMessage');
     const initialId = turn.params?.clientUserMessageId;
-    const hasUserItem = items.some(item => item.type === 'userMessage' && (userItemText(item) || item.content?.some(part => part.type === 'localImage')));
+    const hasImage = part => part?.type === 'localImage' || part?.type === 'image';
+    const hasUserItem = items.some(item => item.type === 'userMessage' && (userItemText(item) || item.content?.some(hasImage) || item.input?.some(hasImage)));
     const delegationTexts = new Map(items.filter(item => item.type === 'functionCallOutput').map(item => [item, appToolUserText(item, turn.params?.turnTrigger)]).filter(([, text]) => text));
     if (!hasUserItem) {
       const text = contentText(turn.params?.input) || appToolUserText(turn.params?.toolOutput, turn.params?.turnTrigger);
-      const input = userMessage(text, turn.params?.input);
       const clientId = turn.params?.clientUserMessageId;
-      if ((text || input.attachments?.length) && ![...delegationTexts.values()].includes(text)) messages.push({ id: `${turnId}:input`, turnId, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input });
+      const input = userMessage(text, turn.params?.input,clientId);
+      if ((text || input.attachments?.length || input[uploadCandidates]) && ![...delegationTexts.values()].includes(text)) messages.push({ id: `${turnId}:input`, turnId, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input });
     }
     for (const [index, item] of items.entries()) {
       const identity = { id: item.id ?? `${turnId}:item:${index}`, turnId, type: item.type, status: item.status };
@@ -515,9 +524,9 @@ export function normalizeSnapshot(state, { hostId = state?.hostId ?? 'local', re
         const clientIds = messageClientIds(item);
         if (item.type === 'steeringUserMessage' && (userIds.has(item.serverUserMessageId) || clientIds.some(id => userClientIds.has(id)))) continue;
         const text = userItemText(item);
-        const input = userMessage(text, [...(item.content ?? []), ...(item.input ?? [])]);
         const clientId = clientIds[0] ?? (item === initialUser && !explicitClientIds.has(initialId) ? initialId : undefined);
-        if (text || input.attachments?.length) messages.push({ ...base, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input, detail: JSON.stringify(item, null, 2) });
+        const input = userMessage(text, [...(item.content ?? []), ...(item.input ?? [])],clientId);
+        if (text || input.attachments?.length || input[uploadCandidates]) messages.push({ ...base, role: 'user', ...(typeof clientId === 'string' ? { clientUserMessageId: clientId } : {}), ...input, detail: userDetail(item) });
       } else if (delegationTexts.has(item)) {
         messages.push({ ...base, role: 'user', text: delegationTexts.get(item), source: 'desktop-app-tool-input' });
       } else if (item.type === 'agentMessage') {

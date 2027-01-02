@@ -446,6 +446,7 @@ class ThreadStatusTest {
         compose.setContent{PocketTheme("light"){ChatScreen(model)}}
         compose.onNodeWithText(" · 定时更新").assertIsDisplayed()
         compose.onNodeWithTag("chat-send-access").assertTextContains("发送时由电脑确认",substring=true)
+        compose.onNodeWithText("排队",substring=true).assertDoesNotExist()
         compose.onNodeWithText("这条对话暂未更新").assertDoesNotExist()
         compose.onNodeWithContentDescription("聊天输入框").performTextInput(text)
         compose.onNodeWithContentDescription("发送").performClick()

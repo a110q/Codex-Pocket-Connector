@@ -1494,6 +1494,24 @@ class UiRedesignTest {
         compose.onNodeWithText(label).assertIsDisplayed().performClick()
     }
     private fun mutations()=peer.calls.filter{it.optString("action")=="queue.manage"}.map{it.getJSONObject("args")}
+    @Test fun idleDesktopHandoffDoesNotClaimAnotherJobIsRunning(){
+        peer.threads.getJSONObject(0).put("status","idle")
+        peer.offlineWriter=true
+        startWithQueue {
+            peer.active=false
+            it.put("queueActions",JSONArray(listOf("remove")))
+        }
+        compose.onNodeWithText("等待电脑接收 · 原对话未共享控制").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("已排队 · 等待电脑处理").assertDoesNotExist()
+        compose.onNodeWithText(" · 等待接收").assertIsDisplayed()
+        shot("idle-handoff")
+        peer.active=true
+        peer.offlineWriter=false
+        peer.threads.getJSONObject(0).put("status","active")
+        peer.publish()
+        compose.waitUntil(5000){compose.onAllNodesWithText("已排队 · 等待电脑处理").fetchSemanticsNodes().isNotEmpty()}
+        Assert.assertEquals(0,peer.calls.count{it.optString("action") in listOf("message.send","message.submit","thread.create")})
+    }
     @Test fun queuedPhotoPreviewAndTextEditKeepTheOriginalPicture(){
         val photo=peer.toolPicture().put("available",true)
         startWithQueue { it.put("queueImageCount",1).put("attachments",JSONArray().put(photo)).put("queueActions",JSONArray(listOf("edit","remove"))) }
@@ -1794,7 +1812,7 @@ class UiRedesignTest {
         val calls=CopyOnWriteArrayList<JSONObject>()
         private val sockets=CopyOnWriteArrayList<WebSocket>()
         private val channels=ConcurrentHashMap<WebSocket,String>()
-        var ignoreMessages=false;var active=false
+        var ignoreMessages=false;var active=false;var offlineWriter=false
         @Volatile var clockSkew=false
         @Volatile var accountChecks=0
         val accountUser=JSONObject().put("id","isolated-ui-user").put("username","隔离测试账号").put("role","user").put("accessState","active").put("expiresAt",1893456000000L)
@@ -1885,7 +1903,7 @@ class UiRedesignTest {
         private fun snapshot(id:String):JSONObject{
             val thread=JSONObject((threads.objects().firstOrNull{it.optString("id")==id}?:threads.getJSONObject(0)).toString()).put("id",id).put("settings",JSONObject(settingsFor(id).toString())).put("cwd","/workspace/codex_android")
             if(active)thread.put("activeTurnId","qa-active-turn")
-            return JSONObject().apply{if(directWriter)put("live",true).put("sendAccess","direct");if(sendModes&&active)put("live",true).put("sendModes",JSONArray(listOf("steer","queue")))}
+            return JSONObject().apply{if(offlineWriter)put("live",false).put("sendAccess","verify");if(directWriter)put("live",true).put("sendAccess","direct");if(sendModes&&active)put("live",true).put("sendModes",JSONArray(listOf("steer","queue")))}
                 .put("thread",thread).put("messages",if(id=="ui-side")JSONArray()else JSONArray(messages.toString())).put("artifacts",if(reference)JSONArray()else artifacts).put("historyComplete",true).put("history",JSONObject().put("total",messages.length()).put("hasEarlier",false)).put("requests",pendingByThread[id]?:if(approval)JSONArray().put(JSONObject().put("id","ui-approval").put("method","item/commandExecution/requestApproval").put("params",JSONObject().put("command",if(reference)"./gradlew :app:testDebugUnitTest --tests \"*ReconnectAckTest\""else"npm test").put("reason","仅用于隔离界面验收").put("cwd","~/Projects/codex_android")))else JSONArray())
         }
         private fun handle(action:String,args:JSONObject):JSONObject=when(action){

@@ -53,7 +53,7 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
     message: JSONObject, onLink: (String) -> Unit, onDetail: (String) -> Unit = {},
     onRelated: (JSONObject) -> Unit = {}, imageSupport: MarkdownImageSupport? = null,
     onCodeInteraction: () -> Unit = {}, showAuthor: Boolean = true, queueControls: @Composable () -> Unit = {},
-    timelineStart: Boolean = true, timelineEnd: Boolean = true, images: @Composable () -> Unit = {}
+    timelineStart: Boolean = true, timelineEnd: Boolean = true, waitingForDesktop: Boolean = false, images: @Composable () -> Unit = {}
 ) {
     val role=message.optString("role");val text=message.optString("text")
     val replies=remember(message){questionReplies(message)}
@@ -80,7 +80,9 @@ internal fun questionReplies(message:JSONObject):List<QuestionReply> {
                         "sending"->"正在发送"
                         "paused"->"排队已暂停 · 请在电脑端查看"
                         "outcome-unknown"->"发送结果待确认 · 请在电脑端查看"
-                        else->"已排队 · 等待电脑处理"
+                        // Older connectors supplied the queued type without a status.
+                        "queued",""->if(waitingForDesktop)"等待电脑接收 · 原对话未共享控制" else "已排队 · 等待电脑处理"
+                        else->"正在核对电脑队列"
                     }
                     Row(Modifier.padding(top=4.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
                         CompositionLocalProvider(LocalContentColor provides PocketWorkspaceColors.muted){PocketIcon("时钟",Modifier.size(12.dp))}

@@ -46,7 +46,7 @@ class FileLinkApprovalTest {
     private val codec=UiDesktopCodec(key,host)
     private val otherCodec=UiDesktopCodec(key,otherHost)
     private val calls=CopyOnWriteArrayList<JSONObject>()
-    private val link="/external/report.pdf"
+    private val link get()=if(photo==null)"/external/report.pdf" else "/external/photo.jpg"
     private val name="春季校园阅读活动总结与下一学期课外阅读计划（定稿）.pdf"
     private val document by lazy{
         val output=ByteArrayOutputStream()
@@ -66,6 +66,14 @@ class FileLinkApprovalTest {
     @Volatile private var fileName=name
     @Volatile private var direct:Boolean?=null
     @Volatile private var directResult="approved"
+    @Volatile private var photo:ByteArray?=null
+    @Volatile private var photoId="c".repeat(32)
+    @Volatile private var photoCapabilities=true
+    @Volatile private var verify=true
+    @Volatile private var truncated=false
+    private val imageReads get()=calls.filter{it.optString("action")=="file.read"}.map{it.getJSONObject("args")}
+    private fun fixture(file:String="desktop-attachment.jpg")=
+        InstrumentationRegistry.getInstrumentation().context.assets.open(file).use{it.readBytes()}
     private var inlineImage=false
     private val accesses get()=calls.filter{it.optString("action")=="file.resolve"}.map{it.getJSONObject("args")}
     private val steps get()=accesses.map{it.optString("access")}
@@ -87,8 +95,17 @@ class FileLinkApprovalTest {
         if(code=="pending")value.put("requestId","review-1")
         return JSONObject().put("issue",value)
     }
-    private fun artifact()=JSONObject().put("id","a".repeat(32)).put("name",name)
-        .put("mime","application/pdf").put("size",document.size)
+    private fun artifact()=photo?.let{
+        JSONObject().put("id",photoId).put("name","photo.jpg").put("mime","image/jpeg").put("size",it.size)
+    }?:JSONObject().put("id","a".repeat(32)).put("name",name).put("mime","application/pdf").put("size",document.size)
+    private fun readImage(bytes:ByteArray,args:JSONObject):JSONObject {
+        if(args.optBoolean("verifyOnly"))return JSONObject().put("verified",verify).put("total",bytes.size)
+        val start=args.getInt("offset")
+        val end=minOf(bytes.size,start+args.optInt("maxBytes",192*1024))
+        val data=bytes.copyOfRange(start,end)
+        return JSONObject().put("total",bytes.size).put("nextOffset",if(truncated)end-1 else end)
+            .put("done",end==bytes.size).put("data",android.util.Base64.encodeToString(data,android.util.Base64.NO_WRAP))
+    }
     private fun respond(payload:JSONObject,peer:UiDesktopCodec=codec,client:WebSocket=socket){
         val args=payload.getJSONObject("args")
         val response=JSONObject().put("type","response").put("channel",payload.getString("channel")).put("id",payload.getString("id"))
@@ -108,7 +125,7 @@ class FileLinkApprovalTest {
                 "poll"->if(outcome=="approved")JSONObject().put("artifact",artifact())else issue(outcome)
                 else->issue("expired")
             }
-            "file.read"->JSONObject().put("total",document.size).put("nextOffset",document.size).put("done",true)
+            "file.read"->photo?.let{readImage(it,args)}?:JSONObject().put("total",document.size).put("nextOffset",document.size).put("done",true)
                 .put("data",android.util.Base64.encodeToString(document,android.util.Base64.NO_WRAP))
             else->JSONObject()
         }
@@ -131,6 +148,7 @@ class FileLinkApprovalTest {
                     val payload=peer.decode(text)
                     if(payload.optString("type")=="hello"){
                         val capabilities=JSONObject().put("file.resolve",true).put("file.approval",!legacy)
+                        if(photo!=null&&photoCapabilities)capabilities.put("file.largeChunks",true).put("file.revalidate",true)
                         if(peer===codec)direct?.let{capabilities.put("file.directOpen",it)}
                         send(JSONObject().put("type","hello").put("channel",payload.getString("channel")).put("desktopReady",true)
                             .put("capabilities",capabilities),peer,webSocket)
@@ -197,6 +215,109 @@ class FileLinkApprovalTest {
     private fun request(){
         compose.onNodeWithTag("file-link-request").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
         until{model.fileLinkIssue?.code=="pending"}
+    }
+
+    @Test fun repeatedPhotoTapRechecksAccessWithoutRedownloadingAndHonoursReplacement(){
+        direct=true
+        photo=fixture()
+        start()
+        repeat(2) {
+            tapMarkdown()
+            compose.waitUntil(10000){compose.onAllNodesWithContentDescription("图片预览 100%").fetchSemanticsNodes().isNotEmpty()}
+            assertArrayEquals(photo,model.previewFile!!.readBytes())
+            compose.onNodeWithContentDescription("关闭预览").performClick()
+            until{model.previewKind==null}
+        }
+        assertEquals(listOf("open","open"),steps)
+        assertEquals(1,imageReads.size)
+        assertEquals(512*1024,imageReads.single().getInt("maxBytes"))
+        photoId="d".repeat(32)
+        photo=fixture("desktop-attachment-keyboard.jpg")
+        tapMarkdown()
+        assertArrayEquals(photo,model.previewFile!!.readBytes())
+        assertEquals(2,imageReads.size)
+        compose.runOnUiThread{model.closePreview()}
+        directResult="denied"
+        tapMarkdown()
+        assertNull(model.previewFile)
+        assertEquals("denied",model.fileLinkIssue?.code)
+        assertEquals(2,imageReads.size)
+    }
+
+    @Test fun thumbnailAndFullPreviewShareBytesButRefuseStaleGrantsAndOtherThreads(){
+        photo=fixture()
+        start()
+        val picture=artifact()
+        kotlinx.coroutines.runBlocking{model.attachmentBitmap(picture)}
+        compose.runOnUiThread{model.preview(picture)}
+        until{model.previewFile!=null&&!model.previewLoading}
+        assertArrayEquals(photo,model.previewFile!!.readBytes())
+        assertEquals(1,imageReads.count{!it.optBoolean("verifyOnly")})
+        assertEquals(1,imageReads.count{it.optBoolean("verifyOnly")})
+        verify=false
+        compose.runOnUiThread{model.closePreview();model.preview(picture)}
+        until{!model.previewLoading}
+        assertNull(model.previewFile)
+        assertNotNull(model.previewError)
+        assertEquals(1,imageReads.count{!it.optBoolean("verifyOnly")})
+        verify=true
+        compose.runOnUiThread{model.openThread(thread("qa-other"))}
+        until{model.snapshot?.optJSONObject("thread")?.optString("id")=="qa-other"&&!model.loadingThread}
+        compose.runOnUiThread{model.preview(picture)}
+        until{model.previewFile!=null&&!model.previewLoading}
+        assertEquals("qa-other",imageReads.last().getString("threadId"))
+        assertFalse(imageReads.last().optBoolean("verifyOnly"))
+    }
+
+    @Test fun incompletePhotoNeverEntersCacheAndLegacyDesktopUsesDefaultChunkSize(){
+        photo=fixture()
+        photoCapabilities=false
+        truncated=true
+        start()
+        val picture=artifact()
+        compose.runOnUiThread{model.preview(picture)}
+        until{!model.previewLoading}
+        assertNull(model.previewFile)
+        assertNotNull(model.previewError)
+        truncated=false
+        compose.runOnUiThread{model.preview(picture)}
+        until{model.previewFile!=null&&!model.previewLoading}
+        assertArrayEquals(photo,model.previewFile!!.readBytes())
+        assertTrue(imageReads.none{it.has("maxBytes")||it.has("verifyOnly")})
+        assertEquals(2,imageReads.count{it.getInt("offset")==0})
+    }
+
+    @Test fun photoRequestsCoalesceAndCachedBytesNeverCrossConnectionsOrComputers(){
+        direct=true
+        delayed=true
+        photo=fixture()
+        start(secondComputer=true)
+        tapMarkdown(holdReply=true)
+        compose.runOnUiThread{repeat(3){model.openAssistantLink(link)}}
+        delayed=false
+        respond(checkNotNull(waiting))
+        until{model.previewFile!=null&&!model.previewLoading}
+        assertEquals(listOf("open"),steps)
+        assertEquals(1,imageReads.size)
+        compose.runOnUiThread{model.closePreview()}
+        val reads=calls.count{it.optString("action")=="thread.read"}
+        socket.send(JSONObject().put("type","status").put("peerOnline",false).toString())
+        until{!model.connected}
+        socket.send(JSONObject().put("type","status").put("peerOnline",true).toString())
+        until{model.connected&&!model.loadingThread&&calls.count{it.optString("action")=="thread.read"}>reads}
+        tapMarkdown()
+        assertEquals(2,imageReads.size)
+        assertFalse(imageReads.last().optBoolean("verifyOnly"))
+        compose.runOnUiThread{assertTrue(model.switchComputer(otherHost))}
+        until{model.connected&&model.threads.size==2}
+        compose.runOnUiThread{model.openThread(thread("qa-link"))}
+        until{!model.loadingThread&&model.snapshot!=null}
+        val picture=artifact()
+        compose.runOnUiThread{repeat(3){model.preview(picture)}}
+        until{model.previewFile!=null&&!model.previewLoading}
+        assertEquals(3,imageReads.size)
+        assertFalse(imageReads.last().optBoolean("verifyOnly"))
+        assertArrayEquals(photo,model.previewFile!!.readBytes())
     }
 
     @Test fun assistantTapOpensPdfOnceWhileInlineImagesOnlyCheck(){

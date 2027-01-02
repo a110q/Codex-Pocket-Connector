@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { digest } from './protocol.mjs';
+import { inlineImageIdentity, isUploadImage, uploadCandidates } from './image-uploads.mjs';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { DesktopAdapter, FramedSocket, normalizeSnapshot, normalizeThreadSettings, normalizeQueuedMessages, orderedTurns, normalizeProjectMembership, normalizeLocalProjectHost, checkContinuation, confirmedModelSettings, settingsNotSubmitted } from './desktop-adapter.mjs';
@@ -41,12 +42,14 @@ function queuedPhoto(part, cwd) {
       !/\.(?:png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file) || typeof cwd !== 'string' || !path.isAbsolute(cwd)) return false;
   const inside = (base, target) => {
     const rel = path.relative(base, target);
-    return rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+    return rel && !rel.split(path.sep).some(part => part.startsWith('.')) && !path.isAbsolute(rel);
   };
-  if (!inside(cwd, file)) return false;
+  // A project can include the connector's data directory. Its private images
+  // still need the upload binding and cannot be regular project attachments.
+  if (!inside(cwd, file) || (isUploadImage(file) && path.basename(path.dirname(file)).toLowerCase() === 'image-uploads')) return false;
   try {
     const root = realpathSync(cwd);
-    if (root === path.parse(root).root || root === os.homedir() || !inside(root, realpathSync(file))) return false;
+    if (root === path.parse(root).root || root === os.homedir() || realpathSync(file) !== path.resolve(root,path.relative(cwd,file))) return false;
     const stat = lstatSync(file);
     return stat.isFile() && stat.size <= 100 * 1024 * 1024;
   } catch { return false; }
@@ -263,16 +266,19 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.sharedConnecting = connecting;
     try { return await connecting; } finally { if (this.sharedConnecting === connecting) this.sharedConnecting = null; }
   }
-  async attachSharedThread(threadId, { recover = false, writerChanged = false, restoreIdle = false } = {}) {
+  async attachSharedThread(threadId, { recover = false, writerChanged = false, restoreIdle = false, originalBeforeConnect } = {}) {
     if (this.ownedThreads.has(threadId)) return false;
     while (this.sharedAttachments.has(threadId)) {
       const pending = this.sharedAttachments.get(threadId);
       // A history read started before writer discovery is not a fresh check.
       if (!writerChanged && !restoreIdle) return pending.catch(() => false);
-      if (await pending) return true;
+      if (await pending && !originalBeforeConnect) return true;
     }
     const attaching = (async () => {
-      const client = await this.connectSharedDesktop({ recover: recover || this.sharedThreads.has(threadId), writerChanged: writerChanged || restoreIdle });
+      // Once an existing conversation established the shared connection,
+      // other loaded conversations can use it too. Do not open a new service
+      // just to read history or change the route for newly created chats.
+      const client = await this.connectSharedDesktop({ recover: recover || !!this.sharedDesktop, writerChanged: writerChanged || restoreIdle });
       if (!client) return false;
       const stage = client.controlSocket ? 'shared-socket' : 'shared-proxy';
       const current = () => this.ready && this.sharedDesktop === client;
@@ -280,27 +286,30 @@ export class StandaloneAdapter extends DesktopAdapter {
       try {
         // A daemon may belong to an unrelated CLI session. Its existence alone
         // must never be treated as proof that it holds this desktop conversation.
+        if (originalBeforeConnect && (!client.controlSocket || !await this.options.verifyDesktopSocket(client.controlSocket) || !current())) return false;
         const loaded = await client.pages('thread/loaded/list');
         if (!current()) return false;
         let original;
-        if (!loaded.includes(threadId)) {
-          this.forgetSharedThread(threadId, client);
+        const alreadyLoaded = loaded.includes(threadId);
+        if (!alreadyLoaded) this.forgetSharedThread(threadId, client);
+        if (!alreadyLoaded || originalBeforeConnect) {
           // A newly reopened desktop may have no tabs loaded. Only an explicit
           // send or settings change may load an idle original on the verified desktop connection.
           if (!restoreIdle || !client.controlSocket || !this.options.verifyDesktopSocket ||
-              !await this.options.verifyDesktopSocket(client.controlSocket) || !current()) {
+              (!originalBeforeConnect && !await this.options.verifyDesktopSocket(client.controlSocket)) || !current()) {
             this.emit('diagnostic', { event: 'desktop.shared.thread.unavailable', details: { stage } });
             return false;
           }
           restoring = true;
           original = await this.storedState(threadId, this.server);
-          if (threadHasActiveWork(original) || (original.hostId ?? 'local') !== 'local' || original.ephemeral ||
+          if ((originalBeforeConnect && (original.path !== originalBeforeConnect.path || original.cwd !== originalBeforeConnect.cwd)) ||
+              threadHasActiveWork(original) || awaitingApproval(original.status) || (original.hostId ?? 'local') !== 'local' || original.ephemeral ||
               original.archived || original.canAcceptDirectInput === false) throw this.ownerUnavailable(threadId);
           const { thread } = await client.request('thread/read', { threadId, includeTurns: false });
           if (!current() || original.id !== threadId || thread?.id !== threadId || !original.path ||
               thread.path !== original.path || !original.cwd || thread.cwd !== original.cwd ||
-              (thread.hostId ?? 'local') !== 'local' || thread.ephemeral || thread.archived ||
-              threadHasActiveWork(thread) || thread.canAcceptDirectInput === false) {
+              (thread.hostId ?? 'local') !== 'local' || thread.ephemeral || isArchived(thread) ||
+              threadHasActiveWork(thread) || awaitingApproval(thread.status) || thread.canAcceptDirectInput === false) {
             throw new Error('无法核对电脑上的原对话。');
           }
         }
@@ -853,7 +862,10 @@ export class StandaloneAdapter extends DesktopAdapter {
       if (!row?.clientUserMessageId || !Array.isArray(row.input) || message.status !== 'queued' || state?.archived || state?.ephemeral) return message;
       const queueVersion = digest(JSON.stringify([this.queueSessions.get(server), threadId, row.id, row.clientUserMessageId, row.input, row.responsesapiClientMetadata]));
       const queueActions = ['remove'];
-      const photos = row.input.filter(part => part?.type === 'localImage').slice(0, 8).filter(part => queuedPhoto(part, cwd));
+      const localImages = row.input.filter(part => part?.type === 'localImage' && typeof part.path === 'string').slice(0, 8);
+      const photos = localImages.filter(part => queuedPhoto(part, cwd));
+      const uploads = localImages.filter(part => !photos.includes(part) && isUploadImage(part.path)).map(part => part.path);
+      uploads.push(...row.input.filter(part => part?.type === 'image').slice(0,4).map(inlineImageIdentity).filter(Boolean));
       const attachments = [...new Set(photos.map(part => part.path))].map(path => ({type:'image',path}));
       const input = row.input.find(part => part?.type === 'text');
       // The phone edits only a single plain text part. Photos stay in the
@@ -866,7 +878,8 @@ export class StandaloneAdapter extends DesktopAdapter {
           if (state.historyMode === 'paginated') queueActions.push('side');
         }
       }
-      return { ...message, queueVersion, queueActions, ...(attachments.length ? {attachments} : {}) };
+      return { ...message, queueVersion, queueActions, ...(attachments.length ? {attachments} : {}),
+        ...(uploads.length ? {[uploadCandidates]:uploads} : {}) };
     });
   }
   async manageQueue({threadId, queuedSubmissionId, operation, version, expectedTurnId, text}) {
@@ -987,7 +1000,22 @@ export class StandaloneAdapter extends DesktopAdapter {
     state.latestThreadSettings = { model: response.model, effort: response.reasoningEffort, approvalPolicy: response.approvalPolicy, approvalsReviewer: response.approvalsReviewer, activePermissionProfile: response.activePermissionProfile, sandboxPolicy: response.sandbox, collaborationMode: response.collaborationMode };
     this.states.set(value.id, state);
   }
-  async resume(threadId, { restoreIdle = false } = {}) {
+  async openForOriginal(state) {
+    if (!state.path || !state.cwd || state.ephemeral || (state.hostId ?? 'local') !== 'local' ||
+        state.canAcceptDirectInput === false || threadHasActiveWork(state) || awaitingApproval(state.status) ||
+        this.hasPendingApproval(state.id)) throw this.ownerUnavailable(state.id);
+    // The connector checks the remembered opt-in and the selected application.
+    // Share a single launch between simultaneous actions on different chats.
+    if (!this.sharedOpening) {
+      this.sharedOpening = Promise.resolve().then(() => this.options.openSharedIfAllowed())
+        .catch(() => 'unconfirmed').finally(() => { this.sharedOpening = null; });
+    }
+    const result = await this.sharedOpening;
+    if (result === null) return this.options.desktopControlState();
+    if (result === 'connected' || result === 'running') return result;
+    throw notSubmitted(Object.assign(new Error('对话控制连接不可用'), { controlState:'open-failed' }));
+  }
+  async resume(threadId, { restoreIdle = false, allowLaunch = false } = {}) {
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
     if (this.ownedThreads.has(threadId)) return;
     if (await this.attachSharedThread(threadId, { recover: true, restoreIdle })) return;
@@ -997,11 +1025,25 @@ export class StandaloneAdapter extends DesktopAdapter {
     // A private resume itself takes the desktop's write lock, even if no turn
     // follows. While the GUI is open, use only its existing writer or its queue.
     if (this.options.desktopControlState) {
-      const desktop = await this.options.desktopControlState();
+      const session = this.queueUnsupportedServers;
+      let desktop = await this.options.desktopControlState();
+      if (!this.ready || session !== this.queueUnsupportedServers) throw this.ownerUnavailable(threadId);
+      if (allowLaunch && restoreIdle && this.options.sharedDesktop !== false &&
+          (this.options.platform ?? process.platform) === 'darwin' && this.options.openSharedIfAllowed &&
+          (desktop === 'closed' || this.sharedOpening)) {
+        desktop = await this.openForOriginal(state);
+        if (!this.ready || session !== this.queueUnsupportedServers) throw this.ownerUnavailable(threadId);
+      }
+      // The socket may have appeared after the initial probe, with or without
+      // a launch. Rediscover the original once, before submitting any mutation.
+      if (restoreIdle && desktop === 'connected' && await this.attachSharedThread(threadId, {
+        recover:true, writerChanged:true, restoreIdle:true, originalBeforeConnect:state,
+      })) return;
       if (desktop !== 'closed') {
-        if (desktop === 'running') throw Object.assign(notSubmitted(new Error('对话控制连接不可用')), { desktopOwned: true });
         // Never downgrade a failed shared join to a private writer or queue.
-        throw notSubmitted(new Error('对话控制连接不可用'));
+        throw Object.assign(notSubmitted(new Error('对话控制连接不可用')), {
+          desktopOwned: desktop === 'running', controlState: desktop === 'connected' ? 'unavailable' : desktop,
+        });
       }
     }
     const server = await this.createThreadServer(); let result;
@@ -1014,8 +1056,8 @@ export class StandaloneAdapter extends DesktopAdapter {
     this.ownedThreads.add(threadId); this.rememberSettings(result);
     this.scheduleRelease(threadId);
   }
-  async sendMessage(args) {
-    return this.withThread(args.threadId, () => this.sendMessageLocked(args));
+  async sendMessage(args, { allowLaunch = true } = {}) {
+    return this.withThread(args.threadId, () => this.sendMessageLocked(args, false, allowLaunch));
   }
   async confirmMessage({ threadId, clientUserMessageId }) {
     if (!threadId || !clientUserMessageId) return null;
@@ -1137,7 +1179,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (mode === 'queue') return this.addToQueue(server, threadId, input, clientUserMessageId, true);
     return server.request('turn/steer', { threadId, expectedTurnId, input, clientUserMessageId });
   }
-  async sendMessageLocked(args, explicit = false) {
+  async sendMessageLocked(args, explicit = false, allowLaunch = false) {
     let threadId, text;
     try {
       if (!this.ready) throw new Error('Codex 连接已关闭，消息尚未发送。');
@@ -1153,7 +1195,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     if (!this.ready) throw notSubmitted(new Error('Codex 连接已关闭，消息尚未发送。'));
     let owner = !this.ownedThreads.has(threadId) && !shared ? await this.desktopOwner(threadId, 'local', { interactive: true }) : null;
     if (!owner && !shared) {
-      try { await this.resume(threadId, { restoreIdle: !!this.options.verifyDesktopSocket }); }
+      try { await this.resume(threadId, { restoreIdle: !!this.options.verifyDesktopSocket, allowLaunch }); }
       catch (error) {
         // A refused resume has not submitted a turn. The desktop may have
         // opened the chat after discovery, or its IPC may just have reconnected.
@@ -1321,6 +1363,16 @@ export class StandaloneAdapter extends DesktopAdapter {
     const threadId = string(args.threadId, '对话 ID', 200);
     if (Object.keys(args).some(key => !['threadId','hostId','model','reasoningEffort','permissionMode','turnId'].includes(key))) throw new Error('不支持的设置字段');
     if (Object.hasOwn(args, 'turnId')) string(args.turnId, '任务 ID', 256);
+    // Reject invalid changes before they can open a desktop or load a tab.
+    const settings = {};
+    if (Object.hasOwn(args, 'model')) { if (!this.models.some(m => m.id === args.model)) throw new Error('模型不可用'); settings.model = args.model; }
+    if (Object.hasOwn(args, 'reasoningEffort')) {
+      if (args.reasoningEffort !== null && !this.models.some(m => (!settings.model || m.id === settings.model) &&
+          m.reasoningEfforts.includes(args.reasoningEffort))) throw new Error('思考强度不可用');
+      settings.effort = args.reasoningEffort;
+    }
+    if (Object.hasOwn(args, 'permissionMode')) { if (typeof args.permissionMode !== 'string' || !Object.hasOwn(modes, args.permissionMode)) throw new Error('权限模式无效'); Object.assign(settings, modes[args.permissionMode]); }
+    if (!Object.keys(settings).length) throw new Error('没有要修改的设置');
     if (!this.ownedThreads.has(threadId) && !await this.attachSharedThread(threadId, { recover: !!args.turnId })) {
       const owner = knownOwner ?? await this.desktopOwner(threadId, args.hostId, { interactive: true });
       if (owner) return { owner };
@@ -1329,7 +1381,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     // A turn-specific action must not load an idle tab in between the
     // initial join and checking that exact turn. Its writer is already known.
     try {
-      if (!args.turnId) await this.resume(threadId, { restoreIdle: !!this.options.verifyDesktopSocket });
+      if (!args.turnId) await this.resume(threadId, { restoreIdle: !!this.options.verifyDesktopSocket, allowLaunch:true });
     } catch (error) {
       // Discovery and joining an existing writer are safe before the first
       // settings write. Never retry the update itself or take over a live turn.
@@ -1340,20 +1392,27 @@ export class StandaloneAdapter extends DesktopAdapter {
         throw new Error('对话控制连接不可用');
       }
     }
-    const settings = {};
-    if (Object.hasOwn(args, 'model')) { if (!this.models.some(m => m.id === args.model)) throw new Error('模型不可用'); settings.model = args.model; }
-    if (Object.hasOwn(args, 'reasoningEffort')) {
-      const model = this.models.find(m => m.id === (args.model ?? this.states.get(args.threadId)?.latestThreadSettings?.model));
-      if (args.reasoningEffort !== null && !model?.reasoningEfforts.includes(args.reasoningEffort)) throw new Error('思考强度不可用');
-      settings.effort = args.reasoningEffort;
+    if (!settings.model && settings.effort != null) {
+      const current = this.states.get(threadId)?.latestThreadSettings?.model;
+      if (!this.models.find(m => m.id === current)?.reasoningEfforts.includes(settings.effort)) throw new Error('思考强度不可用');
     }
-    if (Object.hasOwn(args, 'permissionMode')) { if (typeof args.permissionMode !== 'string' || !Object.hasOwn(modes, args.permissionMode)) throw new Error('权限模式无效'); Object.assign(settings, modes[args.permissionMode]); }
-    if (!Object.keys(settings).length) throw new Error('没有要修改的设置');
     return { server: this.serverFor(threadId), settings };
   }
   async updateSettingsLocked(args, knownOwner) {
     const { owner, server, settings } = await this.prepareLocalSettings(args, knownOwner)
-      .catch(error => { throw settingsNotSubmitted(error); });
+      .catch(async error => {
+        const refusal = settingsNotSubmitted(error);
+        if (refusal.message === '对话控制连接不可用') {
+          refusal.desktopPlatform = this.options.platform ?? process.platform;
+          let status = error.controlState;
+          if (!status && this.options.desktopControlState) {
+            try { status = await this.options.desktopControlState(); } catch { status = 'unconfirmed'; }
+          }
+          refusal.controlState = status === 'connected' ? 'unavailable' :
+            ['running','unconfirmed','unavailable','open-failed'].includes(status) ? status : 'unsupported';
+        }
+        throw refusal;
+      });
     if (owner) {
       // The legacy desktop follower can save thread defaults only.
       const { turnId, ...defaults } = args;
@@ -1395,8 +1454,12 @@ export class StandaloneAdapter extends DesktopAdapter {
       if (live?.status === 'applied') return { ...result, activeTurn: 'applied', turnId: args.turnId };
       if (live?.status === 'targetUnavailable') return { ...result, activeTurn: 'ended' };
     } catch (error) {
+      // A different tool review requirement is a definitive refusal for
+      // this turn. Keep the verified defaults without retrying the mutation.
+      const reviewMismatch = error.code === -32600 &&
+        error.message === 'the destination changes the admitted node REPL review requirement';
       if (!error.uncertain && (methodUnavailable(error, 'turn/settings/update') ||
-          error.message?.includes('step_model_switching'))) return { ...result, activeTurn: 'unsupported' };
+          reviewMismatch || error.message?.includes('step_model_switching'))) return { ...result, activeTurn: 'unsupported' };
     }
     return { ...result, activeTurn: 'unconfirmed' };
   }
@@ -1773,7 +1836,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     const instruction=string(labels[target.type],'审查说明',10000);
     // Send through the current writer, including desktop-owned conversations.
     // This is the same turn/start workflow used by the installed desktop review UI.
-    return this.sendMessage({...args,text:`请进行代码审查。${instruction}\n只报告可操作的问题，注明严重程度、文件与行号，解释影响并给出修复建议。不要直接修改文件。`,fileReferences:[],files:[],imagePaths:[]});
+    return this.sendMessage({...args,text:`请进行代码审查。${instruction}\n只报告可操作的问题，注明严重程度、文件与行号，解释影响并给出修复建议。不要直接修改文件。`,fileReferences:[],files:[],imagePaths:[]}, {allowLaunch:false});
   }
   async call(action, args = {}) {
     if (action === 'thread.settings.fork') throw notSubmitted(new Error('仅支持在原对话修改设置。'));

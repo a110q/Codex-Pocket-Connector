@@ -499,6 +499,8 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val hasLater=history?.optBoolean("hasLater")==true
     val stoppedId=stoppedTurnId(snapshot)
     val queued=messages.any{it.optString("type")=="queuedUserMessage"}
+    val waitingForDesktop=activity==ThreadActivity.IDLE && snapshot?.optBoolean("live",true)==false &&
+        snapshot.optString("sendAccess")=="verify" && stoppedId==null
     val accepted=model.continuationAccepted
     val continueOnComputer=readOnly || snapshot?.optBoolean("live",true)==false || queued
     val queueUnavailable=snapshot?.optBoolean("queueUnavailable")==true
@@ -676,6 +678,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             val stateLabel=if(snapshot!=null && (model.connected || model.pendingOperation==null)){
                 val taskLabel=when{
                     activity.actionable->activity.label
+                    queued && waitingForDesktop && messages.any{it.optString("type")=="queuedUserMessage" && it.optString("status","queued")=="queued"}->"等待接收"
                     queued->"已排队"
                     accepted->"已发送"
                     stoppedId!=null->"已停止"
@@ -778,6 +781,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                             showAuthor=message in firstReplies,
                             timelineStart=message===block.records.first(),
                             timelineEnd=message===block.records.last() && !(block===liveGroup && adjacentApproval && !showArtifacts),
+                            waitingForDesktop=waitingForDesktop,
                             queueControls={QueueControls(model,message,activeId){focus.clearFocus();prompt=it}},
                             images={
                                 val pictures=message.displayImages(artifacts)
@@ -838,7 +842,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 when{
                     pendingMessage!=null->ReceiptLine("送达待核对，暂勿重发",pending=true)
                     receipt?.rejected==true->ReceiptLine("未发送",rejected=true)
-                    receipt?.queued==true->ReceiptLine("已加入电脑队列",pending=true)
+                    receipt?.queued==true->ReceiptLine(if(waitingForDesktop)"已交给电脑，等待原对话接收" else "已加入电脑队列",pending=true)
                     else->ReceiptLine("电脑已接收")
                 }
             }

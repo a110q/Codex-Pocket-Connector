@@ -207,3 +207,30 @@ test('only explicit document outputs in assistant prose can be opened without a 
     assert.equal(files.documents.request,null);
   }
 });
+
+test('explicit cross-directory photos require a matching real image and assistant output',t=>{
+  const samples={png:'89504e470d0a1a0a',jpg:'ffd8ff',jpeg:'ffd8ff',webp:'524946460000000057454250',gif:'474946383961'};
+  for (const [ext,header] of Object.entries(samples)) {
+    const {lookup,args,snapshot,file,files}=fixture(t,ext);
+    delete snapshot.thread.cwd;
+    assert.equal(lookup('open').issue.code,'outside');
+    writeFileSync(file,Buffer.from(header,'hex'));
+    assert.equal(lookup('request').issue.code,'outside');
+    const answer=snapshot.messages[0].text;
+    for (const text of [answer.replace('[','!['),'`'+answer+'`']) {
+      snapshot.messages[0].text=text;
+      assert.equal(lookup('open').issue.code,'unlinked');
+    }
+    snapshot.messages=[{role:'user',text:answer}];
+    assert.equal(lookup('open').issue.code,'unlinked');
+    snapshot.messages=[{role:'assistant',text:answer}];
+    const {artifact}=lookup('open');
+    assert.equal(artifact.mime,'image/'+(ext==='jpg'?'jpeg':ext));
+    assert.equal(files.documents.request,null);
+    assert.equal(lookup('open').artifact.id,artifact.id);
+    const read={...args,artifactId:artifact.id,verifyOnly:true};
+    assert.deepEqual(files.read(read),{verified:true,total:header.length/2});
+    files.resetDocuments();
+    assert.throws(()=>files.read(read),/授权/);
+  }
+});
