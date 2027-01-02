@@ -163,6 +163,13 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private var pendingCompletion:Pair<String,(JSONObject)->Unit>?=null
     val canSwitchComputer get()=!busy||pendingOperation!=null
     var appearance by mutableStateOf(saved.optString("appearance", "system")); private set
+    var showContextUsage by mutableStateOf(saved.optBoolean("showContextUsage")); private set
+    fun toggleContextUsage() {
+        showContextUsage = !showContextUsage
+        saved.put("showContextUsage",showContextUsage)
+        persist()
+        if (showContextUsage) refreshSelectedSnapshot(force=true)
+    }
     private var drafts by mutableStateOf(DraftBook(saved.optJSONObject("drafts")?.let { obj -> obj.keys().asSequence().associateWith { obj.optString(it) } }.orEmpty()))
     var draft: String
         get() = selected?.let { drafts.text(it.optString("hostId", "local"), it.optString("id")) }.orEmpty()
@@ -509,7 +516,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     private data class SummaryUpdate(val metadata:JSONObject,val version:Long,val source:String,val stream:String,val revision:Long?)
     private val summaryUpdates=mutableMapOf<String,SummaryUpdate>()
     private val summaryRuntime=mutableMapOf<String,JSONObject>()
-    private val runtimeFields=listOf("status","threadRuntimeStatus","activeFlags","activeTurnId","lastTurnId","lastTurnStatus","lastTurnCompletedAt","runtimeInvalidated")
+    private val turnFields=listOf("activeTurnId","lastTurnId","lastTurnStatus","lastTurnCompletedAt","interruptionReason")
+    private val runtimeFields=listOf("status","threadRuntimeStatus","activeFlags","runtimeInvalidated")+turnFields
     private var runtimeStream=""
     private var runtimeRevision=-1L
     private val retiredRuntimeStreams=mutableSetOf<String>()
@@ -874,7 +882,8 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
                     if(merged!==metadata){
                         changed=threadActivity(metadata)!=threadActivity(merged) ||
                             metadata.turnIdOrNull("lastTurnId")!=merged.turnIdOrNull("lastTurnId") ||
-                            metadata.optString("lastTurnStatus")!=merged.optString("lastTurnStatus")
+                            metadata.optString("lastTurnStatus")!=merged.optString("lastTurnStatus") ||
+                            metadata.optString("interruptionReason")!=merged.optString("interruptionReason")
                         snapshot=JSONObject(current.toString()).put("thread",merged)
                     }
                 }
@@ -891,6 +900,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         if(sameTurn && threadActivity(previous)==ThreadActivity.IDLE && threadActivity(metadata)==ThreadActivity.IDLE &&
             !metadata.has("lastTurnStatus") && previous.turnIdOrNull("lastTurnId")!=null){
             merged.put("lastTurnId",previous.opt("lastTurnId")).put("lastTurnStatus",previous.opt("lastTurnStatus"))
+                .put("interruptionReason",previous.opt("interruptionReason"))
         }
         return merged
     }
@@ -906,7 +916,7 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             JSONObject().put("status","unknown").put("runtimeInvalidated",true).also{summaryRuntime[key]=it}
         }else if(activity!=ThreadActivity.UNKNOWN){
             JSONObject().put("status",activity.wireStatus).also{value->
-                listOf("activeTurnId","lastTurnId","lastTurnStatus","lastTurnCompletedAt").forEach{field->if(thread.has(field))value.put(field,thread.opt(field))}
+                turnFields.forEach{field->if(thread.has(field))value.put(field,thread.opt(field))}
                 val status=(thread.optJSONObject("status")?:thread.optJSONObject("threadRuntimeStatus"))?.optString("type")?:thread.optString("status")
                 if(status in listOf("completed","interrupted","stopped","cancelled"))value.put("lastTurnStatus",status)
                 if(!activity.inFlight)value.remove("activeTurnId")
@@ -953,32 +963,35 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
     }
     // A stored fallback is readable but has no live subscription. Re-read only
     // the selected chat after silence, retry sequentially, and stop in background.
-    fun refreshSelectedSnapshot(force:Boolean=false) {
+    fun refreshSelectedSnapshot(force:Boolean=false,refreshSettings:Boolean=false) {
         val thread=selected?:return
         val current=snapshot
         if(!foreground||!connected||loadingThread||loadingHistory||chatSyncRequest!=null)return
         val activity=threadActivity(current?.optJSONObject("thread")?:thread,current?.optJSONArray("requests"))
         val degraded=current?.optBoolean("live",true)==false||chatSyncIssue!=null
         val awaitingChange=activity.inFlight || stoppedTurnId(current)!=null ||
+            current?.optJSONObject("thread")?.has("interruptionReason")==true ||
             current?.optJSONArray("messages").objects().any{it.optString("type")=="queuedUserMessage"}
         if(!force&&!degraded&&!continuationAccepted&&(!awaitingChange||android.os.SystemClock.elapsedRealtime()-lastChatSnapshotAt<5000))return
-        readSelectedChat(thread,tailOnly=true)
+        readSelectedChat(thread,tailOnly=true,refreshSettings=refreshSettings)
     }
-    private fun readSelectedChat(thread:JSONObject,tailOnly:Boolean,continueId:String?=null){
+    private fun readSelectedChat(thread:JSONObject,tailOnly:Boolean,continueId:String?=null,refreshSettings:Boolean=false){
         val token=Any();val computer=computerGeneration;val identity=threadIdentity(thread);val version=summaryVersion
         val liveBefore=liveChatUpdates
         val recovering=chatSyncIssue!=null||snapshot?.optBoolean("live",true)==false||
             ownerRefusal?.first==identity
         val args=JSONObject().put("threadId",thread.getString("id")).put("hostId",thread.optString("hostId","local"))
             .put("refreshLive",true)
+        if(showContextUsage)args.put("includeContextUsage",true)
         if(tailOnly)args.put("tailOnly",true) else loadingThread=true
         if(recovering)args.put("recoverLive",true)
+        if(refreshSettings)args.put("refreshSettings",true)
         chatSyncRequest=token;checkingContinuation=continueId!=null
         request("thread.read",args){r,e->
             if(chatSyncRequest!==token||computerGeneration!=computer||selected?.let(::threadIdentity)!=identity)return@request
             chatSyncRequest=null;loadingThread=false;checkingContinuation=false
             // A live push may win the race with a slow history read or its timeout.
-            if(liveChatUpdates!=liveBefore && (e!=null || r?.optBoolean("live",true)!=true ||
+            if(liveChatUpdates!=liveBefore && (refreshSettings || e!=null || r?.optBoolean("live",true)!=true ||
                 r.optString("source")!=snapshot?.optString("source") || r.optString("streamId")!=snapshot?.optString("streamId")))return@request
             if(e!=null||r==null){
                 chatSyncIssue="读取失败，手机会自动重试。"
@@ -1005,11 +1018,15 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
         val finished=readId!=null && (stoppedTurnId(value)!=null || thread.optString("lastTurnStatus")=="completed") &&
             (activeId==null || activeId==readId) && cached?.let { threadActivity(it).waiting }!=true
         val newTurn=readId!=null && readId!=cached?.turnIdOrNull("lastTurnId") && cached?.let{threadActivity(it).inFlight}!=true
+        // Rechecking the same turn can find its original writer still running.
+        // A cached interruption hint must not override that live observation.
+        val liveRecheck=cached?.has("interruptionReason")==true && value.optBoolean("live") &&
+            (threadActivity(thread).inFlight || threadActivity(thread)==ThreadActivity.ERROR)
         val liveCompletion=value.optBoolean("live",true) && activityForStatus(thread.optJSONObject("status")?.optString("type")
             ?: thread.optJSONObject("threadRuntimeStatus")?.optString("type") ?: thread.optString("status"))==ThreadActivity.IDLE &&
             pendingThreadRequests(value.optJSONArray("requests")).isEmpty() && cached?.let { threadActivity(it).inFlight }==true
         val metadata=update?.takeIf{it.version>version}?.metadata ?: when {
-            liveCompletion || finished || newTurn || pendingThreadRequests(value.optJSONArray("requests")).isNotEmpty() -> null
+            liveRecheck || liveCompletion || finished || newTurn || pendingThreadRequests(value.optJSONArray("requests")).isNotEmpty() -> null
             preserveRuntime -> cached
             else -> update?.takeIf{it.source=="desktop-runtime"}?.metadata
         }
@@ -1049,6 +1066,12 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             if(!stale){value.put("history",next.optJSONObject("history"));value.put("historyComplete",next.optBoolean("historyComplete"))}
         } else next
         accepted.optJSONObject("thread")?.let{accepted.put("thread",normalizeLocalThreadHost(it))}
+        // A settings or progress event can omit the optional count. Keep only
+        // this chat's last measurement, clearly marked as historical.
+        if (showContextUsage && same && !accepted.optJSONObject("tokenUsage").hasContextCount()) {
+            val last = current?.optJSONObject("tokenUsage")
+            if (last.hasContextCount()) accepted.put("tokenUsage", JSONObject(last.toString()).put("source","last-known"))
+        }
         accepted.put("messages", JSONArray(merged.map { it.value }))
         accepted.optJSONObject("history")?.apply {
             put("before", merged.firstOrNull()?.key ?: JSONObject.NULL);put("after",merged.lastOrNull()?.key?:JSONObject.NULL)
@@ -1416,9 +1439,10 @@ class PocketModel(private val context: Context,filename:String="pocket-state.enc
             result.optString("threadId").takeIf { it.isNotBlank() }?.let { id -> openThread(JSONObject().put("id", id).put("title", text.take(40)).put("hostId", result.optString("hostId", "local"))) }
         }
     }
-    private fun canContinue(thread:JSONObject,turnId:String):Boolean {
+    internal fun canContinue(thread:JSONObject,turnId:String):Boolean {
         val current=snapshot?:return false
-        return foreground && connected && chatSendAccess!=ChatSendAccess.READ_ONLY && !busy && !checkingContinuation && !loadingThread && !loadingHistory &&
+        return foreground && connected && snapshotFresh && currentSettings?.active!=true &&
+            chatSendAccess!=ChatSendAccess.READ_ONLY && chatSendAccess!=ChatSendAccess.REFUSED && !busy && !checkingContinuation && !loadingThread && !loadingHistory &&
             pendingOperation==null && chatSyncIssue==null && !continuationAccepted && !thread.optBoolean("archived") &&
             thread.optString("managementStatus")!="pending" && current.optJSONObject("thread")?.let(::threadIdentity)==threadIdentity(thread) &&
             current.optBoolean("live",true) && !current.optBoolean("queueUnavailable") && stoppedTurnId(current)==turnId &&

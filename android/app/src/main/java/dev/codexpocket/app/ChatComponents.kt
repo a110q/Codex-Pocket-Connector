@@ -212,16 +212,46 @@ internal fun ChatCopyAction(label: String, text: String, partial: Boolean = fals
     }
 }
 
-@Composable internal fun StoppedTask(durationMs:Long?,nextStep:String?){
+@Composable internal fun StoppedTask(
+    pause:TaskPause, durationMs:Long?, nextStep:String, collapsed:Boolean, onCollapse:(Boolean)->Unit,
+    canAct:Boolean, onContinue:(()->Unit)?, onRefresh:()->Unit
+){
     val elapsed=when {
         durationMs==null || durationMs<0 -> ""
         durationMs<1000 -> "，用时不到 1 秒"
         durationMs<60000 -> "，已用时 ${durationMs/1000} 秒"
         else -> "，已用时 ${durationMs/60000} 分 ${durationMs/1000%60} 秒"
     }
-    Column(Modifier.padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-        Text("任务已停止$elapsed",fontSize=13.sp,color=PocketPalette.muted)
-        nextStep?.let{Text(it,fontSize=13.sp,color=PocketPalette.muted)}
+    val colors=PocketWorkspaceColors
+    val tint=if(pause.interrupted)colors.waiting else colors.ink
+    val title="任务${pause.label}"
+    if(collapsed){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text(title,Modifier.weight(1f),fontSize=13.sp,color=tint)
+            TextButton(onClick={onCollapse(false)}){Text("查看选项")}
+        }
+        return
+    }
+    Surface(Modifier.fillMaxWidth(),color=if(pause.interrupted)colors.waitingFace else colors.control,shape=RoundedCornerShape(14.dp)){
+        Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                CompositionLocalProvider(LocalContentColor provides tint){
+                    PocketIcon(if(pause.interrupted)"异常" else "时钟",Modifier.size(18.dp))
+                }
+                Text(title+elapsed,Modifier.semantics{liveRegion=LiveRegionMode.Polite},
+                    fontWeight=FontWeight.SemiBold,fontSize=14.sp,color=tint)
+            }
+            Text(nextStep,fontSize=13.sp,lineHeight=20.sp,color=colors.ink)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                TextButton(onClick={onCollapse(true)},modifier=Modifier.weight(1f)){
+                    Text(if(onContinue==null)"稍后处理" else "暂不继续",color=colors.muted)
+                }
+                Button(onClick=onContinue?:onRefresh,enabled=canAct,modifier=Modifier.weight(1f),
+                    contentPadding=PaddingValues(horizontal=8.dp,vertical=8.dp)){
+                    Text(if(onContinue==null)"刷新状态" else "继续任务")
+                }
+            }
+        }
     }
 }
 

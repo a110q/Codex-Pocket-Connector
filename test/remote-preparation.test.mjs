@@ -1,9 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, symlink } from 'node:fs/promises';
+import { mkdir, symlink, readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { resolve } from 'node:path';
 import { startConnector } from '../src/connector-server.mjs';
 import { fixture } from './support/connector-fixture.mjs';
+
+test('pairing view hides unused QR codes, prioritizes approvals and never renews on refresh',async()=>{
+  const html=await readFile(new URL('../src/web/connector.html',import.meta.url),'utf8');
+  const view=html.match(/function renderPairing\(\)\{[\s\S]+?\n\}/u);
+  assert.ok(view,'pairing view should react to connection changes');
+  const state={connected:true,mobileOnline:true},controls=new Map();
+  const $=id=>{
+    if(!controls.has(id))controls.set(id,{hidden:true,setAttribute(key,value){this[key]=value}});
+    return controls.get(id);
+  };
+  const events=[];
+  const context={state,$,active:3,qrExpanded:false,fingerprint:'',pairing:()=>events.push('read'),clearPairing:()=>events.push('clear')};
+  const render=runInNewContext('('+view[0]+')',context);
+  render();
+  assert.equal($('#pair-code').hidden,true);
+  assert.equal($('#phone-connected').hidden,false);
+  context.qrExpanded=true;
+  render();render();
+  assert.deepEqual(events,['read']);
+  context.fingerprint='pending';
+  render();
+  assert.equal($('#phone-request').hidden,false);
+  assert.equal($('#pair-code').hidden,true);
+  context.fingerprint='';
+  render();
+  assert.equal($('#pair-code').hidden,true);
+  state.mobileOnline=false;
+  render();render();
+  assert.equal($('#pair-code').hidden,false);
+  state.mobileOnline=true;
+  render();
+  assert.deepEqual(events,['read','clear','read','clear']);
+});
 
 async function setup(t) {
   const f = await fixture();

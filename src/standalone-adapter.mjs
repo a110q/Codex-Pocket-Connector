@@ -197,7 +197,11 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
   }
   forgetSharedThread(threadId, client) {
-    this.sharedThreads.delete(threadId);
+    if (this.sharedThreads.delete(threadId)) {
+      // A subsequent history read must not inherit the retired writer's defaults.
+      const state = this.states.get(threadId);
+      if (state) { delete state.latestThreadSettings; delete state.currentPermissions; }
+    }
     this.forgetApprovals(client, threadId);
   }
   disconnectSharedDesktop(client) {
@@ -788,10 +792,25 @@ export class StandaloneAdapter extends DesktopAdapter {
     const state = { ...old, ...thread, archived: isArchived(thread), title: thread.name || old.title || thread.preview || '新对话', turns, threadRuntimeStatus: thread.status, turnsPagination: { hasLoadedOldest }, requests: this.pendingApprovals(threadId), latestModel: thread.model ?? old.latestModel, latestReasoningEffort: thread.reasoningEffort ?? old.latestReasoningEffort };
     this.states.set(threadId, state); return state;
   }
+  // Only annotate the projection. Historical inProgress and synthetic interrupted
+  // turns are not a receipt authorizing "continue" on the desktop writer.
+  threadWithInterruption(snapshot, live, lastStatus = snapshot.thread.lastTurnStatus) {
+    const { thread, requests, stoppedTurn } = snapshot;
+    const runtime = this.runtimeCache.get(thread.id);
+    if (!runtime?.interruptionReason || this.runtimeAvailability === 'unavailable' ||
+        runtime.lastTurnStatus !== 'interrupted' || !runtime.lastTurnId || runtime.lastTurnId !== thread.lastTurnId ||
+        requests.length || !['idle', 'notLoaded'].includes(thread.status) ||
+        (thread.activeTurnId && thread.activeTurnId !== thread.lastTurnId)) return thread;
+    if (lastStatus !== 'interrupted' && (live || lastStatus !== 'inProgress')) return thread;
+    if ((live || stoppedTurn) && runtime.interruptionReason !== 'desktopExit') return thread;
+    return { ...thread, interruptionReason: runtime.interruptionReason, lastTurnStatus: 'interrupted', activeTurnId: null };
+  }
   async readThread(args, options = {}) {
     const threadId = string(args.threadId, '对话 ID', 200);
     if (args.hostId && args.hostId !== 'local') throw new Error('独立连接暂不支持远程主机上的对话。');
     const recover = args.recoverLive === true;
+    const settingsWriter = args.refreshSettings === true && (this.ownedThreads.has(threadId) || this.sharedThreads.has(threadId))
+      ? this.serverFor(threadId) : null;
     const shared = !this.ownedThreads.has(threadId) && await this.attachSharedThread(threadId, {
       recover: recover || (args.refreshLive === true && !this.ipcAvailable),
     });
@@ -809,13 +828,23 @@ export class StandaloneAdapter extends DesktopAdapter {
       if (owner) try {
         const snapshot = await super.readThread(args, { ...options, ...(args.tailOnly === true ? { loadHistory: false } : {}),
           refresh: options.refresh || recover || args.refreshLive === true, owner, liveOnly: true });
-        return { ...snapshot, live: true };
+        return { ...snapshot, thread: this.threadWithInterruption(snapshot, true), live: true };
       } catch (error) { if (options.liveOnly || !this.ready) throw error; }
       else if (options.liveOnly) throw this.ownerUnavailable(threadId);
     }
     // Read the queue before history. If the writer consumes an item between
     // the two reads, normalizeSnapshot keeps only the canonical message.
     const server = this.serverFor(threadId);
+    // Initial attachment already read defaults. Recheck a previously attached
+    // writer on panel open, without loading an idle chat or applying overrides.
+    if (settingsWriter === server && this.controlsQueue(threadId, server)) {
+      const previous = this.states.get(threadId)?.latestThreadSettings;
+      const response = await server.request('thread/resume', { threadId, excludeTurns: true });
+      if (!this.controlsQueue(threadId, server) || response.thread?.id !== threadId ||
+          (response.thread.hostId ?? 'local') !== 'local') throw protocolMismatch();
+      // A concurrent settings notification supersedes the older request.
+      if (previous === this.states.get(threadId)?.latestThreadSettings) this.rememberSettings(response);
+    }
     const queue = shared || this.ownedThreads.has(threadId) || this.canUseDesktopQueue()
       ? await this.readServerQueuedMessages(threadId, 'local') : [];
     const state = await this.storedState(threadId);
@@ -839,6 +868,7 @@ export class StandaloneAdapter extends DesktopAdapter {
     }
     const queuedMessages = server === this.serverFor(threadId) ? this.normalizeServerQueue(threadId, queue, state) : [];
     const snapshot = normalizeSnapshot(state, { queuedMessages, live });
+    if (!state.archived) snapshot.thread = this.threadWithInterruption(snapshot, live, state.turns.at(-1)?.status);
     if (state.turnsPagination?.hasLoadedOldest === false) {
       snapshot.historyLimited = true; snapshot.historyComplete = false;
     }
@@ -846,7 +876,7 @@ export class StandaloneAdapter extends DesktopAdapter {
       snapshot.sendModes = queue !== null && !this.queueWriteUnsupported.has(server) ? ['steer', 'queue'] : ['steer'];
     }
     if (live && snapshot.stoppedTurn && queue === null) snapshot.queueUnavailable = true;
-    return { ...snapshot, tokenUsage:this.extensions.tokens.get(threadId)??null, source: 'codex-app-server', live, ...(!live ? { liveUnavailable: '正在定时读取对话，实时连接会自动重试' } : {}) };
+    return { ...snapshot, tokenUsage:this.extensions.tokens.get(threadId)??snapshot.tokenUsage, source: 'codex-app-server', live, ...(!live ? { liveUnavailable: '正在定时读取对话，实时连接会自动重试' } : {}) };
   }
   get serverQueueUnsupported() { return this.queueUnsupportedServers.has(this.server); }
   controlsQueue(threadId, server) {
@@ -997,7 +1027,9 @@ export class StandaloneAdapter extends DesktopAdapter {
   rememberSettings(response) {
     const value = response.thread;
     const state = this.states.get(value.id) ?? value;
-    state.latestThreadSettings = { model: response.model, effort: response.reasoningEffort, approvalPolicy: response.approvalPolicy, approvalsReviewer: response.approvalsReviewer, activePermissionProfile: response.activePermissionProfile, sandboxPolicy: response.sandbox, collaborationMode: response.collaborationMode };
+    state.latestThreadSettings = { model: response.model, effort: response.reasoningEffort, approvalPolicy: response.approvalPolicy,
+      approvalsReviewer: response.approvalsReviewer, activePermissionProfile: response.activePermissionProfile,
+      permissions: response.permissions, sandboxPolicy: response.sandbox ?? response.sandboxPolicy, collaborationMode: response.collaborationMode };
     this.states.set(value.id, state);
   }
   async openForOriginal(state) {
@@ -1468,8 +1500,16 @@ export class StandaloneAdapter extends DesktopAdapter {
     const threadId = params?.threadId ?? params?.thread?.id;
     if (method === 'thread/settings/updated') {
       const state = this.states.get(threadId), settings = params.threadSettings;
-      if (!state || !this.controlsQueue(threadId, source) || !settings?.model) return;
-      state.latestThreadSettings = settings;
+      if (!state || !this.controlsQueue(threadId, source) || !settings || typeof settings !== 'object' || Array.isArray(settings)) return;
+      // A writer can publish just the changed field. An old profile must
+      // never mask a newly supplied permissions string or custom sandbox.
+      const next = { ...state.latestThreadSettings };
+      if (['activePermissionProfile','permissions','sandboxPolicy','sandbox'].some(key => Object.hasOwn(settings,key))) {
+        delete next.activePermissionProfile; delete next.permissions; delete next.sandboxPolicy;
+      }
+      if (Object.hasOwn(settings,'reasoningEffort')) next.effort = settings.reasoningEffort;
+      if (Object.hasOwn(settings,'sandbox')) next.sandboxPolicy = settings.sandbox;
+      state.latestThreadSettings = { ...next, ...settings };
     }
     if(method==='serverRequest/resolved')for(const [key,request]of this.approvals)if(String(request.id)===String(params?.requestId)&&request.params?.threadId===threadId){this.approvals.delete(key);this.approvalServers.delete(key);}
     if (threadId && (method === 'turn/completed' || (method === 'thread/status/changed' && params?.status?.type === 'idle'))) this.wakeThreadManagement(threadId);
@@ -1851,7 +1891,15 @@ export class StandaloneAdapter extends DesktopAdapter {
       case 'threads.list': return this.listThreads(args);
       case 'projects.list': return this.listProjects();
       case 'models.list': return { models: this.models, source: 'codex-app-server' };
-      case 'thread.read': return this.readThread(args);
+      case 'thread.read': {
+        const snapshot = await this.readThread(args);
+        if (args.includeContextUsage !== true || snapshot.thread.id !== args.threadId ||
+            (snapshot.tokenUsage?.modelContextWindow > 0 && snapshot.tokenUsage?.last?.totalTokens != null)) return snapshot;
+        // Reuse the path returned by this computer. A chat read should never
+        // poll the account's quota endpoint or start a second thread/read.
+        const usage = await this.extensions.storedTokens(args.threadId, this.states.get(args.threadId)?.path ?? null);
+        return usage ? { ...snapshot, tokenUsage: usage } : snapshot;
+      }
       case 'thread.rename': return this.renameThread(args);
       case 'review.start': return this.startReview(args);
       case 'message.send': return this.sendMessage(args);

@@ -519,6 +519,19 @@ test('pending migration and unknown or protected project memberships preserve ex
   assert.equal(byId.get('t1').projectId, 'remote-project'); assert.equal(byId.get('t2').projectId, 'special-chatgpt-project');
 });
 
+test('settings never present the last turn permission as the desktop default', () => {
+  const turns = [{id:'old',params:{permissions:':read-only',approvalPolicy:'on-request',approvalsReviewer:'user'}}];
+  assert.equal(normalizeThreadSettings({turns}).permissionMode,null);
+  const currentPermissions={activePermissionProfile:{id:':danger-full-access'},approvalPolicy:'never',approvalsReviewer:'user'};
+  assert.equal(normalizeThreadSettings({turns,currentPermissions}).permissionMode,'full-access');
+  const latestThreadSettings={activePermissionProfile:':workspace',approvalPolicy:'on-request',approvalsReviewer:'user'};
+  assert.equal(normalizeThreadSettings({turns,currentPermissions,latestThreadSettings}).permissionMode,'auto');
+  for (const incomplete of [{permissions:':read-only'},{sandboxPolicy:{}},{activePermissionProfile:{}}]) {
+    assert.equal(normalizeThreadSettings({turns,latestThreadSettings:incomplete}).permissionMode,null);
+  }
+  assert.equal(normalizeThreadSettings({latestThreadSettings:{permissions:'team-policy'}}).permissionMode,'custom');
+});
+
 test('snapshot distinguishes next-turn settings from active permissions and preserves custom modes', () => {
   const active = { activePermissionProfile: { id: ':danger-full-access', extends: null }, approvalPolicy: 'never', approvalsReviewer: 'user', sandboxPolicy: { type: 'dangerFullAccess' } };
   const state = { id: 't', latestModel: 'gpt-old', latestReasoningEffort: 'high', currentPermissions: active,

@@ -99,13 +99,36 @@ internal fun JSONObject.recentCompletionAt(now: Long): Long? {
         optString("managementStatus") != "pending" && threadActivity(this) == ThreadActivity.IDLE }
 }
 
+// Displaying an interruption is independent of permission to submit a continuation.
+internal enum class TaskPause(val label: String) {
+    EXIT("已中断"), UNCERTAIN("可能中断"), STOPPED("已停止"), CANCELLED("已取消");
+
+    val interrupted get() = this == EXIT || this == UNCERTAIN
+}
+
+internal fun taskPause(thread: JSONObject, requests: JSONArray? = null): TaskPause? {
+    if (thread.optBoolean("archived") || thread.optBoolean("runtimeInvalidated") ||
+        thread.turnIdOrNull("lastTurnId") == null || thread.turnIdOrNull("activeTurnId") != null ||
+        threadActivity(thread, requests) != ThreadActivity.IDLE) return null
+    return when (thread.optString("lastTurnStatus")) {
+        "interrupted" -> when (thread.optString("interruptionReason")) {
+            "desktopExit" -> TaskPause.EXIT
+            "writerMissing" -> TaskPause.UNCERTAIN
+            else -> TaskPause.STOPPED
+        }
+        "cancelled" -> TaskPause.CANCELLED
+        "stopped" -> TaskPause.STOPPED
+        else -> null
+    }
+}
+
 internal fun stoppedTurnId(snapshot: JSONObject?): String? {
     val thread = snapshot?.optJSONObject("thread") ?: return null
+    val pause = taskPause(thread, snapshot.optJSONArray("requests")) ?: return null
+    if (pause == TaskPause.UNCERTAIN) return null
     val id = thread.turnIdOrNull("lastTurnId") ?: return null
-    if (thread.optBoolean("runtimeInvalidated") || thread.turnIdOrNull("activeTurnId") != null ||
-        threadActivity(thread, snapshot.optJSONArray("requests")) != ThreadActivity.IDLE ||
-        thread.optString("lastTurnStatus") !in setOf("interrupted", "stopped", "cancelled")) return null
-    // Older stored snapshots can report an unfinished desktop turn as interrupted.
+    // A list event can update the thread inside an old live snapshot. It cannot
+    // confirm the current writer or queue by itself. Keep legacy live support.
     val confirmed = snapshot.optJSONObject("stoppedTurn")?.optString("id")
-    return id.takeIf { if (confirmed != null) confirmed == id else snapshot.optBoolean("live", true) }
+    return id.takeIf { if (confirmed != null) confirmed == id else !pause.interrupted && snapshot.optBoolean("live", true) }
 }

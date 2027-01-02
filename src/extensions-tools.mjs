@@ -51,16 +51,37 @@ export class ExtensionTools {
     if(method==='thread/tokenUsage/updated'&&params?.threadId)this.tokens.set(params.threadId,params.tokenUsage);
     if(method==='mcpServer/oauthLogin/completed'){const id=params.loginId??params.name;this.oauth.set(id,{...params,status:params.success?'completed':'failed'});this.adapter.emit('event',{type:'mcp.updated'});}
   }
-  async storedTokens(threadId){
+  async storedTokens(threadId, knownPath){
     try{
-      const {thread}=await this.adapter.server.request('thread/read',{threadId,includeTurns:false});
-      if(!thread?.path)return null;
+      const filename=knownPath===undefined
+        ? (await this.adapter.server.request('thread/read',{threadId,includeTurns:false})).thread?.path : knownPath;
+      if(!filename)return null;
       const codexHome=this.adapter.options?.codexHome??process.env.CODEX_HOME??path.join(os.homedir(),'.codex');
-      const file=await fs.realpath(thread.path);
+      const file=await fs.realpath(filename);
       let allowed=false;for(const dir of ['sessions','archived_sessions']){const root=await fs.realpath(path.join(codexHome,dir)).catch(()=>null);if(root){const rel=path.relative(root,file);if(rel&&!rel.startsWith('..')&&!path.isAbsolute(rel))allowed=true;}}
       if(!allowed)return null;
-      const handle=await fs.open(file,'r');try{const stat=await handle.stat();const start=Math.max(0,stat.size-2*1024*1024);const buffer=Buffer.alloc(stat.size-start);await handle.read(buffer,0,buffer.length,start);let lines=buffer.toString('utf8').split('\n');if(start)lines.shift();
-        for(const line of lines.reverse()){let record;try{record=JSON.parse(line);}catch{continue;}const info=record.type==='event_msg'&&record.payload?.type==='token_count'?record.payload.info:null;if(info?.last_token_usage||info?.total_token_usage){return {total:info.total_token_usage?camelUsage(info.total_token_usage):null,last:info.last_token_usage?camelUsage(info.last_token_usage):null,modelContextWindow:info.model_context_window??null,source:'stored-token-count'};}}
+      const handle=await fs.open(file,'r');try{
+        const stat=await handle.stat();
+        if(!stat.isFile())return null;
+        const key=JSON.stringify([threadId,file,stat.ino,stat.size,stat.mtimeMs]);
+        if(this.lastUsageRead?.key===key)return this.lastUsageRead.value;
+        const start=Math.max(0,stat.size-2*1024*1024);
+        const buffer=Buffer.alloc(stat.size-start);
+        const {bytesRead}=await handle.read(buffer,0,buffer.length,start);
+        const lines=buffer.toString('utf8',0,bytesRead).split('\n');
+        if(start)lines.shift();
+        let value=null;
+        for(const line of lines.reverse()){
+          if(!line.includes('"token_count"'))continue;
+          let record;try{record=JSON.parse(line);}catch{continue;}
+          const info=record.type==='event_msg'&&record.payload?.type==='token_count'?record.payload.info:null;
+          if(info?.last_token_usage||info?.total_token_usage){
+            value={total:info.total_token_usage?camelUsage(info.total_token_usage):null,last:info.last_token_usage?camelUsage(info.last_token_usage):null,modelContextWindow:info.model_context_window??null,source:'stored-token-count'};
+            break;
+          }
+        }
+        if(bytesRead===buffer.length)this.lastUsageRead={key,value};
+        return value;
       }finally{await handle.close();}
     }catch{}return null;
   }

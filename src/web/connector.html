@@ -103,28 +103,51 @@ p{margin:0;color:var(--muted)}
 .secondary:hover:not(:disabled){background:var(--glass-solid)}
 .primary svg{vertical-align:middle;width:16px;height:16px;margin-left:8px}
 .inline-note{font-size:13px;color:var(--muted)}
-#shared-desktop{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 0;border-top:1px solid var(--line);font-size:13px;margin-top:20px}
-#shared-desktop>div{flex:1 1 260px}#shared-desktop p{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
-#shared-desktop[data-status="connected"] b{color:var(--green)}
-#remote-prep{border-block:1px solid var(--line);margin:18px 0 12px;padding:4px 0;font-size:13px}
-[data-panel="3"] #remote-prep{margin-top:0;border-top:0;padding-top:0}
-#remote-prep summary{cursor:pointer;font-weight:600;padding:10px 0}
-#prep-summary{font-weight:400;color:var(--muted);margin-left:10px}
-#remote-prep #shared-desktop{margin:0;padding:12px 0;gap:8px}
-#remote-prep button{font-size:13px;min-height:40px;padding:8px 16px}
-#remote-prep p{font-size:13px;color:var(--muted);line-height:1.55;margin:4px 0}
-#remote-prep .prep-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:4px 0 10px}
-#remote-prep .prep-copy{flex:1 1 245px}
-#remote-prep .opt-in{display:flex;align-items:center;gap:8px;flex-basis:100%;cursor:pointer}
-#auto-shared{accent-color:var(--blue);width:16px;height:16px;flex:none;margin:0}
+#remote-prep{margin-top:20px;font-size:13px}
+#remote-prep summary{cursor:pointer;display:flex;align-items:center;gap:10px;min-height:48px;font-size:16px;font-weight:650;list-style:none}
+#remote-prep summary::-webkit-details-marker{display:none}
+#remote-prep summary svg{margin-left:auto;color:var(--muted);width:18px;height:18px}
+#remote-prep[open] summary svg{transform:rotate(180deg)}
+#remote-prep[open] #prep-summary{display:none}
+#prep-summary{font-size:12px;font-weight:500;color:var(--blue)}
+.prep-content,#phone-connected,#pair-code{background:var(--glass);border-radius:22px;box-shadow:var(--glint),0 4px 16px var(--drop);padding:0 22px}
+.prep-row,#phone-connected{display:flex;align-items:center;gap:14px;padding-block:20px}
+.prep-copy{flex:auto;min-width:0}
+.prep-copy b,#auto-shared-text{font-size:15px;font-weight:620;line-height:1.55}
+.prep-copy p,.opt-in p{font-size:13px;color:var(--muted);line-height:1.65;margin-top:5px}
+.prep-icon{color:var(--blue);background:var(--pale);display:grid;place-items:center;align-self:flex-start;width:40px;height:40px;border-radius:13px;flex:none}
+#phone-connected .prep-icon{color:var(--green);background:var(--success-bg)}
+.prep-row button,#phone-connected button,#pair-code button{font-size:13px;min-height:40px;padding:8px 16px;flex:none}
+#phone-connected button{display:flex;align-items:center;gap:7px;color:var(--blue)}
+#phone-connected button svg{width:16px;height:16px}
+#shared-desktop{padding-bottom:18px;border-bottom:1px solid var(--line)}
+#shared-desktop[data-status=connected] #shared-desktop-title{color:var(--green)}
+.opt-in{display:flex;align-items:center;gap:18px;background:var(--pale);border-radius:15px;padding:16px 18px}
+.opt-in label{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;cursor:pointer}
+#auto-shared-badge{font-size:12px;line-height:1.7;font-weight:600;display:inline-block;color:var(--on-blue);background:var(--blue);border-radius:6px;padding:1px 8px}
+.opt-in[data-allowed=true] #auto-shared-badge{color:var(--green);background:var(--success-bg)}
+#auto-shared{-webkit-appearance:none;appearance:none;flex:none;cursor:pointer;width:46px;height:27px;margin:0;border-radius:20px;background:#778597;box-shadow:inset 0 1px 3px #18233d26}
+#auto-shared::before{content:"";display:block;background:white;border-radius:50%;width:21px;height:21px;margin:3px;box-shadow:0 1px 4px #18233d50;transition:transform .16s ease}
+#auto-shared:checked{background:var(--blue)}
+#auto-shared:checked::before{transform:translateX(19px);background:var(--on-blue)}
+#auto-shared:disabled{opacity:.6;cursor:not-allowed}
+@media(forced-colors:active){#auto-shared{appearance:auto}#auto-shared::before{display:none}}
+@media(prefers-reduced-motion:reduce){#auto-shared::before{transition:none}}
+#folder-results{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:9px;color:var(--muted);font-size:12px}
 #remote-prep .denied{color:var(--error)}
 #remote-prep .ready{color:var(--green)}
-#remote-prep #folder-other{background:none;color:var(--blue);padding-inline:0}
-#remote-prep #folder-other:hover{text-decoration:underline}
+#extra-folders{display:flex;flex-wrap:wrap;gap:0 10px;align-items:center;margin-top:4px}
+#extra-folders button{background:none;color:var(--blue);padding:0;min-height:34px}
+#folder-other:hover{text-decoration:underline}
+#other-result{overflow-wrap:anywhere}
+#pair-code{margin-top:16px;padding-block:20px}
+#pair-code .bottom-line{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+#pair-code #renew{padding-inline:0}
+#lan-notice{margin:0 0 12px}
 #connection-export{margin-top:12px}
 .alert{padding:14px 16px;background:var(--error-bg);border:1px solid var(--error-line);border-radius:10px;color:var(--error);font-size:13px;overflow-wrap:anywhere;margin-bottom:20px}
 .notice{font-size:13px;line-height:1.8;padding:16px;background:var(--pale);color:var(--ink);border-radius:10px;margin-top:16px}
-#phone-connected{background:var(--success-bg);color:var(--green)}
+
 .field{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 .field label{font-size:13px;font-weight:550}
 .field input,.field select{min-height:48px;width:100%;min-width:0;background:var(--input);border:1px solid var(--line);border-radius:10px;padding:11px 15px;color:var(--ink);font-size:13px;transition:background .2s,border-color .2s}
@@ -152,7 +175,7 @@ p{margin:0;color:var(--muted)}
 .guide-row>span{width:28px;height:28px;display:grid;place-items:center;background:var(--pale);border-radius:50%;flex:none;color:var(--blue);font-size:12px;font-weight:600}
 .guide-row b{font-size:14px;font-weight:600}
 .guide-row p{font-size:13px;margin-top:5px;line-height:1.8}
-.phone-card{background:var(--pale);border-radius:10px;padding:20px;margin-top:24px}
+.phone-card{background:var(--pale);border-radius:16px;padding:20px;margin-bottom:16px}
 .phone-card h2{font-size:16px}
 .phone-card p{font-size:13px;overflow-wrap:anywhere}
 .phone-card .actions{margin-top:14px}
@@ -232,6 +255,14 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
   main{padding:16px;--icon-size:38px}.modes{--gutter:14px;--gap:10px}
   .mode{min-height:88px;padding-block:16px}.mode::after{inset:4px}.mode small{font-size:13px}
   .mode-icon svg,.icon-box svg{width:22px;height:22px}.mode-cta svg{width:18px;height:18px}.mode-cta{width:28px;height:28px}
+  .prep-content,#phone-connected,#pair-code{padding-inline:14px;border-radius:16px}
+  .prep-row,#phone-connected{flex-wrap:wrap;gap:10px;padding-block:14px}
+  .prep-row .prep-copy,#phone-connected .prep-copy{flex-basis:calc(100% - 50px)}
+  .prep-icon{width:34px;height:34px}
+  .prep-row>button,#phone-connected button{margin-left:44px}
+  .opt-in{padding:12px;gap:10px;align-items:flex-start}
+  #remote-prep summary{font-size:15px}
+  #prep-summary{max-width:45%}
   .pair-layout{display:flex;flex-direction:column}.qr-wrap{max-width:100%}.qr-wrap img,.empty{max-width:100%;height:auto;aspect-ratio:1}
   .pair-guide{width:100%;gap:16px}.card,.relay-settings{padding:16px 0}.path-row,.bottom-line,.binding-row,.relay-settings header{flex-wrap:wrap}.path-row input,.binding-identity{flex-basis:100%}
   .binding-row,.bottom-line{gap:8px}.binding-context{margin:16px 0}.connect-card{gap:12px}.actions{gap:8px}.primary,.secondary{padding:10px 14px}
@@ -284,22 +315,60 @@ dialog.update-prompt::backdrop{background:#101a3045;backdrop-filter:blur(6px);-w
 <div class="card"><div class="connect-card"><div class="icon-box" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/></svg></div><div><span class="inline-note" id="mode-label"></span><h2 id="codex-title">准备连接</h2><p id="codex-detail">确认 Codex 已安装并登录，然后开始连接。</p></div></div><div class="actions"><button class="primary" id="connect">连接 Codex</button>
 <button class="primary" id="to-pair" hidden disabled>配对手机</button></div>
 <details id="remote-prep" hidden>
-<summary>离开电脑前准备<span id="prep-summary"></span></summary>
-<div class="prep-row">
-<div class="prep-copy"><b>手机查看图片和文件</b><p>一次检查桌面、文稿和下载文件夹。请按 Mac 提示逐项允许，手机仍只能查看对话中获准的文件。</p>
-<p role="status" id="folder-results" hidden></p>
-<p id="folder-help" class="denied" hidden>请前往「系统设置 → 隐私与安全性 → 文件与文件夹」，允许连接器访问后重新检查。</p></div>
-<button class="secondary" id="prepare-folders">检查文件夹权限</button>
-</div>
-<div class="prep-row" id="extra-folders" hidden><button id="folder-other">选择其他文件夹检查</button><span role="status" id="other-result"></span></div>
-<div id="shared-desktop" hidden><div role="status"><b id="shared-desktop-title">跨端同步</b><p id="shared-desktop-status"></p></div><button class="secondary" id="open-shared">开启跨端同步</button>
-<label class="opt-in"><input type="checkbox" id="auto-shared"><span id="auto-shared-text"></span></label>
+<summary>离开电脑前准备<span id="prep-summary"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div class="prep-content">
+  <div id="shared-desktop" hidden>
+    <div class="prep-row">
+      <span class="prep-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5l-3 4m0-6v6h6M4 13a8 8 0 0 0 14 5l3-4m0 6v-6h-6"/></svg></span>
+      <div class="prep-copy" role="status"><b id="shared-desktop-title">跨端同步</b><p id="shared-desktop-status"></p></div>
+      <button class="secondary" id="open-shared">开启跨端同步</button>
+    </div>
+    <div class="opt-in">
+      <div class="prep-copy">
+        <label for="auto-shared"><span id="auto-shared-text"></span><span id="auto-shared-badge"></span></label>
+        <p id="auto-shared-help"></p>
+      </div>
+      <input type="checkbox" role="switch" id="auto-shared" aria-labelledby="auto-shared-text" aria-describedby="auto-shared-badge auto-shared-help">
+    </div>
+  </div>
+  <div class="prep-row">
+    <span class="prep-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7h18v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l3 4"/><path d="m9 13 2 2 4-4"/></svg></span>
+    <div class="prep-copy">
+      <b>手机查看图片和文件</b>
+      <p>提前检查 Mac 的文件夹权限，手机仍只能查看对话中获准的文件。</p>
+      <div role="status" id="folder-results" hidden></div>
+      <p id="folder-help" class="denied" hidden>请前往「系统设置 → 隐私与安全性 → 文件与文件夹」，允许连接器访问后重新检查。</p>
+      <div id="extra-folders" hidden><button id="folder-other">选择其他文件夹检查</button><span role="status" id="other-result"></span></div>
+    </div>
+    <button class="secondary" id="prepare-folders">检查文件夹权限</button>
+  </div>
 </div></details>
 <details class="installation" id="installation"><summary>更改 Codex 安装位置<svg viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg></summary><div class="field"><label for="codex-path">Codex 安装目录或运行程序</label><div class="path-row"><input id="codex-path" placeholder="输入完整路径，或点击选择目录" autocomplete="off" spellcheck="false"><button class="secondary" id="pick-path">选择目录</button></div><div class="path-hint" id="detected-path"></div><div class="actions" style="margin-top:6px"><button class="secondary" id="save-path">保存并重新连接</button></div></div></details>
 <button class="secondary" id="connection-export">导出连接诊断</button></div><div class="bottom-line"><button id="back-mode">← 更换连接方式</button><span>首次连接需用手机扫码，并在电脑上确认。</span></div></section>
 <section data-panel="3" hidden data-title="配对手机" aria-labelledby="page-title">
-<div class="notice" id="lan-notice" hidden>局域网地址已更新，请用手机扫描下方二维码重新连接。</div><div class="card"><div class="pair-layout"><div class="qr-wrap"><img id="qr" alt="手机配对二维码" hidden><div id="qr-empty" class="empty">正在准备二维码…</div><div class="qr-caption" id="qr-caption">配对码仅用于连接这台电脑</div></div><div class="pair-guide"><div class="guide-row"><span>1</span><div><b>打开手机 App</b><p>选择对应连接方式，点击扫码连接。</p></div></div><div class="guide-row"><span>2</span><div><b>在电脑上确认</b><p>扫码后，在这里允许你的手机连接。</p></div></div></div></div><div id="phone-request" class="phone-card" hidden><h2>允许这台手机连接？</h2><p id="phone-name"></p><div class="actions"><button class="primary" id="approve">允许连接</button>
-<button class="secondary" id="reject">拒绝</button></div></div><div id="phone-connected" class="notice" hidden>手机已连接。</div></div><div class="bottom-line"><button id="renew">更新配对二维码</button><span>使用手机时，请保持此软件运行。</span></div></section>
+<div class="notice" id="lan-notice" hidden>局域网地址已更新，请用手机扫描下方二维码重新连接。</div>
+<div id="phone-request" class="phone-card" hidden>
+  <h2>允许这台手机连接？</h2><p id="phone-name"></p>
+  <div class="actions"><button class="primary" id="approve">允许连接</button><button class="secondary" id="reject">拒绝</button></div>
+</div>
+<div id="phone-connected" hidden>
+  <span class="prep-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="2" width="13" height="20" rx="3"/><path d="M10 18h1m0-7 3 3 7-7"/></svg></span>
+  <div class="prep-copy"><b id="phone-route"></b><p>使用手机时，请保持电脑唤醒、联网，并让连接器持续运行。</p></div>
+  <button id="toggle-code" class="secondary" aria-expanded="false" aria-controls="pair-code">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zm11 0h3v3h4m-7 4h3m4-7v1m0 5v1"/></svg><span>查看配对码</span>
+  </button>
+</div>
+<div id="pair-code" hidden>
+  <div class="pair-layout">
+    <div class="qr-wrap"><img id="qr" alt="手机配对二维码" hidden><div id="qr-empty" class="empty">正在准备二维码…</div><div class="qr-caption" id="qr-caption">配对码仅用于连接这台电脑</div></div>
+    <div class="pair-guide">
+      <div class="guide-row"><span>1</span><div><b>打开手机 App</b><p>选择对应的连接方式，点「扫码连接」。</p></div></div>
+      <div class="guide-row"><span>2</span><div><b>在电脑上确认</b><p>核对手机名称，再点「允许连接」。</p></div></div>
+    </div>
+  </div>
+  <div class="bottom-line"><button id="renew">更新配对二维码</button><span>更新后，原配对手机需要重新扫码。</span></div>
+</div>
+</section>
 <section data-panel="bindings" hidden data-title="账号与设备" aria-labelledby="page-title">
 <p id="recovery-result" hidden role="status" tabindex="-1"></p>
 <div class="binding-row" id="recovery-row" hidden><div class="binding-identity"><strong>恢复手机绑定</strong><small id="recovery-phone"></small></div>
@@ -463,8 +532,9 @@ function returnToConnection(){step(returnStep===3&&!state.connected?2:returnStep
 function step(n){
   if(n===3&&!state.connected){error('请先完成第二步，成功连接 Codex 后再配对手机。');return}
   if(typeof active==='number')returnStep=active;
-  if(active===3 && n!==3)clearPairing();
-  if(n===2||n===3)$(n===2?'#installation':'.pair-layout').before($('#remote-prep'));
+  if(active===3 && n!==3){qrExpanded=false;$('#pair-code').hidden=true;clearPairing()}
+  if(n===2)$('#installation').before($('#remote-prep'));
+  if(n===3)$('#pair-code').after($('#remote-prep'));
   toggleTools(false);active=n;
   renderPendingUpdate();
   document.querySelectorAll('[data-panel]').forEach(panel=>{
@@ -480,7 +550,8 @@ function step(n){
   }
   window.scrollTo(0,0);
 $('#page-title').focus({preventScroll:true});
-  if(n===3)pairing();if(n==='bindings')loadBindings();
+  if(n===2||n===3)renderPreparation();
+  if(n===3)renderPairing();if(n==='bindings')loadBindings();
 }
 function selectMode(value){
   if(value!=='lan')$('#lan-options').hidden=true;
@@ -497,7 +568,10 @@ $('#relay-open').setAttribute('aria-expanded',String(open));
 function lock(){address.disabled=busy;certificate.disabled=busy;
 for(const button of document.querySelectorAll('#bindings-list button, #recovery-open'))button.disabled=busy;
 $('#connection-export').disabled=busy||exporting;
-$('#diagnostic-export').disabled=busy||exporting;document.querySelector('[data-step="3"]').disabled=!state.connected||busy;
+$('#diagnostic-export').disabled=busy||exporting;
+const pairStep=document.querySelector('[data-step="3"]');
+pairStep.disabled=!state.connected||busy;
+pairStep.title=state.connected?'':'请先连接 Codex';
 $('#to-pair').disabled=!state.connected||busy;
 $('#connect').disabled=busy||state.connecting;
 $('#cloud').disabled=busy;
@@ -516,6 +590,7 @@ $('#auto-shared').disabled=busy||!state.installation?.binary;
 $('#prepare-folders').disabled=busy||!!state.preparation?.checking;
 $('#folder-other').disabled=busy;
 $('#renew').disabled=busy;
+$('#toggle-code').disabled=busy;
 $('#approve').disabled=busy;
 $('#reject').disabled=busy}
 async function run(fn,onError=error){if(busy)return;busy=true;onError();
@@ -634,30 +709,44 @@ $('#binding-cancel').disabled=false;
 $('#binding-confirm').textContent='解除绑定';
 $('#bindings-refresh').disabled=false;await refresh();lock();}
 };
-let sharingOpening=false, checkingFolders=false, preparationShown=false;
+let sharingOpening=false, checkingFolders=false, preparationShown=false, savingAuto=false;
 function renderPreparation(){
   const prep=state.preparation, box=$('#remote-prep');
   box.hidden=state.platform!=='darwin'||!prep;
   if(box.hidden)return;
   const checking=checkingFolders||prep.checking;
   const folders=prep.folders, all=folders&&Object.values(folders).every(v=>v==='allowed');
-  if(!preparationShown){
-    box.open=!all||state.desktopSharing==='running';
+  const recommend=state.connected&&!prep.autoOpen;
+  if(!preparationShown&&(active===2||active===3)){
+    box.open=!all||recommend||state.desktopSharing!=='connected';
     preparationShown=true;
   }
-  $('#prep-summary').textContent=checking?'请处理 Mac 提示':!folders?'建议首次连接时检查':!all?'有文件夹待确认':
-    state.desktopSharing==='connected'?'已检查 · 跨端同步已连接':'文件夹已检查';
-  const labels={allowed:'已允许',denied:'未允许',missing:'未找到',unavailable:'无法访问'};
+  $('#prep-summary').textContent=checking?'请处理 Mac 提示':recommend?'强烈推荐开启自动启动':
+    !folders?'建议检查文件夹权限':!all?'有文件夹待确认':
+    state.desktopSharing==='connected'?'跨端同步已连接':'文件夹已检查';
   const summary=$('#folder-results');
-  summary.hidden=!folders&&!checking;
-  summary.className=checking?'':all?'ready':'denied';
-  summary.textContent=checking?'正在检查，请在电脑上处理系统提示…':folders?'上次检查　'+
-    [['Desktop','桌面'],['Documents','文稿'],['Downloads','下载']].map(([key,label])=>label+' '+labels[folders[key]]).join('　'):'';
+  const key=JSON.stringify([checking,folders]);
+  if(summary.dataset.result!==key){
+    summary.dataset.result=key;
+    summary.textContent=checking?'正在检查，请在 Mac 上处理系统提示…':folders?'上次检查':'检查范围为桌面、文稿和下载。';
+    if(folders&&!checking){
+      const labels={allowed:'已允许',denied:'未允许',missing:'未找到',unavailable:'无法访问'};
+      for(const [key,name] of [['Desktop','桌面'],['Documents','文稿'],['Downloads','下载']]){
+        const result=document.createElement('span');
+        result.className=folders[key]==='allowed'?'ready':'denied';
+        result.textContent=name+' '+(labels[folders[key]]||'待检查');
+        summary.append(result);
+      }
+    }
+  }
+  summary.hidden=false;
   $('#folder-help').hidden=checking||!folders||!Object.values(folders).includes('denied');
   $('#prepare-folders').textContent=checking?'正在检查…':folders?'重新检查':'检查文件夹权限';
   $('#prepare-folders').disabled=busy||checking;
   $('#extra-folders').hidden=!window.webkit?.messageHandlers?.pocket;
-  $('#auto-shared').checked=prep.autoOpen;
+  if(!savingAuto)$('#auto-shared').checked=prep.autoOpen;
+  $('.opt-in').dataset.allowed=String(prep.autoOpen);
+  $('#auto-shared-badge').textContent=savingAuto?'正在保存…':prep.autoOpen?'已允许自动启动':'强烈推荐开启';
 }
 $('#prepare-folders').onclick=()=>run(async()=>{
   checkingFolders=true;renderPreparation();
@@ -666,9 +755,12 @@ $('#prepare-folders').onclick=()=>run(async()=>{
 });
 $('#folder-other').onclick=()=>window.webkit?.messageHandlers?.pocket.postMessage('checkFolder');
 $('#auto-shared').onchange=()=>run(async()=>{
-  const enabled=$('#auto-shared').checked;
-  try{await api('/api/preparation/sharing',{expectedBinary:state.installation.binary,enabled});state.preparation.autoOpen=enabled}
-  finally{renderPreparation()}
+  const enabled=$('#auto-shared').checked, expectedBinary=state.installation.binary;
+  savingAuto=true;renderPreparation();
+  try{
+    const result=await api('/api/preparation/sharing',{expectedBinary,enabled});
+    if(expectedBinary===state.installation?.binary)state.preparation.autoOpen=result.autoOpen;
+  }finally{savingAuto=false;renderPreparation()}
 });
 function renderSharing(){
   renderPreparation();
@@ -676,12 +768,13 @@ function renderSharing(){
   block.hidden=state.platform!=='darwin'||!state.connected;
   const status=sharingOpening?'opening':state.desktopSharing;
   const app=state.installation?.binary?.includes('/ChatGPT.app/')?'ChatGPT':'Codex';
-  $('#auto-shared-text').textContent='允许已配对手机在发送或改设置时启动 '+app+' 并开启同步（仅应用已退出时）';
+  $('#auto-shared-text').textContent='允许已配对手机自动启动 '+app;
+  $('#auto-shared-help').textContent=app+' 已退出时，用手机发消息或改设置，连接器会尝试启动它并开启跨端同步。你可以在原对话里继续工作。不会强制退出正在运行的应用。';
   const [title,detail]={
-    connected:['跨端同步已连接','手机可在原对话中停止任务、审批和调整设置。重连后不会自动重发草稿。'],
+    connected:['跨端同步已连接','可在手机上切换模型、调整推理强度、停止任务或处理审批。'],
     opening:['正在开启跨端同步…','正在核对桌面连接。'],
-    closed:['桌面应用未打开',`从这里打开 ${app}，让手机和电脑共同操作原对话。`],
-    running:[`${app} 正在运行，尚未确认共享`,'此时手机消息可能等待电脑接收。完成当前工作后，按 ⌘Q 退出应用，再点「开启跨端同步」。']
+    closed:['跨端同步未开启','点击「开启跨端同步」启动 '+app+'，就能在手机上操作电脑里的原对话。'],
+    running:['跨端同步尚未确认',app+' 正在运行，手机消息可能需要等待。请先完成当前任务，按 ⌘Q 退出 '+app+'，再点「开启跨端同步」。']
   }[status]||['尚未确认跨端同步','请检查 Codex 或 ChatGPT 的安装位置。'];
   block.dataset.status=status||'unconfirmed';
   $('#shared-desktop-title').textContent=title;$('#shared-desktop-status').textContent=detail;
@@ -709,7 +802,7 @@ async function refresh(){
     showError($('#service-error'));
     renderSharing();
     $('#version').textContent=state.version||'';
-    $('#lan-notice').hidden=!state.lanPairingChanged;
+    $('#lan-notice').hidden=!state.lanPairingChanged||state.mobileOnline||!!state.pairRequest;
     $('#rebind-notice').hidden=!state.rebindRequired;
     $('#relay-current').textContent=(state.relayService?.builtin?'当前：默认公网服务':'当前自建服务：'+(state.relayService?.relay||''));const online=state.connected;
     $('#connection-status').classList.toggle('online',online);
@@ -728,9 +821,9 @@ async function refresh(){
       if(!state.error)showError($('#service-error'),'连接已断开，请重新连接 Codex。');
     }
     fingerprint=state.pairRequest?.fingerprint||'';
-    $('#phone-request').hidden=!fingerprint;
+    $('#phone-route').textContent=route.querySelector('b').textContent+' · 当前手机';
     $('#phone-name').textContent=state.pairRequest?.name||'Android 手机';
-    $('#phone-connected').hidden=!state.mobileOnline;
+    if(active===3)renderPairing();
   }catch(e){
     fileReview.display(null,reviewEpoch);
     state={...state,connected:false,connecting:false,mobileOnline:false,pairRequest:null,fileRequest:null};
@@ -771,6 +864,21 @@ async function exportDiagnostics(){
 }
 $('#connection-export').onclick=exportDiagnostics;
 $('#diagnostic-export').onclick=exportDiagnostics;
+let qrExpanded=false;
+function renderPairing(){
+  const online=state.mobileOnline&&!fingerprint;
+  if(!online)qrExpanded=false;
+  $('#phone-request').hidden=!fingerprint;
+  $('#phone-connected').hidden=!online;
+  $('#toggle-code').setAttribute('aria-expanded',String(qrExpanded));
+  $('#toggle-code span').textContent=qrExpanded?'收起配对码':'查看配对码';
+  const panel=$('#pair-code');
+  const show=!fingerprint&&(!online||qrExpanded);
+  if(show===!panel.hidden)return;
+  panel.hidden=!show;
+  if(show)pairing();else clearPairing();
+}
+$('#toggle-code').onclick=()=>{qrExpanded=!qrExpanded;renderPairing()};
 function clearPairing(message='正在准备二维码…'){
   clearTimeout(qrExpiry);qrRequest++;
   $('#qr').hidden=true;
@@ -780,14 +888,14 @@ function clearPairing(message='正在准备二维码…'){
   $('#qr-caption').textContent='配对码仅用于连接这台电脑';
 }
 async function pairing(){
-  if(!state.connected||active!==3)return;
+  if(!state.connected||active!==3||$('#pair-code').hidden)return;
   clearPairing();
   const request=qrRequest;
   try{
     const p=await api('/api/pairing');
     if(request!==qrRequest||active!==3||!state.connected)return;
     if(!p.qr||!Number.isFinite(p.expiresAt))throw Error('未能读取完整配对码，请重试。');
-    const expire=()=>clearPairing('二维码已过期。添加新手机时请更新配对码。');
+    const expire=()=>clearPairing('配对码已过期。如需重新配对，请点下方「更新配对二维码」。');
     const remaining=p.expiresAt-Date.now();
     if(remaining<=0){expire();return}
     $('#qr').src=p.qr;

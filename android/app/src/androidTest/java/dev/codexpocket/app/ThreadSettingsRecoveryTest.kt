@@ -206,6 +206,74 @@ class ThreadSettingsRecoveryTest {
         assertEquals("ui-0",model.selected?.getString("id"))
     }
 
+    @Test fun unknownPermissionHasNoPresetAndComposerFollowsDesktopWithoutOpeningSettings(){
+        peer.threads.getJSONObject(0).put("status","idle")
+        peer.settings.remove("permissionMode")
+        start()
+        compose.onNodeWithText("权限待核对",substring=true).assertIsDisplayed()
+        peer.settings.put("permissionMode","full-access")
+        peer.publish()
+        until{settings()?.optString("permissionMode")=="full-access"}
+        compose.onNodeWithText("完全访问",substring=true).assertIsDisplayed()
+        peer.settings.put("permissionMode",JSONObject.NULL)
+        peer.publish()
+        until{settings()?.isNull("permissionMode")==true}
+        openPanel()
+        listOf("只读","工作区","完全访问").forEach{option(it).assertIsNotSelected()}
+        compose.onNodeWithText("电脑尚未提供当前权限",substring=true).performScrollTo().assertIsDisplayed()
+        peer.settings.put("permissionMode","custom")
+        peer.publish()
+        until{settings()?.optString("permissionMode")=="custom"}
+        compose.onNodeWithText("当前使用自定义权限",substring=true).performScrollTo().assertIsDisplayed()
+        assertTrue(peer.callsFor(update).isEmpty())
+    }
+
+    @Test fun openingIdlePanelRechecksDesktopAndTracksNewTurnWithoutReopening(){
+        peer.liveSettings=true
+        val row=peer.threads.getJSONObject(0).put("status","idle")
+        peer.settings.put("permissionMode","read-only")
+        start()
+        // The writer changed while the phone was idle and sent no notification.
+        peer.settings.put("permissionMode","full-access")
+        openPanel()
+        until{settings()?.optString("permissionMode")=="full-access"}
+        option("完全访问").assertIsSelected()
+        option("只读").assertIsNotSelected()
+        assertTrue(peer.callsFor(update).isEmpty())
+        row.put("status","active").put("activeTurnId","qa-active-turn")
+        peer.active=true
+        peer.settings.put("model","gpt-6-luna").put("reasoningEffort","medium").put("permissionMode","auto")
+        peer.publish()
+        until{model.liveSettingsTurnId=="qa-active-turn" && settings()?.optString("permissionMode")=="auto"}
+        option("工作区").assertIsSelected()
+        option("gpt-6-luna").assertIsSelected()
+        option("中").assertIsSelected()
+        choose("低")
+        save()
+        saved("low","gpt-6-luna")
+        val args=peer.callsFor(update).single().getJSONObject("args")
+        assertEquals("qa-active-turn",args.getString("turnId"))
+        assertFalse(args.has("model") || args.has("permissionMode"))
+    }
+
+    @Test fun changedDesktopPermissionRequiresReviewWithoutDiscardingLocalChoice(){
+        peer.threads.getJSONObject(0).put("status","idle")
+        start()
+        openPanel()
+        choose("完全访问")
+        peer.settings.put("permissionMode","read-only")
+        peer.publish()
+        until{settings()?.optString("permissionMode")=="read-only"}
+        option("完全访问").assertIsSelected()
+        compose.onNodeWithText("上次同步 · gpt-6.1-sol · 高 · 只读").assertIsDisplayed()
+        compose.onNodeWithText("核对后保留选择").assertIsEnabled().performClick()
+        assertTrue(peer.callsFor(update).isEmpty())
+        save()
+        until{settings()?.optString("permissionMode")=="full-access"}
+        assertEquals("full-access",peer.callsFor(update).single().getJSONObject("args").getString("permissionMode"))
+        assertEquals("full-access",peer.settings.getString("permissionMode"))
+    }
+
     @Test fun liveSettingsAndStopKeepTheActiveConversationAndUnsentDraft(){
         peer.liveSettings=true
         peer.active=true

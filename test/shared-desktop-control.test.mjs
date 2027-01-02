@@ -1277,6 +1277,67 @@ test('desktop model and permissions changes propagate to the phone only from the
   assert(!backend.calls.some(c => c.method === 'thread/settings/update'));
 });
 
+test('opening settings rechecks only the already loaded writer and drops its permissions after detaching', async t => {
+  const {adapter, backend, main} = fixture(t);
+  const threadId = backend.thread.id;
+  Object.assign(backend.settings, {activePermissionProfile:{id:':read-only'},approvalsReviewer:'user'});
+  const read = async () => (await adapter.readThread({threadId,refreshLive:true,refreshSettings:true})).thread.settings;
+  assert.equal((await read()).permissionMode,'read-only');
+  Object.assign(backend.settings, {model:'next-model',reasoningEffort:'low',activePermissionProfile:{id:':danger-full-access'},approvalPolicy:'never'});
+  const next = await read();
+  assert.deepEqual([next.model,next.reasoningEffort,next.permissionMode],['next-model','low','full-access']);
+  backend.loaded = [];
+  assert.equal((await read()).permissionMode,null);
+  assert.equal(backend.calls.filter(c=>c.method==='thread/resume').length,2);
+  assert(!main.calls.some(c=>c.method==='thread/resume'));
+  assert(![...backend.calls,...main.calls].some(c=>c.method.endsWith('/update') || c.method.startsWith('turn/')));
+});
+
+test('permission-only and effort-only desktop updates preserve other fields and stay on the same writer', async t => {
+  const {adapter,backend,main}=fixture(t);
+  const threadId=backend.thread.id;
+  Object.assign(backend.settings,{activePermissionProfile:{id:':read-only'},approvalsReviewer:'user'});
+  await adapter.readThread({threadId});
+  const change=threadSettings=>({method:'thread/settings/updated',params:{threadId,threadSettings}});
+  const pushed = once(adapter,'event',{signal:AbortSignal.timeout(2000)});
+  backend.emit('notification',change({permissions:':workspace',approvalPolicy:'on-request',approvalsReviewer:'user'}));
+  backend.emit('notification',change({reasoningEffort:'low'}));
+  adapter.onServerEvent(change({model:'other',permissions:':read-only'}),main);
+  const [event]=await pushed;
+  assert.equal(event.type,'thread.updated');
+  assert.equal(event.threadId,threadId);
+  const current=event.data.thread.settings;
+  assert.deepEqual([current.model,current.reasoningEffort,current.permissionMode],['test-model','low','auto']);
+  const verified=await adapter.updateSettings({threadId,permissionMode:'full-access'});
+  assert.equal(verified.verified,true);
+  assert.equal(backend.settings.activePermissionProfile.id,':danger-full-access');
+  assert.equal(backend.calls.filter(c=>c.method==='thread/settings/update').length,1);
+});
+
+test('a delayed panel recheck cannot roll back a newer desktop notification or change the running turn', async t => {
+  const {adapter,backend}=fixture(t);
+  const threadId=backend.thread.id;
+  backend.thread.status={type:'active'};
+  backend.thread.turns=[{id:'in-flight',status:'inProgress',items:[]}];
+  Object.assign(backend.settings,{activePermissionProfile:{id:':read-only'},approvalsReviewer:'user'});
+  await adapter.readThread({threadId});
+  const request=backend.request.bind(backend);
+  backend.request=async (method,params)=>{
+    const result=await request(method,params);
+    if(method==='thread/resume') {
+      assert.deepEqual(params,{threadId,excludeTurns:true});
+      const threadSettings={model:'next-model',effort:'low',permissions:':workspace',approvalPolicy:'on-request',approvalsReviewer:'user'};
+      backend.emit('notification',{method:'thread/settings/updated',params:{threadId,threadSettings}});
+    }
+    return result;
+  };
+  const {thread}=await adapter.readThread({threadId,refreshSettings:true,refreshLive:true});
+  assert.deepEqual([thread.settings.model,thread.settings.reasoningEffort,thread.settings.permissionMode],['next-model','low','auto']);
+  assert.equal(thread.activeTurnId,'in-flight');
+  assert(!backend.calls.some(c=>c.method.endsWith('/update') || c.method.startsWith('turn/') ||
+    ['thread/start','thread/fork'].includes(c.method)));
+});
+
 test('a settings panel for an old turn cannot change a replacement turn or its permissions', async t => {
   const {adapter,backend} = fixture(t);
   backend.thread.status = {type:'active'};

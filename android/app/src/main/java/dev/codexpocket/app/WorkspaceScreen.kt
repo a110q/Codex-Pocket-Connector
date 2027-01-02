@@ -152,7 +152,7 @@ private enum class WorkspaceFilter(val label:String){
     val available=remember(model.threads,model.showArchived){model.threads.filter{it.optBoolean("archived")==model.showArchived}}
     val sourceByThread=remember(available,sources){available.associateWith{sources.resolve(it)}}
     fun matches(t:JSONObject)=sourceByThread.getValue(t).matches(t,query)
-    val allThreads=if(activeOnly)available.filter{threadActivity(it).actionable} else available
+    val allThreads=if(activeOnly)available.filter{threadActivity(it).actionable || taskPause(it)?.interrupted==true} else available
     val completed=remember(model.threads,now,model.showArchived){
         available.mapNotNull{thread->thread.recentCompletionAt(now)?.let{thread to it}}
             .sortedByDescending{it.second}.toMap()
@@ -438,12 +438,12 @@ private fun SourceGlyph(source: ThreadSource, ink: Color) {
     }
 }
 
-@Composable private fun ThreadActivityMarker(activity:ThreadActivity,connected:Boolean){
+@Composable private fun ThreadActivityMarker(activity:ThreadActivity,connected:Boolean,interrupted:Boolean){
     val colors=PocketWorkspaceColors
     val color=when{
         !connected->colors.muted
         activity==ThreadActivity.RUNNING->colors.accent
-        activity.waiting->colors.waiting
+        activity.waiting || interrupted->colors.waiting
         activity==ThreadActivity.ERROR->MaterialTheme.colorScheme.error
         else->colors.muted.copy(alpha=.72f)
     }
@@ -451,20 +451,21 @@ private fun SourceGlyph(source: ThreadSource, ink: Color) {
         if(activity==ThreadActivity.RUNNING&&connected){
             CircularProgressIndicator(Modifier.size(17.dp),color=color,trackColor=color.copy(alpha=.22f),strokeWidth=2.dp)
         }else CompositionLocalProvider(LocalContentColor provides color){
-            PocketIcon(when{activity.inFlight->"时钟";activity==ThreadActivity.ERROR->"异常";else->"会话"},Modifier.size(18.dp))
+            PocketIcon(when{activity.inFlight->"时钟";activity==ThreadActivity.ERROR || interrupted->"异常";else->"会话"},Modifier.size(18.dp))
         }
     }
 }
 
-@Composable private fun ActivityBadge(activity:ThreadActivity,connected:Boolean){
+@Composable private fun ActivityBadge(activity:ThreadActivity,connected:Boolean,pause:TaskPause?){
     val colors=PocketWorkspaceColors
     val (ink,face)=when{
         !connected->colors.muted to colors.track
         activity==ThreadActivity.RUNNING->colors.accent to colors.accentFace
-        activity.waiting->colors.waiting to colors.waitingFace
+        activity.waiting || pause?.interrupted==true->colors.waiting to colors.waitingFace
+        pause!=null->colors.muted to colors.control
         else->MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.errorContainer
     }
-    val label=if(!connected)"上次状态 · ${activity.label}" else when(activity){
+    val label=if(!connected)"上次状态 · ${pause?.label ?: activity.label}" else pause?.label ?: when(activity){
         ThreadActivity.APPROVAL->"待审批"
         ThreadActivity.INPUT->"待回答"
         else->activity.label
@@ -481,28 +482,29 @@ private fun SourceGlyph(source: ThreadSource, ink: Color) {
     val deleteBlock=model.threadManagementBlock()
     val managementLabel=threadManagementLabel(thread)
     val colors=PocketWorkspaceColors
-    val showBadge=managementLabel==null&&activity.actionable
+    val pause=taskPause(thread)
+    val showBadge=managementLabel==null && (activity.actionable || pause!=null)
     val unseen=model.hasUnseenCompletion(thread)
     val time=threadTime(thread,completedAt)
     val scale=LocalDensity.current.fontScale
     Box(Modifier.fillMaxWidth()){
         Surface(shape=RoundedCornerShape(12.dp),color=Color.Transparent,modifier=Modifier.fillMaxWidth()
             .combinedClickable(onClick=onOpen,onLongClick={menu=true},onLongClickLabel="管理对话")
-            .semantics{contentDescription="${thread.label()}，${if(!model.connected&&activity.actionable)"上次状态："else""}${activity.label}"}
+            .semantics{contentDescription="${thread.label()}，${if(!model.connected&&showBadge)"上次状态："else""}${pause?.label ?: activity.label}"}
         ){
             Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(start=if(nested)32.dp else 8.dp,end=12.dp,top=8.dp,bottom=8.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                ThreadActivityMarker(activity,model.connected)
+                ThreadActivityMarker(activity,model.connected,pause?.interrupted==true)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     val stackBadge=showBadge&&(!model.connected || scale>1.2f)
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Text(thread.label(),Modifier.weight(1f,false),style=MaterialTheme.typography.bodyLarge,
                             fontWeight=FontWeight.SemiBold,color=colors.ink,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        if(showBadge&&!stackBadge)ActivityBadge(activity,true)
+                        if(showBadge&&!stackBadge)ActivityBadge(activity,true,pause)
                         if(unseen)CompletionDot("${thread.label()}：任务已完成，未查看")
                     }
-                    if(stackBadge)ActivityBadge(activity,model.connected)
+                    if(stackBadge)ActivityBadge(activity,model.connected,pause)
                     if(!nested && (completedAt!=null || source.key.kind!=SourceKind.INDEPENDENT)){
                         ThreadSourceLabel(source)
                     }

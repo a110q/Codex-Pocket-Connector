@@ -233,6 +233,65 @@ test('unopened desktop chats get live runtime summaries instead of a separate se
   assert.equal((await a.listThreads()).threads[0].projectId,'project');
 });
 
+test('interruption evidence reaches the matching stored turn without creating permission to continue or masking a live outcome', async t => {
+  const server = new Server();
+  const turn = { id: 'T', status: 'interrupted', items: [] };
+  let type = 'notLoaded';
+  server.request = async method => {
+    assert.equal(method, 'thread/read');
+    return { thread: { id: 'qa', status: { type }, turns: [{ ...turn }] } };
+  };
+  const runtime = { status: 'idle', lastTurnId: 'T', lastTurnStatus: 'interrupted', interruptionReason: 'desktopExit' };
+  const reader = { async connect() {}, async read() { return new Map([['qa', runtime]]); }, close() {} };
+  const adapter = fixtureAdapter({ server, runtimeReader: reader, catalog: false });
+  t.after(() => adapter.close());
+  adapter.ready = true;
+  adapter.localCatalog = async () => ({ threads: [{ id: 'qa' }] });
+  const list = await adapter.call('threads.list');
+  assert.equal(list.threads[0].interruptionReason, 'desktopExit');
+  assert.equal(list.runtimeStatus.threads[0].interruptionReason, 'desktopExit');
+  const read = () => adapter.call('thread.read', { threadId: 'qa' });
+  for (const reason of ['desktopExit','writerMissing']) {
+    runtime.interruptionReason = reason;
+    for (const status of ['interrupted','inProgress']) {
+      turn.status = status;
+      const snapshot = await read();
+      assert.equal(snapshot.thread.interruptionReason, reason);
+      assert.equal(snapshot.thread.lastTurnStatus, 'interrupted');
+      assert.equal(snapshot.thread.activeTurnId, null);
+      assert.equal(snapshot.stoppedTurn, undefined);
+      assert.equal(snapshot.live, false);
+      assert.equal(snapshot.sendAccess, 'verify');
+    }
+  }
+  turn.status = 'interrupted';
+  turn.durationMs = 30;
+  assert.equal((await read()).thread.interruptionReason, undefined, 'missing writer does not reclassify a confirmed stop');
+  delete turn.durationMs;
+  adapter.runtimeUnavailable();
+  assert.equal((await read()).thread.interruptionReason, undefined);
+  await adapter.call('threads.list');
+  for (const status of ['completed','failed','stopped','cancelled']) {
+    turn.status = status;
+    assert.equal((await read()).thread.interruptionReason, undefined);
+  }
+  turn.status = 'interrupted';
+  turn.id = 'new';
+  assert.equal((await read()).thread.interruptionReason, undefined);
+  turn.id = 'T';
+  type = 'active';
+  assert.equal((await read()).thread.interruptionReason, undefined);
+  type = 'idle';
+  adapter.ownedThreads.add('qa');
+  turn.status = 'inProgress';
+  assert.equal((await read()).thread.interruptionReason, undefined);
+  turn.status = 'interrupted';
+  runtime.interruptionReason = 'desktopExit';
+  const confirmed = await read();
+  assert.equal(confirmed.thread.interruptionReason, 'desktopExit');
+  assert.deepEqual(confirmed.stoppedTurn, { id: 'T' });
+});
+
 test('terminal approval flags reach the workspace before a chat is opened, without superseding live completion', async t => {
   const server = new Server();
   let status = { type: 'active', activeFlags: ['waitingOnApproval'] };
@@ -429,6 +488,21 @@ test('handoff waits for an in-flight send and cannot unsubscribe its new active 
   assert(!server.calls.some(c => c.method === 'thread/unsubscribe'));
 });
 
+test('optional chat context reads only this conversation, preferring live counts to saved ones', async t => {
+  const server=new Server(),a=fixtureAdapter({server,catalog:false});t.after(()=>a.close());a.ready=true;
+  const stored={last:{totalTokens:20},modelContextWindow:400,source:'stored-token-count'};
+  const live={last:{totalTokens:36},modelContextWindow:400};
+  const reads=[];
+  a.extensions.storedTokens=async id=>{reads.push(id);return stored};
+  a.extensions.tokens.set('other',live);
+  const args={threadId:'qa',includeContextUsage:true};
+  assert.equal((await a.call('thread.read',{threadId:'qa'})).tokenUsage,null);
+  assert.deepEqual(reads,[]);
+  assert.deepEqual((await a.call('thread.read',args)).tokenUsage,stored);
+  a.extensions.tokens.set('qa',live);
+  assert.deepEqual((await a.call('thread.read',args)).tokenUsage,live);
+  assert.deepEqual(reads,['qa']);
+});
 test('standalone history includes all stored turns and tool output without resuming or changing a thread', async t => {
   const server=new Server(),a=fixtureAdapter({server,catalog:false});t.after(()=>a.close());a.ready=true;
   const read=await a.readThread({threadId:'qa'});

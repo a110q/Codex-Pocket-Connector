@@ -157,6 +157,51 @@ class ThreadStatusTest {
         context.contentResolver.openOutputStream(uri)!!.use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun contextIndicatorIsOptionalFollowsThisChatAndNeverUsesCumulativeTokens(){
+        val original=peer.extra
+        peer.extra={action,args->if(action=="thread.read" && args.optBoolean("includeContextUsage") && args.optString("threadId")=="idle"){
+            data("idle","idle",2).apply {
+                put("historyComplete",true)
+                getJSONObject("thread").put("settings",JSONObject().put("model","gpt-6.3-astra")
+                    .put("reasoningEffort","high").put("permissionMode","auto"))
+            }.put("tokenUsage",JSONObject().put("modelContextWindow",200000)
+                .put("total",JSONObject().put("totalTokens",870000)).put("last",JSONObject().put("totalTokens",84000)))
+        }else original?.invoke(action,args)}
+        start()
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{!model.loadingThread&&model.snapshot!=null}
+        compose.setContent{PocketTheme("light"){ChatScreen(model)}}
+        compose.onNodeWithContentDescription("上下文已用 42%").assertDoesNotExist()
+        compose.onNodeWithContentDescription("对话更多操作").performClick()
+        compose.onNodeWithText("显示上下文占用").performScrollTo().performClick()
+        until{model.snapshot?.has("tokenUsage")==true}
+        compose.onNodeWithContentDescription("上下文已用 42%").assertIsDisplayed()
+        screenshot("context-indicator")
+        compose.onNodeWithContentDescription("上下文已用 42%").performClick()
+        compose.onNodeWithText("84,000 / 200,000 Token").assertIsDisplayed()
+        screenshot("context-window")
+        compose.onNodeWithText("完成").performClick()
+        Assert.assertTrue(SecureStore(context,filename).load().optBoolean("showContextUsage"))
+        // A settings-only desktop push has no count, even when thread.read
+        // just recovered a count from disk. Only a new usable value replaces it.
+        peer.snapshot(data("idle","idle",3).put("tokenUsage",JSONObject.NULL))
+        until{model.snapshot?.optInt("revision")==3}
+        compose.onNodeWithContentDescription("上次上下文已用 42%").assertIsDisplayed()
+        peer.snapshot(data("idle","idle",4).put("tokenUsage",JSONObject().put("modelContextWindow",200000)
+            .put("last",JSONObject().put("totalTokens",96000))))
+        until{model.snapshot?.optInt("revision")==4}
+        compose.onNodeWithContentDescription("上下文已用 48%").assertIsDisplayed()
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="run"})}
+        until{!model.loadingThread&&model.snapshot?.getJSONObject("thread")?.getString("id")=="run"}
+        compose.onNodeWithContentDescription("上下文已用 42%").assertDoesNotExist()
+        compose.onNodeWithContentDescription("上下文暂无统计").assertIsDisplayed()
+        compose.onNodeWithContentDescription("对话更多操作").performClick()
+        compose.onNodeWithText("隐藏上下文占用").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("上下文暂无统计").assertDoesNotExist()
+        Assert.assertFalse(SecureStore(context,filename).load().optBoolean("showContextUsage"))
+        Assert.assertFalse(peer.actions.contains("account.usage"))
+    }
+
     @Test fun openedChatConsumesRuntimeCompletionAndShowsProgressWhileOutputIsQuiet(){
         start()
         compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="run"})}
@@ -248,6 +293,111 @@ class ThreadStatusTest {
         .put("stoppedTurn",JSONObject().put("id","T1").put("durationMs",19123))
         .put("messages",JSONArray().put(JSONObject().put("role","assistant").put("id","partial").put("turnId","T1").put("text","中断前的回复")))
         .also{it.getJSONObject("thread").put("lastTurnId","T1").put("lastTurnStatus","interrupted")}
+
+    private fun interruptionSnapshot(reason:String)=stoppedSnapshot().apply{
+        val live=reason=="desktopExit"
+        put("live",live).put("sendAccess",if(live)"direct" else "verify")
+        if(!live)remove("stoppedTurn")
+        getJSONObject("thread").put("interruptionReason",reason).put("status",if(live)"idle" else "notLoaded")
+            .put("settings",JSONObject().put("model","gpt-6.3-astra").put("reasoningEffort","max").put("permissionMode","auto"))
+        put("historyComplete",true)
+        getJSONObject("history").put("total",2).put("hasLater",false)
+        fun message(order:Int,role:String,text:String)=JSONObject().put("turnId","T1").put("order",order)
+            .put("id","m$order").put("key","T1:m$order").put("role",role).put("text",text)
+        put("messages",JSONArray()
+            .put(message(0,"user","帮我整理一下安装说明，分开写手机和电脑的步骤。"))
+            .put(message(1,"assistant","我已经整理好手机端的步骤，接下来核对电脑端的安装流程。")))
+    }
+
+    @Test fun desktopExitOffersAChoiceAndNeverResendsOnItsOwn(){
+        val original=peer.extra
+        catalog.first{it.getString("id")=="idle"}.put("lastTurnStatus","interrupted")
+            .put("lastTurnId","T1").put("interruptionReason","desktopExit")
+        peer.extra={action,args->when(action){
+            "thread.read"->interruptionSnapshot("desktopExit")
+            "message.send"->JSONObject().put("submitted",true)
+            else->original?.invoke(action,args)
+        }}
+        start();show()
+        compose.onNodeWithContentDescription("整理安装说明，已中断").assertIsDisplayed()
+        screenshot("interrupted-list")
+        compose.onNodeWithContentDescription("整理安装说明，已中断").performClick()
+        until{stoppedTurnId(model.snapshot)=="T1"&&!model.loadingThread}
+        compose.onNodeWithText("任务已中断，已用时 19 秒").assertIsDisplayed()
+        compose.onNodeWithText("继续任务").assertIsEnabled()
+        screenshot("interrupted-choice")
+        compose.onNodeWithText("暂不继续").performClick()
+        compose.onNodeWithContentDescription("继续任务").assertDoesNotExist()
+        compose.runOnUiThread{model.refreshSelectedSnapshot(force=true)}
+        compose.onNodeWithText("查看选项").assertIsDisplayed().performClick()
+        Assert.assertTrue(peer.messages.isEmpty())
+        compose.onNodeWithText("继续任务").performClick()
+        until{peer.messages.size==1 && model.pendingOperation==null && !model.checkingContinuation}
+        val sent=peer.messages.single()
+        Assert.assertEquals("idle",sent.getString("threadId"))
+        Assert.assertEquals("T1",sent.getString("expectedStoppedTurnId"))
+        Assert.assertEquals("继续",sent.getString("text"))
+        compose.onNodeWithText("继续任务").assertDoesNotExist()
+    }
+
+    @Test fun missingWriterOffersOnlyVerificationUntilANewTurnStarts(){
+        val original=peer.extra
+        val read=AtomicReference(interruptionSnapshot("writerMissing"))
+        peer.extra={action,args->if(action=="thread.read")read.get() else original?.invoke(action,args)}
+        start()
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.snapshot!=null&&!model.loadingThread}
+        compose.setContent{PocketTheme("dark"){ChatScreen(model)}}
+        compose.onNodeWithText("任务可能中断").assertIsDisplayed()
+        compose.onNodeWithText("继续任务").assertDoesNotExist()
+        compose.onNodeWithContentDescription("继续任务").assertDoesNotExist()
+        compose.runOnUiThread{model.continueTurn("T1")}
+        screenshot("interruption-check")
+        read.set(data("idle","active",3).put("live",true).also{
+            it.getJSONObject("thread").put("activeTurnId","T2").put("lastTurnId","T2")
+        })
+        compose.onNodeWithText("刷新状态").performClick()
+        until{model.snapshot?.optInt("revision")==3}
+        compose.onNodeWithText("任务可能中断").assertDoesNotExist()
+        compose.onNodeWithText("任务运行中").assertIsDisplayed()
+        Assert.assertTrue(peer.messages.isEmpty())
+        Assert.assertNull(model.threads.first{it.optString("id")=="idle"}.recentCompletionAt(System.currentTimeMillis()))
+    }
+
+    @Test fun liveRecheckOverridesAnInferredInterruptionOfTheSameTurn(){
+        val original=peer.extra
+        val read=AtomicReference(interruptionSnapshot("writerMissing"))
+        peer.extra={action,args->if(action=="thread.read")read.get() else original?.invoke(action,args)}
+        start()
+        compose.runOnUiThread{model.openThread(catalog.first{it.getString("id")=="idle"})}
+        until{model.snapshot!=null&&!model.loadingThread}
+        read.set(data("idle","active",3).put("live",true).also{
+            it.getJSONObject("thread").put("activeTurnId","T1").put("lastTurnId","T1").put("lastTurnStatus","inProgress")
+        })
+        compose.runOnUiThread{model.refreshSelectedSnapshot(force=true)}
+        until{model.snapshot?.optInt("revision")==3}
+        val current=model.snapshot!!.getJSONObject("thread")
+        Assert.assertEquals(ThreadActivity.RUNNING,threadActivity(current))
+        Assert.assertFalse(current.has("interruptionReason"))
+        Assert.assertEquals(ThreadActivity.RUNNING,activity("idle"))
+        Assert.assertTrue(peer.messages.isEmpty())
+    }
+
+    @Test fun interruptionHintAloneCannotAuthorizeContinuationOrOverrideOtherOutcomes(){
+        val sample=stoppedSnapshot().put("live",true)
+        val thread=sample.getJSONObject("thread")
+        thread.put("interruptionReason","writerMissing")
+        Assert.assertNull(stoppedTurnId(sample))
+        sample.remove("stoppedTurn")
+        thread.put("interruptionReason","desktopExit")
+        Assert.assertNull(stoppedTurnId(sample))
+        Assert.assertNull(taskPause(thread,JSONArray().put(JSONObject().put("method","item/commandExecution/requestApproval"))))
+        Assert.assertNull(taskPause(thread.put("runtimeInvalidated",true)))
+        thread.remove("runtimeInvalidated")
+        Assert.assertNull(taskPause(thread.put("lastTurnStatus","completed")))
+        Assert.assertEquals(TaskPause.CANCELLED,taskPause(thread.put("lastTurnStatus","cancelled")))
+        Assert.assertEquals(TaskPause.STOPPED,taskPause(thread.put("lastTurnStatus","stopped")))
+    }
 
     @Test fun privateStopExplainsTheNextStepAndProjectErrorsStayOutOfChat(){
         val original=peer.extra

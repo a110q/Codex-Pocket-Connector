@@ -242,17 +242,32 @@ export async function readDesktopCatalog({ codexHome = process.env.CODEX_HOME ??
   return { threads, runtimePaths, projects: orderedProjects, projectAuthority, source: 'desktop-local-metadata', localComplete: databaseAvailable && stateAvailable, limitations };
 }
 
+function permissionMode({ activePermissionProfile, approvalPolicy, approvalsReviewer, sandboxPolicy }) {
+  const id = typeof activePermissionProfile?.id === 'string' && activePermissionProfile.id.trim();
+  // An incomplete preset is unknown. A different named profile or a known
+  // conflicting policy is custom. Neither should tick a permission option.
+  if (!id && !sandboxPolicy?.type) return null;
+  const legacyTypes = { 'read-only':'readOnly', auto:'workspaceWrite', 'full-access':'dangerFullAccess' };
+  const preset = Object.entries(PERMISSION_MODES).find(([key,value]) =>
+    id ? value.permissions === id : legacyTypes[key] === sandboxPolicy.type);
+  if (!preset || (approvalPolicy != null && approvalPolicy !== preset[1].approvalPolicy) ||
+      (approvalsReviewer != null && approvalsReviewer !== preset[1].approvalsReviewer)) return 'custom';
+  return id && approvalPolicy != null && approvalsReviewer != null ? preset[0] : null;
+}
+
 export function normalizeThreadSettings(state) {
   const next = state.latestThreadSettings ?? {}; const current = state.currentPermissions ?? {};
-  const latestTurn = orderedTurns(state).at(-1)?.params ?? {};
-  const profile = next.activePermissionProfile !== undefined ? next.activePermissionProfile : next.permissions !== undefined ? (next.permissions == null ? null : { id: next.permissions, extends: null }) : next.sandboxPolicy !== undefined ? null : current.activePermissionProfile ?? (typeof latestTurn.permissions === 'string' ? { id: latestTurn.permissions, extends: null } : null);
-  const permissions = { activePermissionProfile: profile, approvalPolicy: next.approvalPolicy ?? latestTurn.approvalPolicy ?? current.approvalPolicy ?? null,
-    approvalsReviewer: next.approvalsReviewer ?? latestTurn.approvalsReviewer ?? current.approvalsReviewer ?? null,
-    sandboxPolicy: next.sandboxPolicy ?? latestTurn.sandboxPolicy ?? current.sandboxPolicy ?? null };
-  const match = Object.entries(PERMISSION_MODES).find(([, value]) => value.permissions === profile?.id && value.approvalPolicy === permissions.approvalPolicy && value.approvalsReviewer === permissions.approvalsReviewer);
+  // A past turn may have run with a one-off sandbox. Do not present it as the
+  // desktop default, or assemble a preset from different permission records.
+  const source = ['activePermissionProfile','permissions','approvalPolicy','approvalsReviewer','sandboxPolicy']
+    .some(key => next[key] !== undefined) ? next : current;
+  const raw = source.activePermissionProfile === undefined ? source.permissions : source.activePermissionProfile;
+  const profile = typeof raw === 'string' ? { id: raw, extends: null } : raw ?? null;
+  const permissions = { activePermissionProfile: profile, approvalPolicy: source.approvalPolicy ?? null,
+    approvalsReviewer: source.approvalsReviewer ?? null, sandboxPolicy: source.sandboxPolicy ?? null };
   return { model: next.model ?? next.collaborationMode?.settings?.model ?? state.latestCollaborationMode?.settings?.model ?? state.latestModel ?? null,
     reasoningEffort: next.effort !== undefined ? next.effort : next.collaborationMode?.settings?.reasoning_effort ?? state.latestReasoningEffort ?? null,
-    permissionMode: match?.[0] ?? (permissions.sandboxPolicy || profile ? 'custom' : null), permissions,
+    permissionMode: permissionMode(permissions), permissions,
     collaborationMode: next.collaborationMode?.mode ?? state.latestCollaborationMode?.mode ?? null, appliesTo: 'subsequent-turns' };
 }
 

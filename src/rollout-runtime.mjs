@@ -22,7 +22,13 @@ function lifecycle(line) {
 
 function applyLifecycle(previous, event) {
   if (!event) return previous;
-  if (event.type !== 'task_started' && event.type !== 'shutdown_complete' && previous?.turnId && previous.turnId !== event.turnId) return previous;
+  // A normal exit after completion or an explicit stop is not an interruption.
+  // Codex may omit turn_id on shutdown, so bind it only to an unfinished start.
+  if (event.type === 'shutdown_complete') {
+    if (previous?.type !== 'task_started' || (event.turnId != null && event.turnId !== previous.turnId)) return previous;
+    return { ...event, turnId: previous.turnId };
+  }
+  if (event.type !== 'task_started' && previous?.turnId && previous.turnId !== event.turnId) return previous;
   return event;
 }
 
@@ -52,11 +58,16 @@ export class LifecycleLog {
   async latest(file, size) {
     let position = size, suffix = Buffer.alloc(0), offset = null;
     let latestEnd = null;
-    const ends = new Map();
+    const ends = new Map(), shutdowns = new Map();
     const visit = event => {
       if (!event) return null;
-      if (event.type === 'task_started') return ends.get(event.turnId) ?? event;
-      if (event.type === 'shutdown_complete') return latestEnd ?? event;
+      if (event.type === 'task_started') {
+        return ends.get(event.turnId) ?? applyLifecycle(event, shutdowns.get(event.turnId) ?? shutdowns.get(undefined));
+      }
+      if (event.type === 'shutdown_complete') {
+        shutdowns.set(event.turnId ?? undefined, event);
+        return null;
+      }
       latestEnd ??= event;
       if (!ends.has(event.turnId)) ends.set(event.turnId, event);
       return null;
@@ -182,7 +193,7 @@ export class RolloutRuntime {
   }
   async connect() {}
   close() { this.generation++; this.log.clear(); this.availability = 'pending'; }
-  async read(catalog) {
+  async read(catalog, { observeWriters = true } = {}) {
     const generation = this.generation;
     const root = await realpath(this.root);
     const threads = catalog.threads.filter(thread => !thread.archived && !thread.isSubagent && (thread.kind ?? 'codex') === 'codex' && (thread.hostId ?? 'local') === 'local');
@@ -202,23 +213,28 @@ export class RolloutRuntime {
         } catch { incomplete = true; observations.set(thread.id, { event: null }); }
       }
     }));
-    for (const filename of this.log.files.keys()) if (!filenames.has(filename)) this.log.files.delete(filename);
+    if (observeWriters) for (const filename of this.log.files.keys()) if (!filenames.has(filename)) this.log.files.delete(filename);
     const candidates = [...observations.values()].filter(value => value.event?.type === 'task_started');
     let writers;
-    try { writers = await this.writers(candidates.map(value => value.filename)); }
+    try { if (observeWriters) writers = await this.writers(candidates.map(value => value.filename)); }
     catch { incomplete = true; }
     if (generation !== this.generation) throw new Error('Lifecycle observation cancelled');
     const result = new Map();
     for (const { id } of threads) {
       const { filename, event } = observations.get(id);
-      let status = 'unknown', lastTurnStatus;
+      let status = 'unknown', lastTurnStatus, interruptionReason;
       if (event?.type === 'task_started' && writers?.has(filename) && Number.isFinite(event.at)) {
         const alive = writers.get(filename).some(writer => writer.startedAt <= event.at);
         status = alive ? 'active' : 'idle'; lastTurnStatus = alive ? 'inProgress' : 'interrupted';
+        if (!alive) interruptionReason = 'writerMissing';
       } else if (event?.type === 'task_complete') { status = 'idle'; lastTurnStatus = 'completed'; }
-      else if (event?.type === 'turn_aborted' || event?.type === 'shutdown_complete') { status = 'idle'; lastTurnStatus = 'interrupted'; }
+      else if (event?.type === 'turn_aborted' || event?.type === 'shutdown_complete') {
+        status = 'idle'; lastTurnStatus = 'interrupted';
+        if (event.type === 'shutdown_complete') interruptionReason = 'desktopExit';
+      }
       else incomplete = true;
       result.set(id, { status, ...(event?.turnId ? { lastTurnId: event.turnId } : {}), ...(lastTurnStatus ? { lastTurnStatus } : {}),
+        ...(interruptionReason ? { interruptionReason } : {}),
         ...(lastTurnStatus === 'completed' && Number.isFinite(event.at) ? { lastTurnCompletedAt: event.at } : {}),
         ...(status === 'active' ? { activeTurnId: event.turnId } : {}), ...(status === 'unknown' ? { runtimeInvalidated: true } : {}) });
     }

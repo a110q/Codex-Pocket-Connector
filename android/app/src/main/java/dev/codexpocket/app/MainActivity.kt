@@ -498,14 +498,19 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     val history=snapshot?.optJSONObject("history")
     val hasLater=history?.optBoolean("hasLater")==true
     val stoppedId=stoppedTurnId(snapshot)
+    val pause=snapshot?.let{taskPause(runtimeThread,it.optJSONArray("requests"))}
+        ?.takeIf{!hasLater && !archived && thread.optString("managementStatus")!="pending" && (stoppedId!=null || it.interrupted)}
+    var pauseCollapsed by rememberSaveable(taskTurnId){mutableStateOf(false)}
     val queued=messages.any{it.optString("type")=="queuedUserMessage"}
     val waitingForDesktop=activity==ThreadActivity.IDLE && snapshot?.optBoolean("live",true)==false &&
         snapshot.optString("sendAccess")=="verify" && stoppedId==null
     val accepted=model.continuationAccepted
-    val continueOnComputer=readOnly || snapshot?.optBoolean("live",true)==false || queued
+    val continueOnComputer=readOnly || sendAccess==ChatSendAccess.REFUSED || snapshot?.optBoolean("live",true)==false || queued
     val queueUnavailable=snapshot?.optBoolean("queueUnavailable")==true
-    val showStopped=stoppedId!=null && (!accepted || queued) && model.connected && model.chatSyncIssue==null
-    val showProgress=model.connected && (activity==ThreadActivity.RUNNING || model.chatSyncIssue!=null || showStopped || (accepted && !queued))
+    val shownPause=pause?.takeIf{(!accepted || queued) && model.connected && model.chatSyncIssue==null}
+    val allowContinue=stoppedId!=null && !continueOnComputer && !queueUnavailable
+    val canContinue=allowContinue && stoppedId!=null && model.canContinue(thread,stoppedId)
+    val showProgress=model.connected && (activity==ThreadActivity.RUNNING || model.chatSyncIssue!=null || shownPause!=null || (accepted && !queued))
     val historyNotice=hasLater || history?.optBoolean("hasEarlier")==true || snapshot?.optBoolean("historyLimited")==true || (snapshot!=null&&snapshot.optBoolean("historyComplete")!=true)||snapshot?.optString("source")=="desktop-history-summary"
     val lastText=messages.lastOrNull()?.optString("text")?.length?:0
     // Only expand live steps when their turn is unambiguous. Manual folds survive stream updates.
@@ -681,7 +686,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                     queued && waitingForDesktop && messages.any{it.optString("type")=="queuedUserMessage" && it.optString("status","queued")=="queued"}->"等待接收"
                     queued->"已排队"
                     accepted->"已发送"
-                    stoppedId!=null->"已停止"
+                    pause!=null->pause.label
                     !stale && readOnly->"只读"
                     !snapshot.optBoolean("live",true)->"定时更新"
                     !stale && sendAccess==ChatSendAccess.REFUSED->"上次未发送"
@@ -716,6 +721,10 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 ChatMenuAction("工具","工作空间工具",model.connected){menu=false;tools="home"}
                 PocketSection("运行与连接")
                 ChatMenuAction("运行配置","模型与权限",model.canEditSettings){menu=false;settingsSection="model";showSettings=true}
+                ChatMenuAction("检查",if(model.showContextUsage)"隐藏上下文占用" else "显示上下文占用"){
+                    menu=false
+                    model.toggleContextUsage()
+                }
                 if(model.queueDisabled || SubmissionMode.QUEUE in modes || messages.any{it.optString("type")=="queuedUserMessage"}){
                     ChatMenuAction("时钟",if(model.queueDisabled)"开启手机排队" else "关闭手机排队"){menu=false;prompt=QueuePrompt("toggle")}
                 }
@@ -827,12 +836,23 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
             if(!hasLater&&showProgress)item(key="task-progress"){
                 Spacer(Modifier.height(8.dp))
                 when {
-                    showStopped -> StoppedTask(snapshot?.optJSONObject("stoppedTurn")?.optLong("durationMs",-1L),when {
-                        queued -> "请在电脑的原对话中启动排队消息。"
-                        continueOnComputer -> "请在电脑的原对话中继续。"
-                        queueUnavailable -> "正在核对排队消息，也可以在电脑上继续。"
-                        else -> null
-                    })
+                    shownPause!=null -> {
+                        val nextStep=when {
+                            queued -> "请在电脑的原对话中启动排队消息。"
+                            stoppedId==null && shownPause==TaskPause.UNCERTAIN -> "请先刷新，确认任务是否还在运行。"
+                            stoppedId==null -> "桌面应用已退出。恢复跨端同步后请刷新。"
+                            continueOnComputer -> "请在电脑的原对话中继续。"
+                            queueUnavailable -> "正在核对排队消息，也可以在电脑上继续。"
+                            hasContent || model.referencesFor().isNotEmpty() -> "草稿已保留。你可以直接发送补充说明，或清空输入后继续任务。"
+                            shownPause==TaskPause.EXIT -> "退出时任务未完成。在原对话发送「继续」吗？"
+                            else -> "要在原对话发送「继续」吗？"
+                        }
+                        StoppedTask(shownPause,snapshot?.optJSONObject("stoppedTurn")?.takeIf{it.optString("id")==stoppedId}?.optLong("durationMs",-1L),
+                            nextStep,pauseCollapsed,{pauseCollapsed=it},
+                            canAct=if(allowContinue)canContinue else !model.loadingThread && !model.loadingHistory && !model.busy,
+                            onContinue=if(allowContinue && stoppedId!=null)({model.continueTurn(stoppedId)})else null,
+                            onRefresh={model.refreshSelectedSnapshot(force=true)})
+                    }
                     accepted && model.connected && model.chatSyncIssue==null -> Text("已发送“继续”，等待电脑处理。",fontSize=13.sp,color=PocketPalette.muted)
                     else -> LiveTaskProgress(activity,model.connected,model.chatSyncIssue,messages,activeId){model.refreshSelectedSnapshot(force=true)}
                 }
@@ -879,6 +899,12 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                 if(!keyboardOpen)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.weight(1f)){
                         ComposerSettings(settings,model.canEditSettings){section->focus.clearFocus();settingsSection=section;showSettings=true}
+                    }
+                    if(model.showContextUsage)key(model.profile?.optString("hostId"),threadIdentity(thread)){
+                        val current=snapshot?.takeIf{it.optJSONObject("thread")?.let(::threadIdentity)==threadIdentity(thread)}
+                        ChatContextUsage(current?.optJSONObject("tokenUsage"),model.connected && model.chatSyncIssue==null){
+                            model.toggleContextUsage()
+                        }
                     }
                     if(petSetting(PetOptions.IN_APP))ConversationPet(model,activity,hasLater)
                 }
@@ -932,9 +958,9 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
                         val empty=!hasContent && model.referencesFor().isEmpty()
                         val showStop=active && snapshot?.optBoolean("live",true)==true && model.chatSyncIssue==null && !hasLater
                         val stop=showStop && empty
-                        val resume=showStopped && empty && !hasLater && !thread.optBoolean("archived") && thread.optString("managementStatus")!="pending"
+                        val resume=shownPause!=null && !pauseCollapsed && stoppedId!=null && empty
                         val ready=model.connected&&!model.busy&&!model.checkingContinuation&&model.pendingOperation==null
-                        val enabled=ready && ((hasContent && model.currentSettings?.active!=true && !readOnly && !expiredChoice && !queueBlocked) || stop || (resume && !continueOnComputer && !queueUnavailable && !model.loadingThread && !model.loadingHistory))
+                        val enabled=ready && ((hasContent && model.currentSettings?.active!=true && !readOnly && !expiredChoice && !queueBlocked) || stop || (resume && canContinue))
                         if (showStop && !empty) PocketAction("停止", enabled=ready) { model.stopTurn(activeId) }
                         val kind=when{stop->"停止";resume->"继续";else->"发送"}
                         val actionLabel=when{!resume->kind;continueOnComputer->"请在电脑上继续";queueUnavailable->"正在核对排队消息";else->"继续任务"}
@@ -997,7 +1023,7 @@ fun statusLabel(status:String)=when(activityForStatus(status)){ThreadActivity.RU
     }
 }
 
-fun permissionLabel(mode:String)=when(mode){"read-only"->"只读";"auto"->"工作区权限";"full-access"->"完全访问";else->"自定义权限"}
+fun permissionLabel(mode:String)=when(mode){"read-only"->"只读";"auto"->"工作区权限";"full-access"->"完全访问";"custom"->"自定义权限";else->"权限待核对"}
 fun effortLabel(value:String)=when(value){"none"->"无";"minimal"->"最低";"low"->"低";"medium"->"中";"high"->"高";"xhigh"->"极高";"max"->"最大";"ultra"->"超高";"persistent"->"持续";else->"默认"}
 
 

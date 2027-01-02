@@ -5,13 +5,18 @@ import os from 'node:os';
 import { FramedSocket, applyPatches, supportsDesktopStreamVersion } from './desktop-adapter.mjs';
 import { RolloutRuntime } from './rollout-runtime.mjs';
 
+// Some desktop builds record the same abort on exit and on manual stop.
+// Keep the stopped turn visible, but attribute an exit only with evidence.
+const stoppedEvidence = value => value?.interruptionReason ||
+  (value?.lastTurnStatus === 'interrupted' && value.lastTurnId);
+
 // Keep the live stream for desktop versions which expose it. Current builds
 // without that endpoint use explicit lifecycle records plus a live writer.
 export class CompatibleDesktopRuntime extends EventEmitter {
   constructor(options = {}) {
     super(); this.legacy = options.legacyRuntime ?? new DesktopRuntime(options);
     this.rollout = options.rolloutRuntime ?? new RolloutRuntime(options);
-    this.availability = 'pending'; this.retryAt = 0; this.live = false;
+    this.availability = 'pending'; this.retryAt = 0; this.live = false; this.unloaded = new Map();
     this.legacy.on('changed', value => { if (this.live) { this.availability = 'available'; this.emit('changed', value); } });
     this.legacy.on('unavailable', () => { this.live = false; });
   }
@@ -23,13 +28,48 @@ export class CompatibleDesktopRuntime extends EventEmitter {
   async read(catalog) {
     await this.connect();
     if (this.live) {
-      try { const statuses = await this.legacy.read(catalog); this.availability = 'available'; return statuses; }
+      try {
+        const statuses = await this.legacy.read(catalog);
+        this.availability = 'available';
+        return this.withUnloadedEvidence(catalog, statuses);
+      }
       catch { this.legacy.close(); this.live = false; this.retryAt = Date.now() + 30000; }
     }
     const statuses = await this.rollout.read(catalog); this.availability = this.rollout.availability;
+    this.unloaded.clear();
+    for (const { id, updatedAt } of catalog.threads) {
+      const value = statuses.get(id);
+      if (stoppedEvidence(value)) this.unloaded.set(id, { file: catalog.runtimePaths?.get(id), updatedAt, value });
+    }
     return statuses;
   }
-  close() { this.live = false; this.legacy.close(); this.rollout.close(); this.availability = 'pending'; }
+  async withUnloadedEvidence(catalog, statuses) {
+    // A restarted desktop may not have reopened the interrupted tab. Reuse
+    // the prior observation until the catalog changes or a live owner replies.
+    const next = new Map(), changed = [];
+    for (const thread of catalog.threads) {
+      const { id, updatedAt } = thread, file = catalog.runtimePaths?.get(id);
+      if (!file || thread.archived || thread.isSubagent || (thread.hostId ?? 'local') !== 'local') continue;
+      const status = statuses.get(id)?.status, cached = this.unloaded.get(id);
+      if (status !== 'notLoaded' && (status || !cached?.value)) continue;
+      if (cached?.file === file && cached.updatedAt === updatedAt) next.set(id, cached);
+      else if (status === 'notLoaded' && changed.length < 4) changed.push(thread);
+    }
+    // Limit cold reads to one worker batch, without an additional process probe.
+    if (changed.length) {
+      const sample = await this.rollout.read({ ...catalog, threads: changed }, { observeWriters: false }).catch(() => null);
+      if (sample) for (const { id, updatedAt } of changed) {
+        const value = sample.get(id);
+        next.set(id, { file: catalog.runtimePaths.get(id), updatedAt, value: stoppedEvidence(value) ? value : null });
+      }
+    }
+    if (this.live) {
+      this.unloaded = next;
+      for (const [id, { value }] of next) if (value) statuses.set(id, value);
+    }
+    return statuses;
+  }
+  close() { this.live = false; this.unloaded.clear(); this.legacy.close(); this.rollout.close(); this.availability = 'pending'; }
 }
 
 // A native launcher is not an App Tools caller. Observe the existing desktop
